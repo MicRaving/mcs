@@ -10,8 +10,8 @@ silently remove, and checks that every static script still parses.
   ``status.link_error``;
 * a presence row carrying ``same_identity`` produces the "also in use on
   another computer" warning;
-* the project-admin Members tab carries the share-link panel, the invitation
-  copy/save actions and the withdraw/re-issue controls;
+* the project settings carry the share link, the invitation's copy/save actions
+  and the withdraw/renew controls;
 * every ``static/*.js`` passes ``node --check`` (skipped when node is absent).
 """
 
@@ -34,7 +34,7 @@ def test_the_connect_dialog_can_join_with_an_invitation():
     js = _text("online.js")
     for needle in ("Join with an invitation", "online-invite-text", "online-invite-file",
                    "online-invite-passphrase", "online-join-btn", "api/online/invite",
-                   "api/online/join", "csinvite1", ".csinvite", "Open file…"):
+                   "api/online/join", ".csinvite", "Open file…"):
         assert needle in js, needle
     # the passphrase is asked for only when the server says it is needed
     assert "needs_passphrase" in js
@@ -61,16 +61,17 @@ def test_the_duplicate_identity_warning_is_surfaced():
     assert "ask the owner for your own invitation" in js
 
 
-def test_the_admin_panel_carries_the_share_link_section():
+def test_the_project_settings_carry_the_share_link():
     js = _text("admin_online.js")
-    for needle in ('section("Share link"', "Create a share link", "Use this link",
-                   "api/online/link/invite", "Renew link password", "Delete link",
-                   "Re-issue", "Withdraw", "Copy invitation", "Save as file"):
+    for needle in ("shareLinkBlock", "Create share link", "Use this link", "/invite",
+                   "New link password", "Delete link", "Withdraw access", "Copy invitation",
+                   "Save as file"):
         assert needle in js, needle
-    assert "Protect the invitation with a passphrase" in js
-    # the link section is only rendered for a Nextcloud backend
-    assert 'status.backend === "nextcloud"' in js
-    assert ".oa-invite" in _text("admin_online.css")
+
+
+def test_a_server_link_asks_for_a_password_in_the_app():
+    js = _text("online.js")
+    assert "needs_password" in js and "online-invite-pw1" in js
 
 
 def test_the_saved_connection_badge_says_nextcloud_link():

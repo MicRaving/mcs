@@ -1,56 +1,44 @@
-/* Project admin panel for an online (server-backed) project.
+/* Project settings of an online project (Settings -> "Project").
  *
- * Opened by the header menu through  window.dispatchEvent(new CustomEvent("cs:online-admin-open")).
- * Owners only: the server answers 403 to everyone else and the panel says so.
+ * Owners only.  One page, top to bottom: General, Collaborators, Overlap, Run,
+ * Audit.  The page asks for names and percentages; usernames, coding tags, run
+ * ids and share links are derived, and only shown where somebody needs them.
+ *
+ * How people join depends on the project (overview.kind):
+ *   server        a one-time link; the person chooses the password
+ *   nextcloud     an invitation that carries the folder's share link
+ *   syncandshare  an LRZ account of their own (the platform has no invitations)
+ *
  * Plain DOM; every server string is written with textContent, never innerHTML.
- *
- * Tabs: Members (+ server users) · Settings · Assignments · Locks · Audit · Publish.
- * Routes: /api/online/admin/... (Results/INTERFACES_online_projects.md §4), plus
- * GET /api/online/locks for the lock list and GET /api/papers for the paper keys.
+ * Data: GET api/online/admin/overview.  settings.js mounts the page with
+ * window.csOnlineAdmin.render(container).
  */
 (function () {
   "use strict";
 
-  const ROOT_ID = "online-admin-root";
   const API = "api/online/admin";
-  const STAGES = ["abstract", "fulltext", "coding"];
-  const TASKS = ["abstract", "fulltext", "coding", "settle", "harmonize", "reproduce"];
-  const ROLES = ["owner", "coder", "viewer"];
-  // One page in the app's Settings, not a modal with tabs: the sections are
-  // read top to bottom and each folds away, so the owner always sees the same
-  // order.  "people" is the only place people are managed (D11: owners did not
-  // find two user lists).
-  const SECTIONS = [
-    ["people", "People", "Everyone who can work in this project"],
-    ["share", "Share link", "Co-authors without an account (Nextcloud only)"],
-    ["settings", "Blinding & locks", "What a coder may see, and for how long"],
-    ["assignments", "Assignments", "Which coder codes which paper"],
-    ["publish", "Publishing", "Put the local project folder on the server"],
-    ["audit", "Audit", "Who changed what"],
+  const STAGE = "coding"; // the one stage the app hands out paper by paper
+  const VISIBILITY = [
+    ["abstract", "Title and abstract screening"],
+    ["fulltext", "Full-text screening"],
+    ["coding", "Coding"],
+  ];
+  const TASKS = [
+    ["abstract", "Screen titles and abstracts"],
+    ["fulltext", "Screen full texts"],
+    ["coding", "Code papers"],
+    ["settle", "Settle disagreements"],
+    ["harmonize", "Harmonize datasets"],
+    ["reproduce", "Reproduce results"],
   ];
   const POLL_MS = 2000;
-  // Publish states that mean "finished". Any other state counts as running,
-  // unless the server sends an explicit boolean `running`.
-  const DONE_STATES = ["idle", "done", "error", "failed", "complete", "completed", "cancelled", "none"];
   const enc = encodeURIComponent;
-  const VIEWS = {};
 
-  let state = null; // non-null while the panel is open
-
-  class AdminError extends Error {
-    constructor(code, message, status, data) {
-      super(message);
-      this.code = code;
-      this.status = status || 0;
-      this.data = data || null;
-    }
-  }
+  let state = null; // { container, data, token, pollTimer } while the page is open
 
   /* ------------------------------------------------------------ DOM helpers */
 
-  // el("tag", {attr: value, text, onclick, ...}, child, [children], ...)
-  // false/null/undefined props are skipped. checked/disabled/value are set as
-  // properties; other true values become empty attributes (multiple, hidden).
+  // el("tag", {attr, text, onclick, ...}, child, [children], ...)
   function el(tag, props, ...kids) {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {
@@ -68,122 +56,73 @@
     return n;
   }
 
-  const td = (v, cls) => el("td", { class: cls || null, text: v ?? "" });
-  const section = (title, ...kids) => el("section", { class: "oa-section" }, el("h3", { text: title }), ...kids);
+  const muted = (text) => el("p", { class: "oa-muted", text });
   const badge = (text, tone) => el("span", { class: "oa-badge", "data-tone": tone || null, text });
+  const button = (text, cls, onclick) => el("button", { class: `btn ${cls || ""}`.trim(), type: "button", text, onclick });
 
-  // A control wrapped in its caption. Inputs and selects get a real <label>;
-  // composite controls (chip list, checkbox group) get a <div> with a caption.
-  function field(label, control) {
-    const isCtl = control.matches && control.matches("input, select, textarea");
-    const wrap = el(isCtl ? "label" : "div", { class: "oa-field" });
-    wrap.append(el("span", { class: "oa-label", text: label }), control);
-    return wrap;
+  function card(id, title, sub, head, ...kids) {
+    return el("section", { class: "oa-card", "data-card": id },
+      el("header", { class: "oa-card-head" },
+        el("div", null, el("h3", { text: title }), sub ? muted(sub) : null),
+        head || null),
+      ...kids);
   }
 
-  function table(headers, rows, empty) {
-    if (!rows.length) return el("p", { class: "oa-muted", text: empty || "Nothing here yet." });
+  function field(label, control, hint) {
+    return el("label", { class: "oa-field" },
+      el("span", { class: "oa-label", text: label }), control,
+      hint ? el("span", { class: "oa-hint", text: hint }) : null);
+  }
+
+  function table(headers, rows) {
     return el("div", { class: "oa-table" },
       el("table", null,
         el("thead", null, el("tr", null, headers.map((h) => el("th", { scope: "col", text: h })))),
         el("tbody", null, rows)));
   }
 
-  function focusables(root) {
-    return [...root.querySelectorAll("button, input, select, textarea, [tabindex='0']")]
-      .filter((n) => !n.disabled && n.getClientRects().length > 0);
+  function segmented(label, options, value, onpick) {
+    const group = el("div", { class: "seg", role: "group", "aria-label": label });
+    const draw = (cur) => group.replaceChildren(...options.map(([v, text]) =>
+      el("button", { type: "button", class: v === cur ? "active" : null,
+        "aria-pressed": v === cur ? "true" : "false", text,
+        onclick: async () => {
+          if (v === cur) return;
+          draw(v);
+          if ((await onpick(v)) === false) draw(cur);
+          else cur = v;
+        } })));
+    draw(value);
+    return group;
   }
 
-  /* ------------------------------------------------------------ data helpers */
+  /* ------------------------------------------------------------ dialogs */
 
-  // Admin routes answer with an object or a bare list; accept both.
-  function listOf(d, key) {
-    if (Array.isArray(d)) return d;
-    if (d && Array.isArray(d[key])) return d[key];
-    return [];
-  }
-  const uidOf = (m) => m.user_id ?? m.id;
-  const nameOf = (m) => m.display_name || m.username || String(uidOf(m));
-
-  function fmtBytes(n) {
-    if (!n) return "0 B";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    let v = Number(n);
-    let i = 0;
-    while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-    return `${v.toFixed(i ? 1 : 0)} ${units[i]}`;
+  function dialog(title, opts) {
+    const o = opts || {};
+    const body = el("div", { class: "sheet-body oa-sheet" }, el("h3", { text: title }));
+    const foot = el("div", { class: "sheet-foot" });
+    const d = el("dialog", { class: `sheet ${o.wide ? "wide" : ""}`.trim(), "aria-label": title }, body, foot);
+    d.addEventListener("close", () => d.remove());
+    document.body.append(d);
+    d.showModal();
+    return { d, body, foot, close: () => { if (d.open) d.close(); } };
   }
 
-  function fmtTime(v) {
-    if (v === null || v === undefined || v === "") return "";
-    // numbers below 1e12 are epoch seconds
-    const d = new Date(typeof v === "number" && v < 1e12 ? v * 1000 : v);
-    return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
-  }
-
-  // Token list: Enter or comma adds, Backspace on an empty input removes the last.
-  function chipInput(initial, label) {
-    const items = [...new Set((initial || []).map(String))];
-    const input = el("input", { class: "oa-input oa-chip-input", type: "text", autocomplete: "off",
-      "aria-label": label, placeholder: "add…" });
-    const wrap = el("div", { class: "oa-chips" });
-
-    const draw = () => {
-      const chips = items.map((t, i) => el("span", { class: "oa-chip" },
-        el("span", { text: t }),
-        el("button", { class: "oa-chip-x", type: "button", "aria-label": `Remove ${t}`, text: "×",
-          onclick: () => { items.splice(i, 1); draw(); input.focus(); } })));
-      wrap.replaceChildren(...chips, input);
-    };
-    const add = (raw, keepFocus) => {
-      for (const t of String(raw).split(",").map((s) => s.trim()).filter(Boolean)) {
-        if (!items.includes(t)) items.push(t);
-      }
-      input.value = "";
-      draw();
-      if (keepFocus) input.focus();
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === ",") {
-        e.preventDefault();
-        if (input.value.trim()) add(input.value, true);
-      } else if (e.key === "Backspace" && !input.value && items.length) {
-        items.pop();
-        draw();
-        input.focus();
-      }
-    });
-    input.addEventListener("blur", () => { if (input.value.trim()) add(input.value, false); });
-    draw();
-    return { node: wrap, get: () => items.slice() };
-  }
-
-  // Task checkboxes: the six task names.
-  function taskBoxes(initial) {
-    const have = new Set(initial || []);
-    const boxes = TASKS.map((t) => {
-      const cb = el("input", { type: "checkbox", checked: have.has(t) });
-      return { cb, node: el("label", { class: "oa-check" }, cb, t) };
-    });
-    return {
-      node: el("div", { class: "oa-checks" }, boxes.map((b) => b.node)),
-      get: () => TASKS.filter((_, i) => boxes[i].cb.checked),
-    };
-  }
-
-  function explain(e) {
-    if (!e) return "Unknown error.";
-    if (e.status === 403) return "Owner access is required for this action.";
-    if (e.status === 409 && e.data && e.data.holder) {
-      const h = e.data.holder;
-      return `Locked by ${h.display_name || h.user || "another user"}.`;
-    }
-    if (e.code === "network") return "Cannot reach the server.";
-    if (e.status === 503) return "The server is unavailable (offline).";
-    return e.message || String(e);
+  async function confirmed(title, text, ok, danger) {
+    if (window.CS && window.CS.confirmDialog) return window.CS.confirmDialog(title, text, ok, danger);
+    return window.confirm(text);
   }
 
   /* ------------------------------------------------------------ API + feedback */
+
+  class AdminError extends Error {
+    constructor(code, message, status) {
+      super(message);
+      this.code = code;
+      this.status = status || 0;
+    }
+  }
 
   async function api(path, opts) {
     const o = opts || {};
@@ -196,991 +135,958 @@
     try {
       r = await fetch(path, init);
     } catch (e) {
-      throw new AdminError("network", `Network error: ${e.message || e}`, 0, null);
+      throw new AdminError("network", "The app does not answer.", 0);
     }
     const text = await r.text();
     let data = null;
     if (text) {
-      try { data = JSON.parse(text); } catch (_) { data = { message: text }; }
+      try { data = JSON.parse(text); } catch (_) { data = { message: text.slice(0, 300) }; }
     }
     if (!r.ok) {
       const code = (data && (data.error || data.detail)) || `http_${r.status}`;
-      const msg = (data && data.message) || `${init.method} ${path} → HTTP ${r.status}`;
-      throw new AdminError(String(code), String(msg), r.status, data);
+      throw new AdminError(String(code), String((data && data.message) || `HTTP ${r.status}`), r.status);
     }
     return data;
   }
 
-  // Inline status line, used when the app's toast is not available.
-  function setStatus(msg, kind) {
-    if (!state) return;
-    state.status.className = `oa-status ${kind || "ok"}`;
-    state.status.textContent = msg;
-    state.status.hidden = !msg;
+  function explain(e) {
+    if (!e) return "Something went wrong.";
+    if (e.status === 503) return "You are offline. Project settings need a connection.";
+    return e.message || String(e);
   }
 
-  // The app exposes its toast as window.CS.toast(msg, kind, sub).
   function notify(msg, kind) {
-    const k = kind === "err" ? "err" : "ok";
-    const toast = (window.CS && window.CS.toast) || window.toast;
-    if (typeof toast === "function") toast(msg, k);
-    else setStatus(msg, k);
+    const toast = window.CS && window.CS.toast;
+    if (toast) toast(msg, kind === "err" ? "err" : "ok");
   }
 
-  // Wraps a button's action: disables the button while it runs, reports the
-  // outcome, and resolves to the result (undefined on failure).
-  function action(btn, fn, okMsg) {
-    return async () => {
-      if (btn) btn.disabled = true;
-      try {
-        const r = await fn();
-        if (okMsg) notify(typeof okMsg === "function" ? okMsg(r) : okMsg, "ok");
-        return r;
-      } catch (e) {
-        notify(explain(e), "err");
-        return undefined;
-      } finally {
-        if (btn) btn.disabled = false;
-      }
+  // Runs fn with the button disabled; reports the outcome; undefined on failure.
+  async function run(btn, fn, okMsg) {
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fn();
+      if (okMsg) notify(okMsg);
+      return r === undefined ? true : r;
+    } catch (e) {
+      notify(explain(e), "err");
+      return undefined;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function copyText(text, okMsg) {
+    const done = () => notify(okMsg || "Copied");
+    const fallback = () => {
+      const ta = el("textarea", { style: "position:fixed;left:-9999px" });
+      ta.value = text;
+      (document.querySelector("dialog[open]") || document.body).append(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+      ta.remove();
+      if (ok) done(); else notify("Copy failed: select the text and copy it", "err");
     };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else fallback();
   }
 
-  /* ------------------------------------------------------------ panel shell */
+  const fmtTime = (v) => {
+    if (!v) return "";
+    const d = new Date(typeof v === "number" && v < 1e12 ? v * 1000 : v);
+    return Number.isNaN(d.getTime()) ? String(v)
+      : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  };
+  const fmtDay = (v) => {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? String(v || "") : d.toLocaleDateString([], { dateStyle: "long" });
+  };
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || `${one}s`}`;
 
-  /* The page is mounted into the Settings view (see settings.js); nothing is
-     a modal any more.  Each section renders on its own: a failing request
-     shows its error inside that section and the rest of the page stays. */
+  /* ------------------------------------------------------------ model helpers */
 
-  function renderInline(container) {
+  const nameOf = (m) => m.display_name || m.username || "?";
+  const tagOf = (m) => (m.tags && m.tags[0]) || "";
+  const isGone = (m) => m.status === "withdrawn" || m.status === "disabled" || m.role === "viewer";
+  const coders = () => state.data.members.filter((m) => !isGone(m));
+  const appState = () => (window.CS && window.CS.app ? window.CS.app.state() : {});
+
+  // A member without a tag gets one the moment papers are handed out; my own
+  // is the coder name I already code under, so my files stay mine.
+  function plannedTag(m) {
+    if (tagOf(m)) return tagOf(m);
+    const mine = m.me ? String(appState().coder || "").trim() : "";
+    const ai = ["SB", "MM", "DS"].includes(mine.toUpperCase());
+    const taken = state.data.members.some((x) => x !== m && (x.tags || [])
+      .some((t) => t.toUpperCase() === mine.toUpperCase()));
+    return mine && !ai && !taken ? mine : m.suggested_tag || "";
+  }
+
+  async function ensureTag(m) {
+    if (tagOf(m)) return tagOf(m);
+    const tag = plannedTag(m);
+    await api(`${API}/members/${m.user_id}`, { method: "PUT",
+      body: { role: m.role, tags: [tag], tasks: m.tasks || [], username: m.username } });
+    m.tags = [tag];
+    return tag;
+  }
+
+  function plan() {
+    const saved = (state.data.settings && state.data.settings.assignment) || {};
+    const list = coders();
+    const shares = {};
+    const known = saved.shares || {};
+    const onlyCoders = list.filter((m) => m.role !== "owner");
+    const basis = onlyCoders.length ? onlyCoders : list;
+    list.forEach((m) => {
+      const v = known[plannedTag(m)];
+      shares[m.username] = Number.isFinite(Number(v)) && v !== undefined && v !== null ? Number(v)
+        : Object.keys(known).length ? 0
+        : basis.includes(m) ? Math.round(1000 / basis.length) / 10 : 0;
+    });
+    return { shares, overlap_pct: Number(saved.overlap_pct) || 0,
+      overlap_mode: saved.overlap_mode === "all" ? "all" : "pairs" };
+  }
+
+  async function savePlan() {
+    const p = state.plan;
+    const shares = {};
+    coders().forEach((m) => { shares[plannedTag(m)] = p.shares[m.username] || 0; });
+    await api(`${API}/settings`, { method: "PATCH",
+      body: { assignment: { shares, overlap_pct: p.overlap_pct, overlap_mode: p.overlap_mode } } });
+  }
+
+  async function paperKeys() {
+    if (!state.keys) {
+      const d = await api("api/papers");
+      state.keys = ((d && d.papers) || []).map((p) => p.key).filter(Boolean);
+    }
+    return state.keys;
+  }
+
+  const assignedKeys = () => new Set(Object.values(state.data.assigned || {}).flat());
+
+  /* ------------------------------------------------------------ page */
+
+  async function render(container) {
     if (!container) return;
-    container.replaceChildren(el("p", { class: "oa-muted", text: "Loading…" }));
-    state = { container, token: 0, pollTimer: null };
-    renderTab();
+    state = { container, data: null, plan: null, keys: null, token: {}, pollTimer: null };
+    container.replaceChildren(muted("Loading…"));
+    await reload();
   }
 
   function close() {
     if (!state) return;
-    const s = state;
+    clearTimeout(state.pollTimer);
     state = null;
-    clearTimeout(s.pollTimer);
-    s.container.replaceChildren();
   }
 
-  // Each render takes a token; a late answer from an earlier render is dropped.
-  async function renderTab() {
+  async function reload() {
     if (!state) return;
     const s = state;
-    s.token += 1;
-    const token = s.token;
+    const token = (s.token = {});
+    let data;
+    let keys;
+    try {
+      data = await api(`${API}/overview`);
+      keys = await paperKeys().catch(() => []);
+    } catch (e) {
+      if (state !== s || s.token !== token) return;
+      const again = button("Try again", "", () => reload());
+      s.container.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) }), again);
+      return;
+    }
+    if (state !== s || s.token !== token) return;
+    s.data = data;
+    s.keys = keys;
+    s.plan = plan();
+    const scroller = s.container.closest(".st-body");
+    const top = scroller ? scroller.scrollTop : 0;
     clearTimeout(s.pollTimer);
-    s.pollTimer = null;
-    const nav = el("nav", { class: "oa-jump", "aria-label": "Project admin sections" });
-    const page = el("div", { class: "oa-inline" });
-    for (const [id, title, sub] of SECTIONS) {
-      const link = el("button", { class: "oa-jump-item", type: "button",
-        text: title, onclick: () => {
-          const target = page.querySelector(`[data-section="${id}"]`);
-          if (target) {
-            target.open = true;
-            target.scrollIntoView({ block: "start", behavior: "smooth" });
-            const h = target.querySelector("summary");
-            if (h) h.focus();
-          }
-        } });
-      nav.append(link);
-      const folder = el("details", { class: "oa-folder", "data-section": id, open: true },
-        el("summary", null,
-          el("span", { class: "oa-folder-title", text: title }),
-          el("span", { class: "oa-muted", text: sub })));
-      page.append(folder);
-      if (id === "share") {
-        // filled asynchronously below only for a Nextcloud project
-        folder.hidden = true;
-      }
-    }
-    s.container.replaceChildren(nav, page);
-
-    for (const [id, title] of SECTIONS) {
-      if (!state || state.token !== token) return;
-      const folder = page.querySelector(`[data-section="${id}"]`);
-      if (!folder) continue;
-      const view = VIEWS[id];
-      if (!view) { folder.hidden = true; continue; }
-      try {
-        const body = await view();
-        if (!state || state.token !== token) return;
-        if (body === null) { folder.hidden = true; continue; }
-        folder.append(body);
-      } catch (e) {
-        if (!state || state.token !== token) return;
-        folder.append(el("p", { class: "oa-error", role: "alert", text: explain(e) }));
-      }
-    }
+    s.container.replaceChildren(
+      generalCard(), collaboratorsCard(), overlapCard(), runCard(), auditCard());
+    if (scroller) scroller.scrollTop = top;
   }
 
-  /* ------------------------------------------------------------ People section */
+  /* ------------------------------------------------------------ General */
 
-  VIEWS.people = async function () {
-    const [mem, usr, status] = await Promise.all([
-      api(`${API}/members`),
-      api(`${API}/users`).catch(() => ({ users: [] })),
-      api("api/online/status").catch(() => null),
-    ]);
-    const members = listOf(mem, "members");
-    const users = listOf(usr, "users");
-    const memberIds = new Set(members.map((m) => String(uidOf(m))));
-    const sas = /(^|[\/.])syncandshare\.lrz\.de/i.test(String((status && status.server) || ""));
-    const link = status && status.backend === "nextcloud" && !sas;
+  function generalCard() {
+    const s = state.data.settings || {};
+    const bl = s.blinding || {};
+    const rows = VISIBILITY.map(([id, label]) => el("div", { class: "oa-row" },
+      el("span", { class: "oa-row-label", text: label }),
+      segmented(`${label}: what coders see of each other`,
+        [["blinded", "Hidden"], ["visible", "Visible"]], bl[id] || "blinded",
+        async (v) => {
+          const ok = await run(null, () => api(`${API}/settings`, { method: "PATCH",
+            body: { blinding: { [id]: v } } }),
+          v === "visible" ? `${label}: coders now see each other's work` : `${label}: hidden between coders`);
+          return ok !== undefined;
+        })));
+    return card("general", "General", null, null,
+      el("h4", { text: "Can coders see each other's work?" }),
+      rows,
+      muted("Hidden keeps coders independent. In coding, a paper's other codings appear once the "
+        + "coder has finished that paper. Owners always see everything."),
+      publishBlock(),
+      limitsBlock(s));
+  }
 
-    const people = memberTable(members, users, link);
-    if (link) {
-      // Nextcloud/Sync+Share: the accounts belong to Nextcloud.  People with
-      // their own account sign in; everyone else joins through an invitation
-      // in the next section, which adds them to this table.
-      return el("div", null,
-        section("People", people,
-          el("p", { class: "oa-muted", text:
-            "Co-authors with their own Nextcloud account sign in with it and appear here "
-            + "once you add them. Co-authors without an account join with an invitation "
-            + "(see “Share link”) — they appear here marked “invitation”." })));
-    }
-    return el("div", null,
-      section("People", people),
-      section("Add a person", addPersonForm(users, memberIds)));
+  function limitsBlock(s) {
+    const num = (key, value, label, hint) => {
+      const inp = el("input", { class: "input oa-num", type: "number", min: "1", step: "1", value: String(value) });
+      inp.addEventListener("change", () => {
+        const n = Math.round(Number(inp.value));
+        if (!(n >= 1)) { inp.value = String(value); notify("Enter a whole number of hours, at least 1", "err"); return; }
+        inp.value = String(n);
+        run(null, () => api(`${API}/settings`, { method: "PATCH", body: { [key]: n } }), "Saved");
+      });
+      return field(label, inp, hint);
+    };
+    return el("details", { class: "oa-more" },
+      el("summary", { text: "Time limits" }),
+      el("div", { class: "oa-form-row" },
+        num("lock_ttl_h", Math.round(s.lock_ttl_h || 24), "A paper stays reserved (hours)",
+          "While someone works on a paper, others cannot edit it. The reservation ends after this time."),
+        num("max_offline_lease_h", Math.round(s.max_offline_lease_h || 72), "Longest time offline (hours)",
+          "How long a paper can be taken along without a connection.")));
+  }
+
+  /* publishing: the folder on this computer goes into the online project */
+  function publishBlock() {
+    const status = (window.CSOnline && window.CSOnline.status && window.CSOnline.status()) || {};
+    if (status.browser) return null; // the folder is on somebody's computer, not on the server
+    const path = el("input", { class: "input", type: "text", autocomplete: "off", spellcheck: "false",
+      placeholder: "Project folder on this computer", "aria-label": "Project folder to publish" });
+    const pick = button("Choose…", "");
+    pick.addEventListener("click", async () => {
+      const r = await run(pick, () => api("api/pick-root", { method: "POST", body: {} })
+        .catch(() => ({ ok: false, error: "Type the folder path instead." })));
+      if (r && r.ok && r.path) path.value = r.path;
+      else if (r && r.error && r.error !== "cancelled") notify(r.error, "err");
+    });
+    const go = button("Publish", "");
+    const bar = el("progress", { max: "1", value: "0", "aria-label": "Publishing" });
+    const line = el("p", { class: "oa-muted" });
+    const errs = el("ul", { class: "oa-errlist", hidden: true });
+    const progress = el("div", { class: "oa-progress", hidden: true, "aria-live": "polite" }, bar, line, errs);
+    const s = state;
+    let watching = false;
+
+    const draw = (p) => {
+      const running = !!(p && p.running);
+      const idle = !p || p.state === "idle";
+      const list = (p && Array.isArray(p.errors)) ? p.errors : [];
+      progress.hidden = idle;
+      bar.hidden = !running;
+      bar.max = (p && p.total) || 1;
+      bar.value = Math.min((p && p.done) || 0, bar.max);
+      line.textContent = idle ? "" : running
+        ? `${p.done || 0} of ${p.total || "?"} files checked, ${p.pushed || 0} sent`
+        : list.length ? `Finished with ${plural(list.length, "problem")}`
+        : `Published: ${p.pushed || 0} files sent, ${p.skipped || 0} already up to date`;
+      errs.hidden = !list.length;
+      errs.replaceChildren(...list.slice(0, 100).map((x) => el("li", { text: String(x) })));
+      go.disabled = running;
+      return running;
+    };
+    const poll = async () => {
+      if (state !== s || !progress.isConnected) return;
+      const p = await api(`${API}/publish`).catch(() => null);
+      if (draw(p)) { watching = true; s.pollTimer = setTimeout(poll, POLL_MS); }
+      else if (watching) {
+        watching = false;
+        notify((p && p.errors && p.errors.length) ? "Publishing finished with problems" : "Publishing finished",
+          (p && p.errors && p.errors.length) ? "err" : "ok");
+      }
+    };
+    go.addEventListener("click", async () => {
+      const src = path.value.trim();
+      if (!src) { notify("Choose the project folder first", "err"); path.focus(); return; }
+      if (!await confirmed("Publish this folder?",
+        `Every project file in ${src} that differs replaces the copy in the online project `
+        + `“${state.data.name}”. Files that exist only online stay.`, "Publish")) return;
+      if (await run(go, () => api(`${API}/publish`, { method: "POST", body: { source_root: src } }), "Publishing started")) {
+        watching = true;
+        poll();
+      }
+    });
+    setTimeout(poll, 0);
+    return el("div", { class: "oa-block" },
+      el("h4", { text: "Publish a folder" }),
+      muted("Copies a project folder from this computer into this online project, for example to set it up "
+        + "or to bring in new papers. It can be repeated; unchanged files are skipped."),
+      el("div", { class: "oa-inline-form" }, path, pick, go),
+      progress);
+  }
+
+  /* ------------------------------------------------------------ Collaborators */
+
+  const STATUS = {
+    invited: ["not joined yet", "warn"],
+    expired: ["invitation expired", "danger"],
+    withdrawn: ["access withdrawn", "danger"],
+    disabled: ["account disabled", "danger"],
   };
 
-  /* ------------------------------------------------------------ Share link (D11)
-  /* ------------------------------------------------------------ Share link (D11)
-
-     A Nextcloud public share link (password + edit rights) is scoped to this
-     one folder, so co-authors join without a Nextcloud account and the owner
-     never hands out his own app password.  The password lives in the owner's
-     credential store, never in the project; the invitation text carries it to
-     the coder (plain by default, or protected with a passphrase). */
-
-  function copyText(text) {
-    const done = () => notify("Copied to the clipboard");
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(() => fallback());
-    } else {
-      fallback();
-    }
-    function fallback() {
-      const ta = el("textarea", { style: "position:fixed;left:-9999px" });
-      ta.value = text;
-      document.body.append(ta);
-      ta.select();
-      try { document.execCommand("copy"); done(); } catch (_) { notify("Copy failed — select the text", "err"); }
-      ta.remove();
-    }
-  }
-
-  function saveInviteFile(name, text) {
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: name || "invitation.csinvite" });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-  }
-
-  function invitationNode(data, outlet) {
-    const who = (data.member && (data.member.display_name || data.member.username)) || "the coder";
-    const inv = el("textarea", { class: "oa-input oa-invite-text", rows: 5, readonly: true,
-      spellcheck: "false", "aria-label": `Invitation for ${who}` });
-    inv.value = data.invitation || "";
-    const mail = el("textarea", { class: "oa-input oa-invite-text", rows: 5, readonly: true,
-      "aria-label": `E-mail text for ${who}` });
-    mail.value = data.instructions || "";
-    const box = el("div", { class: "oa-invite" },
-      el("h4", { text: `Invitation for ${who}` }),
-      el("p", { class: "oa-muted", text:
-        "Send this as it is — the coder pastes it into CodingStudio (“Join with an invitation”). "
-        + "The invitation is personal and can be withdrawn at any time." }),
-      field("Invitation text (the coder pastes this)", inv),
-      field("E-mail text you can paste", mail),
-      el("div", { class: "oa-actions-row" },
-        el("button", { class: "btn primary", type: "button", text: "Copy invitation",
-          onclick: () => copyText(inv.value) }),
-        el("button", { class: "btn", type: "button", text: "Copy e-mail text",
-          onclick: () => copyText(mail.value) }),
-        el("button", { class: "btn", type: "button", text: "Save as file…",
-          onclick: () => saveInviteFile(data.filename, inv.value) }),
-        el("button", { class: "btn ghost", type: "button", text: "Close",
-          onclick: () => box.remove() })));
-    if (outlet) outlet.prepend(box);
+  function collaboratorsCard() {
+    const data = state.data;
+    const sas = data.kind === "syncandshare";
+    const add = button(sas ? "Add person" : "Invite", "primary", () => inviteDialog());
+    add.disabled = data.invites_supported === false;
+    const total = (state.keys || []).length;
+    const sum = el("p", { class: "oa-muted", "aria-live": "polite" });
+    const estimates = [];
+    const refresh = () => {
+      const t = shareTotal();
+      estimates.forEach(([m, node]) => { node.textContent = t && total ? `≈ ${expected(m, total)} papers` : ""; });
+      sum.textContent = !t ? "Give at least one person a share to distribute papers."
+        : Math.abs(t - 100) < 1 ? "" : `The shares add up to ${Math.round(t * 10) / 10} %; they are scaled to 100 % when papers are assigned.`;
+    };
+    const rows = data.members.map((m) => {
+      const est = el("span", { class: "oa-hint" });
+      const row = memberRow(m, est, refresh);
+      if (!isGone(m)) estimates.push([m, est]);
+      return row;
+    });
+    const even = button("Split evenly", "ghost", async () => {
+      // every coder, also one invited a minute ago; an owner only if they code
+      const list = coders().filter((m) => m.role !== "owner" || (state.plan.shares[m.username] || 0) > 0);
+      const who = list.length ? list : coders();
+      coders().forEach((m) => { state.plan.shares[m.username] = 0; });
+      who.forEach((m) => { state.plan.shares[m.username] = Math.round(1000 / who.length) / 10; });
+      if (await run(even, savePlan)) reload();
+    });
+    state.onPlan = refresh;
+    const box = card("collaborators", "Collaborators",
+      sas ? "Share the folder with each person in Sync+Share, then add them here." : null, add,
+      data.invites_supported === false
+        ? el("p", { class: "oa-note", text: "This server is older than the app and cannot create invitation links yet. Update the server." }) : null,
+      el("div", { class: "oa-people" }, table(["Name", "Role", "Share of papers", "Assigned papers", ""], rows)),
+      el("div", { class: "oa-actions-row" }, even, sum),
+      data.kind === "nextcloud" ? shareLinkBlock() : null);
+    refresh();
     return box;
   }
 
-  function inviteForm(outlet, onDone) {
-    const name = el("input", { class: "oa-input", type: "text", autocomplete: "off",
-      placeholder: "the coder's name, e.g. Anna Berger" });
-    const tags = chipInput([], "Coder tag(s) for the new coder");
-    const tasks = taskBoxes(["coding"]);
-    const protect = el("input", { type: "checkbox" });
-    const phrase = el("input", { class: "oa-input", type: "password", autocomplete: "new-password",
-      placeholder: "at least 6 characters" });
-    phrase.disabled = true;
-    protect.addEventListener("change", () => { phrase.disabled = !protect.checked; });
-    const btn = el("button", { class: "btn primary", type: "button", text: "Invite coder" });
-    btn.addEventListener("click", action(btn, async () => {
-      const body = { display_name: name.value.trim(), tags: tags.get(), tasks: tasks.get() };
-      if (!body.display_name) throw new AdminError("bad_request", "A display name is required.");
-      if (!body.tags.length) throw new AdminError("bad_request", "At least one coder tag is required — the tag names the coder's coding files.");
-      if (protect.checked) {
-        if (phrase.value.length < 6) throw new AdminError("bad_request", "Use at least 6 characters for the passphrase.");
-        body.passphrase = phrase.value;
-      }
-      const data = await api("api/online/link/invite", { method: "POST", body });
-      invitationNode(data, outlet);
-      if (onDone) await onDone();
-    }, "Coder invited — copy the invitation below"));
-    return el("div", null,
-      el("div", { class: "oa-form-row" }, field("Display name", name), field("Tags", tags.node)),
-      el("div", { class: "oa-form-row" }, field("Tasks", tasks.node)),
-      el("div", { class: "oa-form-row" },
-        el("label", { class: "oa-check" }, protect, "Protect the invitation with a passphrase"),
-        field("Passphrase", phrase)),
-      el("p", { class: "oa-muted", text:
-        "Without a passphrase the invitation can be used by anyone who receives it — that is the "
-        + "usual choice, because the link reaches this one folder only and can be withdrawn. With a "
-        + "passphrase, send it separately (for example by chat)." }),
-      el("div", { class: "oa-actions-row" }, btn));
+  const shareTotal = () => coders().reduce((a, m) => a + (state.plan.shares[m.username] || 0), 0);
+
+  // expected number of codings of one person, overlap included
+  function expected(m, total) {
+    const p = state.plan;
+    const n = coders().filter((x) => (p.shares[x.username] || 0) > 0).length;
+    const each = p.overlap_mode === "all" ? n : Math.min(2, n);
+    const double = n > 1 ? Math.round(total * p.overlap_pct / 100) : 0;
+    const t = shareTotal();
+    return t ? Math.round((total + double * (each - 1)) * (p.shares[m.username] || 0) / t) : 0;
   }
 
-  function linkMembersTable(members, outlet, refresh) {
-    const rows = members.map((m) => {
-      const who = m.display_name || m.username;
-      const stateTag = m.revoked
-        ? badge("withdrawn", "warn")
-        : badge("active", "ok");
-      const show = el("button", { class: "btn", type: "button", text: "Invitation" });
-      show.addEventListener("click", action(show, async () => {
-        const data = await api(`api/online/link/invite/${enc(m.username)}`);
-        invitationNode(data, outlet);
-      }));
-      const again = el("button", { class: "btn", type: "button", text: "Re-issue" });
-      again.addEventListener("click", () => {
-        if (!window.confirm(`Re-issue the invitation for ${who}? The invitation they already have stops working.`)) return;
-        action(again, async () => {
-          const data = await api(`api/online/link/invite/${enc(m.username)}/reissue`, { method: "POST", body: {} });
-          invitationNode(data, outlet);
-          await refresh();
-        }, `New invitation for ${who} — send it now`)();
-      });
-      const withdraw = el("button", { class: "btn danger", type: "button", text: "Withdraw" });
-      withdraw.addEventListener("click", () => {
-        if (!window.confirm(`Withdraw ${who}'s invitation? Their app becomes read-only; nothing they coded is deleted.`)) return;
-        action(withdraw, async () => {
-          await api(`api/online/link/invite/${enc(m.username)}`, { method: "DELETE" });
-          await refresh();
-        }, `Withdrawn: ${who}`)();
-      });
-      return el("tr", null,
-        td(who), td(m.username || ""), td((m.tags || []).join(", ")),
-        td((m.tasks || []).join(", ")), td(fmtTime(m.invited_at)),
-        el("td", null, stateTag),
-        el("td", { class: "oa-actions" }, show, again, withdraw));
-    });
-    return table(["Name", "App identity", "Tags", "Tasks", "Invited", "Status", ""],
-      rows, "No coder joined with an invitation yet.");
-  }
-
-  async function shareLinkPanel() {
-    let data;
-    try {
-      data = await api("api/online/link");
-    } catch (e) {
-      return section("Share link", el("p", { class: "oa-muted",
-        text: `The share link could not be read: ${explain(e)}` }));
+  function memberRow(m, est, refresh) {
+    const who = nameOf(m);
+    const [text, tone] = STATUS[m.status] || [];
+    const role = el("select", { class: "select", "aria-label": `Role of ${who}` },
+      [["coder", "Coder"], ["owner", "Owner"], ...(m.role === "viewer" ? [["viewer", "Viewer"]] : [])]
+        .map(([v, t]) => el("option", { value: v, text: t, selected: v === m.role })));
+    const locked = !m.user_id || m.status === "invitation" || m.status === "withdrawn";
+    if (locked) {
+      role.disabled = true;
+      role.title = m.status === "invitation" || m.status === "withdrawn"
+        ? "An owner needs a Nextcloud account of their own" : "You own this folder";
     }
-    const body = el("div", { class: "oa-link" });
-    const outlet = el("div", { class: "oa-invites" });
-    const refresh = async () => {
-      const fresh = await api("api/online/link").catch(() => data);
-      data = fresh;
-      render();
+    role.addEventListener("change", async () => {
+      const promote = role.value === "owner";
+      const ok = (!m.me || await confirmed("Give up ownership?",
+        "You will not be able to open these settings any more.", "Change my role", true))
+        && (!promote || await confirmed(`Make ${who} an owner?`,
+          "Owners see all work, even where it is hidden between coders, and can change these settings.", "Make owner"));
+      if (ok && await run(role, () => putMember(m, { role: role.value }), `${who} is now ${promote ? "an owner" : "a coder"}`)) reload();
+      else role.value = m.role;
+    });
+
+    const share = el("input", { class: "input oa-num", type: "number", min: "0", max: "100", step: "any",
+      value: String(state.plan.shares[m.username] || 0), "aria-label": `Share of papers for ${who}, in percent` });
+    share.addEventListener("change", async () => {
+      const v = Math.min(100, Math.max(0, Number(share.value) || 0));
+      share.value = String(v);
+      state.plan.shares[m.username] = v;
+      refresh();
+      if (state.drawEstimate) state.drawEstimate();
+      await run(null, savePlan);
+    });
+
+    const papers = button("Assign papers…", "", () => papersDialog(m));
+    const inviteBtn = m.can_invite && ["invited", "expired", "invitation", "withdrawn"].includes(m.status)
+      ? button("Invitation link", "", () => showInvitation(m)) : null;
+    const edit = button("Edit", "ghost", () => editDialog(m));
+    edit.setAttribute("aria-label", `Edit ${who}`);
+    const pct = m.assigned ? Math.round((m.done / m.assigned) * 100) : 0;
+    return el("tr", { "data-member": m.username },
+      el("td", null, el("b", { text: who }), m.me ? " (you)" : "",
+        el("div", { class: "oa-hint" }, m.username && m.username !== who ? m.username : "",
+          text ? [" ", badge(text, tone)] : null)),
+      el("td", null, role),
+      el("td", null, isGone(m) ? "" : el("div", { class: "oa-share" }, share, "%", est)),
+      el("td", null, m.assigned
+        ? el("div", null, `${m.done} of ${m.assigned} finished`,
+          el("div", { class: "oa-bar", role: "img", "aria-label": `${pct} % finished` }, el("i", { style: `width:${pct}%` })))
+        : el("span", { class: "oa-hint", text: "none yet" })),
+      el("td", { class: "oa-actions" }, el("div", null, isGone(m) ? null : papers, inviteBtn, edit)));
+  }
+
+  function putMember(m, patch) {
+    return api(`${API}/members/${m.user_id}`, { method: "PUT",
+      body: { role: m.role, tags: m.tags || [], tasks: m.tasks || [], ...patch } });
+  }
+
+  /* -- invite */
+
+  function inviteDialog() {
+    const { kind, accounts } = state.data;
+    const box = dialog(kind === "syncandshare" ? "Add a person" : "Invite a person");
+    const name = el("input", { class: "input", type: "text", autocomplete: "off", placeholder: "Anna Berger", maxlength: "80" });
+    const account = el("input", { class: "input", type: "text", autocomplete: "off", spellcheck: "false",
+      placeholder: kind === "syncandshare" ? "ab12cde@campus.lmu.de" : "Nextcloud username" });
+    const accountField = field(kind === "syncandshare" ? "LRZ account" : "Nextcloud username", account);
+    const role = el("select", { class: "select" },
+      el("option", { value: "coder", text: "Coder" }), el("option", { value: "owner", text: "Owner" }));
+    const roleField = field("Role", role, "Owners can change these settings and see everyone's work.");
+    const hint = muted("");
+    const err = el("p", { class: "oa-error", role: "alert", hidden: true });
+    const go = button("", "primary");
+    let mode = kind === "syncandshare" ? "account" : "invite";
+
+    const sync = () => {
+      accountField.hidden = mode !== "account";
+      // a share-link invitation can never be an owner
+      roleField.hidden = kind === "nextcloud" && mode === "invite";
+      if (roleField.hidden) role.value = "coder";
+      hint.textContent = mode === "account"
+        ? (kind === "syncandshare"
+          ? "Share the folder with this person in Sync+Share as well: adding them here does not share it."
+          : "Share the folder with this person in Nextcloud as well: adding them here does not share it.")
+        : kind === "server" ? "You get a link to send. It works once; the person chooses a password with it."
+        : "You get an invitation to send. No Nextcloud account is needed.";
+      go.textContent = mode === "account" ? "Add" : "Create invitation";
     };
+    const toggle = kind === "nextcloud" ? segmented("How the person joins",
+      [["invite", "With an invitation"], ["account", "With their own account"]], mode,
+      async (v) => { mode = v; sync(); }) : null;
 
-    function render() {
-      body.replaceChildren();
-      const out = outlet;
-      if (!data.link) {
-        // no link yet: create one (OCS) or attach one made in Nextcloud
-        const what = el("p", { class: "oa-muted", text:
-          "A share link lets co-authors join this project without a Nextcloud account: the link "
-          + "reaches this folder only and can be withdrawn at any time." });
-        const create = el("button", { class: "btn primary", type: "button",
-          text: "Create a share link", disabled: data.available === false });
-        create.addEventListener("click", action(create, async () => {
-          const made = await api("api/online/link", { method: "POST", body: { action: "create" } });
-          data = made;
-          render();
-        }, "Share link created — now invite a coder"));
-        const url = el("input", { class: "oa-input", type: "text", spellcheck: "false",
-          placeholder: "https://cloud.example.org/s/…" });
-        const password = el("input", { class: "oa-input", type: "password", autocomplete: "off",
-          placeholder: "the link password" });
-        const attach = el("button", { class: "btn", type: "button", text: "Use this link" });
-        attach.addEventListener("click", action(attach, async () => {
-          const made = await api("api/online/link", { method: "POST",
-            body: { action: "attach", url: url.value.trim(), password: password.value } });
-          data = made;
-          render();
-        }, "Link saved — now invite a coder"));
-        body.append(what, el("div", { class: "oa-actions-row" }, create));
-        if (data.available === false) {
-          body.append(el("p", { class: "oa-note", text: String(data.reason || "") }));
-        }
-        body.append(el("h4", { text: "Or use a link you made in Nextcloud" }),
-          el("p", { class: "oa-muted", text:
-            "In Nextcloud open the project folder → Share → “Share link”, set a password, allow "
-            + "editing, and paste the link here." }),
-          el("div", { class: "oa-form-row" }, field("Share link", url), field("Link password", password)),
-          el("div", { class: "oa-actions-row" }, attach));
-        body.append(out);
-        return;
-      }
-      // a link exists
-      const link = data.link;
-      const shareUrl = el("input", { class: "oa-input", type: "text", readonly: true });
-      shareUrl.value = data.share_url || link.public_root || "";
-      const copy = el("button", { class: "btn", type: "button", text: "Copy link",
-        onclick: () => copyText(shareUrl.value) });
-      body.append(
-        el("h4", { text: "The share link" }),
-        el("div", { class: "oa-form-row" }, field("Link (share it only if you want)", shareUrl)),
-        el("div", { class: "oa-actions-row" }, copy),
-        el("p", { class: "oa-muted", text:
-          "The link's password stays in your credential store on this computer; the invitations "
-          + "below already contain it, so you do not have to type it again." }));
-      if (!data.password_stored) {
-        const pw = el("input", { class: "oa-input", type: "password", autocomplete: "off" });
-        const save = el("button", { class: "btn primary", type: "button", text: "Save the link password" });
-        save.addEventListener("click", action(save, async () => {
-          const made = await api("api/online/link", { method: "POST",
-            body: { action: "save_password", password: pw.value } });
-          data = made;
-          render();
-        }, "Link password saved — invitations can be generated again"));
-        body.append(el("p", { class: "oa-note", text:
-          "The link password is not stored on this computer, so invitations cannot be generated. "
-          + "Type it once (Nextcloud → the share → password)." }),
-          el("div", { class: "oa-form-row" }, field("Link password", pw)),
-          el("div", { class: "oa-actions-row" }, save));
-      }
-      const renew = el("button", { class: "btn danger", type: "button", text: "Renew link password" });
-      renew.addEventListener("click", () => {
-        if (!window.confirm("Renew the link password? Every coder has to accept a new invitation; "
-          + "their app keeps the papers and edits it already has.")) return;
-        action(renew, async () => {
-          const made = await api("api/online/link/renew", { method: "POST", body: {} });
-          data = await api("api/online/link");
-          render();
-          (made.invitations || []).forEach((row) => invitationNode(row, out));
-          notify("New link password — send every coder a fresh invitation", "ok");
-        }, null)();
-      });
-      const del = el("button", { class: "btn danger", type: "button", text: "Delete link" });
-      del.addEventListener("click", () => {
-        if (!window.confirm("Delete the share link? Everyone who joined with it loses access "
-          + "immediately (their own files stay on their computer).")) return;
-        action(del, async () => {
-          await api("api/online/link", { method: "DELETE" });
-          data = await api("api/online/link");
-          render();
-        }, "Share link deleted")();
-      });
-      body.append(el("div", { class: "oa-actions-row" }, renew, del));
-      body.append(el("h4", { text: "Invite a coder" }), inviteForm(out, refresh));
-      body.append(el("h4", { text: "Coders with an invitation" }),
-        linkMembersTable(data.members || [], out, refresh));
-      body.append(out);
-    }
-
-    render();
-    return section(data.available === false && !data.link
-      ? "Share link (this server cannot create one)"
-      : "Share link", body);
-  }
-
-  function accountState(member, users, link) {
-    if (link || String(member.login || "") === "link") {
-      return el("span", { class: "oa-muted", text: String(member.login || "") === "link"
-        ? "invitation" : "account" });
-    }
-    const u = users.find((x) => String(x.username) === String(member.username));
-    if (!u) return el("span", { class: "oa-muted", text: "no account" });
-    if (u.disabled) return badge("disabled", "warn");
-    return badge("active", "ok");
-  }
-
-  function memberTable(members, users = [], link = false) {
-    const rows = members.map((m) => {
-      const who = nameOf(m);
-      const uid = enc(uidOf(m));
-      const role = el("select", { class: "oa-input", "aria-label": `Role of ${who}` },
-        ROLES.map((r) => el("option", { value: r, text: r, selected: r === m.role })));
-      const tags = chipInput(m.tags, `Tags of ${who}`);
-      const tasks = taskBoxes(m.tasks);
-      const save = el("button", { class: "btn primary", type: "button", text: "Save" });
-      const rm = el("button", { class: "btn danger", type: "button", text: "Remove" });
-      save.addEventListener("click", action(save, () => api(`${API}/members/${uid}`, {
-        method: "PUT",
-        body: { role: role.value, tags: tags.get(), tasks: tasks.get() },
-      }), `Saved ${who}`));
-      rm.addEventListener("click", () => {
-        if (!window.confirm(`Remove ${who} from this project? Their existing work stays in the project.`)) return;
-        action(rm, async () => {
-          await api(`${API}/members/${uid}`, { method: "DELETE" });
-          await renderTab();
-        }, `Removed ${who}`)();
-      });
-      // the server account's on/off switch belongs to the same person row
-      // (it used to be a second table of the same people)
-      const account = el("td", null, accountState(m, users, link));
-      const u = users.find((x) => String(x.username) === String(m.username));
-      if (u && !link && m.role !== "owner") {
-        const toggle = el("button", { class: "btn ghost", type: "button",
-          text: u.disabled ? "Enable account" : "Disable account" });
-        toggle.addEventListener("click", action(toggle, async () => {
-          await api(`${API}/users/${enc(u.id)}`, { method: "PATCH", body: { disabled: !u.disabled } });
-          await renderTab();
-        }, u.disabled ? `Enabled ${u.username}` : `Disabled ${u.username}`));
-        account.append(" ", toggle);
-      }
-      return el("tr", null,
-        td(who), td(m.username || ""), account,
-        el("td", null, role),
-        el("td", null, tags.node),
-        el("td", null, tasks.node),
-        el("td", { class: "oa-actions" }, save, rm));
-    });
-    return table(["Name", "Username", "Account", "Role", "Tags", "Tasks", ""], rows,
-      "Nobody yet — add a person below.");
-  }
-
-  function addPersonForm(users, memberIds) {
-    const candidates = users.filter((u) => !memberIds.has(String(u.id)) && !u.disabled);
-    const existing = el("input", { type: "radio", name: "oa-add-mode", value: "existing",
-      checked: candidates.length > 0 });
-    const fresh = el("input", { type: "radio", name: "oa-add-mode", value: "new",
-      checked: candidates.length === 0 });
-    const pick = el("select", { class: "oa-input", "aria-label": "Existing account" },
-      candidates.map((u) => el("option", { value: String(u.id),
-        text: `${u.display_name || u.username} (${u.username})` })));
-    const username = el("input", { class: "oa-input", type: "text", autocomplete: "off",
-      placeholder: "e.g. aberger" });
-    const display = el("input", { class: "oa-input", type: "text", autocomplete: "off",
-      placeholder: "e.g. Anna Berger" });
-    const password = el("input", { class: "oa-input", type: "password", autocomplete: "new-password",
-      placeholder: "initial password you hand over" });
-    const role = el("select", { class: "oa-input", "aria-label": "Role" },
-      ROLES.map((r) => el("option", { value: r, text: r, selected: r === "coder" })));
-    const tags = chipInput([], "Coder tag(s)");
-    const tasks = taskBoxes(["coding"]);
-    const existingRow = el("div", { class: "oa-form-row" }, field("Account", pick));
-    const newRow = el("div", { class: "oa-form-row" },
-      field("Username", username), field("Display name", display), field("Initial password", password));
-    const syncMode = () => {
-      const isNew = fresh.checked;
-      existingRow.hidden = isNew;
-      newRow.hidden = !isNew;
-    };
-    existing.addEventListener("change", syncMode);
-    fresh.addEventListener("change", syncMode);
-    syncMode();
-    const btn = el("button", { class: "btn primary", type: "button", text: "Add person" });
-    btn.addEventListener("click", action(btn, async () => {
-      if (fresh.checked) {
-        if (!username.value.trim() || !password.value) {
-          throw new AdminError("bad_request", "A username and an initial password are needed for a new account.");
-        }
-        const made = await api(`${API}/users`, {
-          method: "POST",
-          body: { username: username.value.trim(), display_name: display.value.trim(),
-                  password: password.value },
-        });
-        const id = (made && (made.id || (made.user && made.user.id))) || username.value.trim();
-        await api(`${API}/members/${enc(id)}`, {
-          method: "PUT", body: { role: role.value, tags: tags.get(), tasks: tasks.get() },
-        });
-      } else {
-        if (!pick.value) throw new AdminError("bad_request", "Choose an account.");
-        await api(`${API}/members/${enc(pick.value)}`, {
-          method: "PUT", body: { role: role.value, tags: tags.get(), tasks: tasks.get() },
-        });
-      }
-      await renderTab();
-    }, "Person added"));
-    return el("div", null,
-      el("div", { class: "oa-radio-group", role: "radiogroup", "aria-label": "New or existing account" },
-        el("label", { class: "oa-check" }, existing, "Existing account"),
-        el("label", { class: "oa-check" }, fresh, "New account")),
-      existingRow, newRow,
-      el("div", { class: "oa-form-row" }, field("Role", role), field("Tags", tags.node)),
-      el("div", { class: "oa-form-row" }, field("Tasks", tasks.node)),
-      el("div", { class: "oa-actions-row" }, btn));
-  }
-
-  /* ------------------------------------------------------------ Share section */
-
-  VIEWS.share = async function () {
-    const status = await api("api/online/status").catch(() => null);
-    const sas = /(^|[\/.])syncandshare\.lrz\.de/i.test(String((status && status.server) || ""));
-    if (!status || status.backend !== "nextcloud" || sas) {
-      return null;                       // only a Nextcloud project has share links
-    }
-    return el("div", null, await shareLinkPanel());
-  };
-
-  /* ------------------------------------------------------------ Settings tab */
-  /* ------------------------------------------------------------ Settings tab */
-
-  VIEWS.settings = async function () {
-    const raw = await api(`${API}/settings`);
-    const s = (raw && raw.settings) || raw || {};
-    const bl = s.blinding || {};
-    const blindSel = {};
-    const blindRows = STAGES.map((st) => {
-      const sel = el("select", { class: "oa-input", "aria-label": `Blinding for ${st}` },
-        [["blinded", "Blinded"], ["visible", "Visible"]].map(([v, t]) =>
-          el("option", { value: v, text: t, selected: (bl[st] || "blinded") === v })));
-      blindSel[st] = sel;
-      return field(`Blinding: ${st}`, sel);
-    });
-    const lock = el("input", { class: "oa-input", type: "number", min: "0.1", step: "any",
-      value: String(s.lock_ttl_h ?? 24) });
-    const lease = el("input", { class: "oa-input", type: "number", min: "0.1", step: "any",
-      value: String(s.max_offline_lease_h ?? 72) });
-    const save = el("button", { class: "btn primary", type: "button", text: "Save settings" });
-    save.addEventListener("click", action(save, async () => {
-      const lockH = Number(lock.value);
-      const leaseH = Number(lease.value);
-      if (!(Number.isFinite(lockH) && lockH > 0 && Number.isFinite(leaseH) && leaseH > 0)) {
-        throw new AdminError("bad_request", "Lock TTL and offline lease must be positive numbers of hours.");
-      }
-      const blinding = {};
-      for (const st of STAGES) blinding[st] = blindSel[st].value;
-      await api(`${API}/settings`, {
-        method: "PATCH",
-        body: { blinding, lock_ttl_h: lockH, max_offline_lease_h: leaseH },
-      });
-    }, "Settings saved"));
-    return el("div", null,
-      section("Blinding",
-        el("div", { class: "oa-form-row" }, blindRows),
-        el("p", { class: "oa-muted", text: "Blinded: a coder cannot see another tag's work on a paper until they have finished that paper (coding stage). Abstract and fulltext files of other tags stay hidden. Visible: no restriction." })),
-      section("Locks and offline leases",
-        el("div", { class: "oa-form-row" }, field("Lock TTL (hours)", lock), field("Max offline lease (hours)", lease))),
-      el("div", { class: "oa-actions-row" }, save),
-      lockListSection());
-  };
-
-  /* ------------------------------------------------------------ Assignments tab */
-
-  VIEWS.assignments = async function () {
-    const mem = await api(`${API}/members`);
-    const members = listOf(mem, "members");
-    const tags = [...new Set(members.flatMap((m) => m.tags || []))].sort();
-
-    // ---- papers
-    const stageSel = el("select", { class: "oa-input", "aria-label": "Stage" },
-      STAGES.map((s) => el("option", { value: s, text: s })));
-    const keysTA = el("textarea", { class: "oa-input oa-keys", rows: "6", "aria-label": "Paper keys, one per line" });
-    const keysNote = el("span", { class: "oa-muted" });
-    const readKeys = () => [...new Set(keysTA.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
-    const updateKeysNote = () => { keysNote.textContent = `${readKeys().length} keys`; };
-    keysTA.addEventListener("input", updateKeysNote);
-    const useAll = el("button", { class: "btn", type: "button", text: "Use all papers" });
-    useAll.addEventListener("click", action(useAll, async () => {
-      const d = await api("api/papers");
-      const keys = listOf(d, "papers").map((p) => p.key).filter(Boolean);
-      keysTA.value = keys.join("\n");
-      updateKeysNote();
-      return keys.length;
-    }, (n) => `Loaded ${n} paper keys`));
-
-    // ---- mode
-    const modeName = "oa-asg-mode";
-    const radioAuto = el("input", { type: "radio", name: modeName, value: "auto", checked: true });
-    const radioManual = el("input", { type: "radio", name: modeName, value: "manual" });
-    const modeGroup = el("div", { class: "oa-radio-group", role: "radiogroup", "aria-label": "Assignment mode" },
-      el("label", { class: "oa-check" }, radioAuto, "Automatic"),
-      el("label", { class: "oa-check" }, radioManual, "Manual"));
-
-    // ---- automatic: coders are the distinct member tags, each with a share
-    const coderRows = tags.map((tag) => ({
-      tag,
-      share: el("input", { class: "oa-input", type: "number", min: "0", step: "any", value: "1", "aria-label": `Share for ${tag}` }),
-    }));
-    const coderTable = coderRows.length
-      ? table(["Coder (tag)", "Share"], coderRows.map((c) => el("tr", null, td(c.tag), el("td", { class: "oa-num" }, c.share))))
-      : el("p", { class: "oa-muted", text: "No member has a tag yet. Give members tags in the Members tab." });
-    const overlapPct = el("input", { class: "oa-input", type: "number", min: "0", max: "100", step: "any", value: "0" });
-    const overlapMode = el("select", { class: "oa-input", "aria-label": "Overlap mode" },
-      [["pairs", "pairs"], ["all", "all"]].map(([v, t]) => el("option", { value: v, text: t })));
-    const seedInput = el("input", { class: "oa-input", type: "number", step: "1", placeholder: "random", "aria-label": "Seed (blank = random)" });
-    const previewBtn = el("button", { class: "btn", type: "button", text: "Preview" });
-    const commitBtn = el("button", { class: "btn primary", type: "button", text: "Commit", disabled: true });
-    const resultBox = el("div", { "aria-live": "polite" });
-    const autoPanel = el("div", null,
-      section("Coders", coderTable),
-      el("div", { class: "oa-form-row" },
-        field("Overlap %", overlapPct), field("Overlap mode", overlapMode), field("Seed", seedInput)),
-      el("div", { class: "oa-actions-row" }, previewBtn, commitBtn),
-      resultBox);
-
-    function autoBody() {
-      return {
-        stage: stageSel.value,
-        keys: readKeys(),
-        coders: coderRows
-          .map((c) => ({ tag: c.tag, share: Number(c.share.value) }))
-          .filter((c) => Number.isFinite(c.share) && c.share > 0),
-        overlap_pct: Number(overlapPct.value),
-        overlap_mode: overlapMode.value,
-      };
-    }
-    function validateAuto(b, seedRaw) {
-      if (!b.keys.length) throw new AdminError("bad_request", "Add at least one paper key.");
-      if (!b.coders.length) throw new AdminError("bad_request", "Give at least one coder a share above 0.");
-      if (!(Number.isFinite(b.overlap_pct) && b.overlap_pct >= 0 && b.overlap_pct <= 100)) {
-        throw new AdminError("bad_request", "Overlap must be between 0 and 100 %.");
-      }
-      if (b.overlap_mode === "pairs" && b.coders.length < 2 && b.overlap_pct > 0) {
-        throw new AdminError("bad_request", "Pairs overlap needs at least two coders.");
-      }
-      if (seedRaw && !Number.isInteger(Number(seedRaw))) {
-        throw new AdminError("bad_request", "Seed must be a whole number.");
-      }
-    }
-
-    function renderPlan(plan, seed, order) {
-      const per = plan.per_coder || {};
-      const pm = plan.pair_matrix || {};
-      const nPapers = Object.keys(plan.assignments || {}).length;
-      const perTable = table(["Coder", "Papers"],
-        order.map((t) => el("tr", null, td(t), el("td", { class: "oa-num", text: String(per[t] ?? 0) }))),
-        "No coders.");
-      let matrix;
-      if (order.length > 1) {
-        const head = el("tr", null, el("th", { text: "" }), order.map((t) => el("th", { scope: "col", text: t })));
-        const rows = order.map((a) => el("tr", null,
-          el("th", { scope: "row", text: a }),
-          order.map((b) => {
-            if (a === b) return el("td", { class: "oa-num oa-diag", text: "—" });
-            const [x, y] = [a, b].sort();
-            return el("td", { class: "oa-num", text: String(pm[`${x}|${y}`] ?? 0) });
-          })));
-        matrix = el("div", null, el("h4", { text: "Pair matrix (papers both coders get)" }),
-          el("div", { class: "oa-table" }, el("table", null, el("thead", null, head), el("tbody", null, rows))));
-      } else {
-        matrix = el("p", { class: "oa-muted", text: "A pair matrix needs at least two coders." });
-      }
-      resultBox.replaceChildren(
-        el("h4", { text: `Preview: ${nPapers} papers, seed ${seed}` }),
-        el("div", { class: "oa-two" },
-          el("div", null, el("h4", { text: "Per coder" }), perTable),
-          matrix));
-    }
-
-    // Commit is allowed only for exactly the inputs the last preview used.
-    let previewSig = null;
-    const sigOf = (b) => JSON.stringify(b);
-
-    previewBtn.addEventListener("click", action(previewBtn, async () => {
-      const seedRaw = seedInput.value.trim();
-      const body = autoBody();
-      validateAuto(body, seedRaw);
-      const req = seedRaw ? { ...body, seed: Number(seedRaw) } : body;
-      const plan = await api(`${API}/assignments/preview`, { method: "POST", body: req });
-      const seed = (plan.params && plan.params.seed) ?? plan.seed ?? req.seed;
-      if (seed === undefined || seed === null) throw new AdminError("bad_request", "The server returned no seed.");
-      seedInput.value = String(seed);
-      previewSig = sigOf({ ...body, seed: Number(seed) });
-      renderPlan(plan, seed, body.coders.map((c) => c.tag));
-      commitBtn.disabled = false;
-      return plan;
-    }));
-
-    commitBtn.addEventListener("click", action(commitBtn, async () => {
-      const seedRaw = seedInput.value.trim();
-      const body = autoBody();
-      validateAuto(body, seedRaw);
-      if (!seedRaw) throw new AdminError("bad_request", "Preview first; the preview fills the seed.");
-      const req = { ...body, seed: Number(seedRaw) };
-      if (sigOf(req) !== previewSig) {
-        commitBtn.disabled = true;
-        throw new AdminError("bad_request", "The inputs changed since the preview. Preview again.");
-      }
-      const r = await api(`${API}/assignments/commit`, { method: "POST", body: req });
-      previewSig = null;
-      commitBtn.disabled = true;
-      await refreshRuns();
-      return r;
-    }, (r) => `Committed run ${(r && (r.run_id ?? r.id)) ?? ""}`.trim()));
-
-    // Any edit after a preview invalidates it.
-    const invalidate = () => { commitBtn.disabled = true; };
-    autoPanel.addEventListener("input", invalidate);
-    autoPanel.addEventListener("change", invalidate);
-    stageSel.addEventListener("change", invalidate);
-    keysTA.addEventListener("input", invalidate);
-
-    // ---- manual: every picked paper goes to every picked tag
-    const tagSel = el("select", { class: "oa-input", multiple: true,
-      size: String(Math.min(6, Math.max(2, tags.length))), "aria-label": "Tags to assign" },
-      tags.map((t) => el("option", { value: t, text: t })));
-    const assignBtn = el("button", { class: "btn primary", type: "button", text: "Assign to tags" });
-    assignBtn.addEventListener("click", action(assignBtn, async () => {
-      const keys = readKeys();
-      const picked = [...tagSel.selectedOptions].map((o) => o.value);
-      if (!keys.length) throw new AdminError("bad_request", "Add at least one paper key.");
-      if (!picked.length) throw new AdminError("bad_request", "Pick at least one tag.");
-      const r = await api(`${API}/assignments/manual`, {
-        method: "POST",
-        body: { stage: stageSel.value, keys, tags: picked },
-      });
-      await refreshRuns();
-      return r;
-    }, (r) => (r && r.run_id ? `Manual run ${r.run_id} saved` : "Manual assignment saved")));
-    const manualPanel = el("div", { hidden: true },
-      field("Tags", tagSel),
-      el("div", { class: "oa-actions-row" }, assignBtn),
-      el("p", { class: "oa-muted", text: tags.length ? "Each paper in the list goes to every picked tag." : "No member has a tag yet." }));
-
-    const setMode = () => {
-      autoPanel.hidden = !radioAuto.checked;
-      manualPanel.hidden = radioAuto.checked;
-    };
-    radioAuto.addEventListener("change", setMode);
-    radioManual.addEventListener("change", setMode);
-
-    // ---- runs
-    const runsBox = el("div", { "aria-live": "polite" });
-    async function refreshRuns() {
-      try {
-        const d = await api(`${API}/assignments/runs`);
-        const rows = listOf(d, "runs").map((r) => {
-          const id = r.run_id ?? r.id;
-          const params = (r && r.params) || {};
-          const undone = !!(r.undone || r.status === "undone");
-          // /api/online/admin/assignments/runs puts mode and n_keys at the top
-          // level; the server's own shape keeps them in `params`.
-          const mode = r.mode || params.mode || "";
-          const nKeys = r.n_keys ?? params.n_keys ?? params.keys ?? r.papers ?? r.count ?? "";
-          const undo = el("button", { class: "btn danger", type: "button", text: "Undo" });
-          undo.addEventListener("click", () => {
-            if (!window.confirm(`Undo run ${id}? Its assignments are removed from the project.`)) return;
-            action(undo, async () => {
-              await api(`${API}/assignments/runs/${enc(id)}`, { method: "DELETE" });
-              await refreshRuns();
-            }, `Run ${id} undone`)();
-          });
-          return el("tr", null,
-            td(id), td(r.stage || ""), td(mode),
-            td(nKeys, "oa-num"),
-            td(fmtTime(r.ts ?? r.created ?? r.created_at)),
-            el("td", null, undone ? badge("undone") : badge("active", "ok")),
-            el("td", { class: "oa-actions" }, undone ? null : undo));
-        });
-        runsBox.replaceChildren(table(["Run", "Stage", "Mode", "Papers", "Created", "Status", ""], rows, "No assignment runs yet."));
-      } catch (e) {
-        runsBox.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) }));
-      }
-    }
-    const refreshBtn = el("button", { class: "btn ghost", type: "button", text: "Refresh runs" });
-    refreshBtn.addEventListener("click", () => refreshRuns());
-    // The runs list loads once this view is in the DOM.
-    setTimeout(refreshRuns, 0);
-
-    return el("div", null,
-      section("Papers",
-        el("div", { class: "oa-form-row" }, field("Stage", stageSel)),
-        el("div", { class: "oa-form-row" }, field("Paper keys (one per line)", keysTA)),
-        el("div", { class: "oa-actions-row" }, useAll, keysNote)),
-      section("Mode", modeGroup, autoPanel, manualPanel),
-      section("Runs", el("div", { class: "oa-actions-row" }, refreshBtn), runsBox));
-  };
-
-  /* ------------------------------------------------------------ Locks tab */
-
-  async function lockListSection() {
-    const d = await api("api/online/locks").catch(() => ({ locks: [] }));
-    const rows = listOf(d, "locks").map((l) => {
-      const key = l.key;
-      const force = el("button", { class: "btn danger", type: "button", text: "Force release" });
-      force.addEventListener("click", () => {
-        if (!window.confirm(`Force-release the lock on "${key}"? The holder loses it without saving.`)) return;
-        action(force, async () => {
-          await api(`${API}/locks/${enc(key)}`, { method: "DELETE" });
-          await renderTab();
-        }, `Released ${key}`)();
-      });
-      return el("tr", null,
-        td(key),
-        td(`${l.display_name || l.user || ""}${l.mine === true ? " (you)" : ""}`),
-        td(l.client_id ? String(l.client_id).slice(0, 12) : ""),
-        td(fmtTime(l.acquired)),
-        td(fmtTime(l.expires)),
-        el("td", null, l.offline ? badge("offline", "warn") : badge("online", "ok")),
-        el("td", null, l.expired ? badge("expired", "warn") : badge("held", "ok")),
-        el("td", { class: "oa-actions" }, force));
-    });
-    return section("Locks held right now",
-      table(["Key", "Holder", "Client", "Acquired", "Expires", "Mode", "State", ""], rows,
-        "No locks are held."));
-  }
-
-  /* ------------------------------------------------------------ Audit tab */
-
-  VIEWS.audit = async function () {
-    const d = await api(`${API}/audit?limit=200`);
-    // The server answers {audit: [{id, ts, user_id, username, action, detail}]}
-    // (detail is the JSON object the action wrote); older shapes may carry
-    // `entries`, `user`/`actor`, `details`.
-    const entries = listOf(d, "entries").length ? listOf(d, "entries") : listOf(d, "audit");
-    const KNOWN = new Set(["id", "ts", "time", "created_at", "user", "user_id", "username",
-      "display_name", "actor", "action", "target", "key", "path", "detail", "details"]);
-    const rows = entries.slice(0, 200).map((e) => {
-      const rest = {};
-      for (const [k, v] of Object.entries(e)) if (!KNOWN.has(k)) rest[k] = v;
-      const detail = e.detail !== undefined ? e.detail
-        : (e.details !== undefined ? e.details : rest);      let text = "";
-      if (detail !== undefined && detail !== null) {
-        text = typeof detail === "string" ? detail : JSON.stringify(detail);
-        if (text === "{}" || text === "null") text = "";
-      }
-      return el("tr", null,
-        td(fmtTime(e.ts ?? e.time ?? e.created_at)),
-        td(e.username ?? e.user ?? e.display_name ?? e.actor ?? ""),
-        td(e.action ?? ""),
-        td(e.target ?? e.key ?? e.path ?? ""),
-        el("td", { class: "oa-clip", title: text, text }));
-    });
-    const refresh = el("button", { class: "btn ghost", type: "button", text: "Refresh" });
-    refresh.addEventListener("click", () => renderTab());
-    return el("div", null,
-      el("div", { class: "oa-actions-row" }, refresh, el("span", { class: "oa-muted", text: `${rows.length} entries` })),
-      section("Audit log", table(["Time", "By", "Action", "Target", "Details"], rows, "No audit entries.")));
-  };
-
-  /* ------------------------------------------------------------ Publish tab */
-
-  VIEWS.publish = async function () {
-    const token = state.token;
-    let cur = null;
-    try {
-      cur = await api(`${API}/publish`);
-    } catch (e) {
-      if (e.status !== 404) throw e;
-    }
-
-    const srcInput = el("input", { class: "oa-input", type: "text", autocomplete: "off",
-      placeholder: "Folder on this computer", "aria-label": "Source folder path" });
-    const go = el("button", { class: "btn primary", type: "button", text: "Publish folder" });
-    const stateLine = el("p", { class: "oa-muted" });
-    const countLine = el("p", { class: "oa-muted" });
-    const bar = el("progress", { max: "1", value: "0", "aria-label": "Publish progress" });
-    const errBox = el("div", null);
-
-    let wasRunning = false;
-
-    // Shape of GET /api/online/admin/publish: {state, running, done, total,
-    // bytes, errors: [..], pushed, skipped, ...}.  `state` is derived by
-    // routes_online; the counters are the fallback for an older route.
-    function renderProgress(p) {
-      const st = String((p && (p.state ?? p.status)) || "idle");
-      const running = p && typeof p.running === "boolean" ? p.running : !DONE_STATES.includes(st);
-      const done = Number(p && (p.done ?? p.hashed)) || 0;
-      const total = Number(p && p.total) || 0;
-      const bytes = Number(p && p.bytes) || 0;
-      const errList = p && Array.isArray(p.errors) ? p.errors : [];
-      const errCount = p && Array.isArray(p.errors) ? p.errors.length : (Number(p && p.errors) || 0);
-      bar.max = total || 1;
-      bar.value = total ? Math.min(done, total) : 0;
-      stateLine.textContent = st === "idle" && !running
-        ? "No publish has run yet." : `Status: ${st}${running ? " (running)" : ""}`;
-      countLine.textContent = `${done}${total ? ` of ${total}` : ""} files · ${fmtBytes(bytes)}`;
-      errBox.replaceChildren(...(errCount ? [
-        el("h4", { text: `Errors (${errCount})` }),
-        el("ul", { class: "oa-errlist" }, errList.slice(0, 200).map((x) =>
-          el("li", { text: typeof x === "string" ? x : JSON.stringify(x) }))),
-      ] : []));
-      go.disabled = running;
-      return { running, errCount };
-    }
-
-    async function pollOnce() {
-      if (!state || state.token !== token) return;
-      let p;
-      try {
-        p = await api(`${API}/publish`);
-      } catch (e) {
-        if (state && state.token === token) {
-          errBox.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) }));
-          go.disabled = false;
-        }
-        return;
-      }
-      if (!state || state.token !== token) return;
-      const { running, errCount } = renderProgress(p);
-      if (running) {
-        wasRunning = true;
-        state.pollTimer = setTimeout(pollOnce, POLL_MS);
-      } else {
-        state.pollTimer = null;
-        if (wasRunning) {
-          wasRunning = false;
-          notify(errCount ? `Publish finished with ${errCount} error(s)` : "Publish finished",
-            errCount ? "err" : "ok");
-        }
-      }
-    }
-
-    go.addEventListener("click", async () => {
-      const src = srcInput.value.trim();
-      if (!src) {
-        notify("Enter the source folder path.", "err");
-        return;
+    const submit = async () => {
+      err.hidden = true;
+      const body = { display_name: name.value.trim(), role: role.value };
+      if (!body.display_name) { name.focus(); err.textContent = "Type the person's name."; err.hidden = false; return; }
+      if (mode === "account") {
+        body.account = account.value.trim();
+        if (!body.account) { account.focus(); err.textContent = "The account's username is needed."; err.hidden = false; return; }
       }
       go.disabled = true;
       try {
-        await api(`${API}/publish`, { method: "POST", body: { source_root: src } });
-        notify("Publish started");
-        wasRunning = true;
-        await pollOnce();
+        const made = await api(`${API}/invite`, { method: "POST", body });
+        box.close();
+        reload();
+        if (made.kind === "account") notify(`${body.display_name} was added`);
+        else invitationDialog(made);
       } catch (e) {
-        notify(explain(e), "err");
+        err.textContent = explain(e);
+        err.hidden = false;
+        if (e.code === "ocs_unavailable") {
+          box.body.append(attachLinkForm(() => { box.close(); reload(); inviteDialog(); }));
+        }
+      } finally {
         go.disabled = false;
       }
-    });
+    };
+    go.addEventListener("click", submit);
+    [name, account].forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); }));
 
-    if (cur) {
-      const r = renderProgress(cur);
-      if (r.running) {
-        wasRunning = true;
-        state.pollTimer = setTimeout(pollOnce, POLL_MS);
-      }
-    } else {
-      renderProgress(null);
+    box.body.append(...[toggle, field("Name", name), accountField, roleField, hint, err].filter(Boolean));
+    if (accounts && accounts.length) {
+      const pick = el("select", { class: "select", "aria-label": "Existing account" },
+        accounts.map((a) => el("option", { value: String(a.id), text: a.display_name || a.username })));
+      const addBtn = button("Add", "");
+      addBtn.addEventListener("click", async () => {
+        const a = accounts.find((x) => String(x.id) === pick.value);
+        if (!a) return;
+        const ok = await run(addBtn, () => api(`${API}/members/${a.id}`, { method: "PUT",
+          body: { role: role.value, tags: [], tasks: TASKS.map(([t]) => t) } }), `${a.display_name || a.username} was added`);
+        if (ok) { box.close(); reload(); }
+      });
+      box.body.append(el("details", { class: "oa-more" },
+        el("summary", { text: "The person already has an account on this server" }),
+        el("div", { class: "oa-inline-form" }, pick, addBtn)));
     }
+    box.foot.append(button("Cancel", "ghost", box.close), go);
+    sync();
+    name.focus();
+  }
 
-    return el("div", null,
-      section("Publish a local folder",
-        el("p", { class: "oa-muted", text: "Pushes the folder's files into this server project through the sync protocol. The server rejects files you may not write." }),
-        el("div", { class: "oa-form-row" }, field("Source folder path", srcInput)),
-        el("div", { class: "oa-actions-row" }, go),
-        el("div", { class: "oa-progress", "aria-live": "polite" }, stateLine, bar, countLine, errBox)));
+  function inviteUrl(inv) {
+    const st = (window.CSOnline && window.CSOnline.status && window.CSOnline.status()) || {};
+    const base = st.browser ? location.origin : String(inv.server || st.server || "");
+    return base.replace(/\/+$/, "") + inv.path;
+  }
+
+  function invitationDialog(inv) {
+    const who = nameOf(inv.member || {});
+    const box = dialog(`Invitation for ${who}`);
+    if (inv.kind === "server") {
+      const url = inviteUrl(inv);
+      const out = el("input", { class: "input oa-mono", type: "text", readonly: true, value: url, "aria-label": "Invitation link" });
+      out.addEventListener("focus", () => out.select());
+      box.body.append(
+        muted(`Send this link to ${who}. Opening it lets them choose a password; it can also be pasted into the app under “Open online project”.`),
+        el("div", { class: "oa-inline-form" }, out, button("Copy link", "primary", () => copyText(url, "Link copied"))),
+        muted(`Username: ${inv.member.username}. The link works once and expires on ${fmtDay(inv.expires)}.`));
+    } else {
+      const out = el("textarea", { class: "textarea oa-mono", rows: "5", readonly: true, spellcheck: "false", "aria-label": "Invitation" });
+      out.value = inv.code;
+      out.addEventListener("focus", () => out.select());
+      box.body.append(
+        muted(`Send this to ${who}. They paste it in the app under “Open online project”, “Join with an invitation”.`),
+        out,
+        el("div", { class: "oa-actions-row" },
+          button("Copy invitation", "primary", () => copyText(inv.code, "Invitation copied")),
+          button("Save as file…", "", () => {
+            const url = URL.createObjectURL(new Blob([inv.code], { type: "text/plain;charset=utf-8" }));
+            const a = el("a", { href: url, download: inv.filename || "invitation.csinvite" });
+            document.body.append(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+          })),
+        muted("It opens the project like a password does, so send it to this person only."));
+    }
+    box.foot.append(button("Close", "ghost", box.close));
+  }
+
+  async function showInvitation(m) {
+    if (m.status === "expired" || m.status === "withdrawn") { await newInvitation(m); return; }
+    const inv = await run(null, () => api(`${API}/invite/${m.user_id}`).catch((e) => {
+      if (e.status === 404 && state.data.kind === "server") return null; // none open: make one
+      throw e;
+    }).then((r) => r || { missing: true }));
+    if (!inv) return;
+    if (inv.missing) await newInvitation(m);
+    else invitationDialog(inv);
+  }
+
+  async function newInvitation(m) {
+    const inv = await run(null, () => api(`${API}/invite/${m.user_id}`, { method: "POST", body: {} }));
+    if (inv) { reload(); invitationDialog(inv); }
+  }
+
+  /* -- edit one person */
+
+  function editDialog(m) {
+    const who = nameOf(m);
+    const server = state.data.kind === "server";
+    const box = dialog(who);
+    const boxes = TASKS.map(([id, label]) => {
+      const cb = el("input", { type: "checkbox", checked: m.role === "owner" || (m.tasks || []).includes(id), disabled: m.role === "owner" });
+      return [id, cb, el("label", { class: "oa-check" }, cb, label)];
+    });
+    const tag = el("input", { class: "input oa-tag", type: "text", value: tagOf(m) || plannedTag(m), maxlength: "24", spellcheck: "false" });
+    const save = button("Save", "primary");
+    save.addEventListener("click", async () => {
+      const t = tag.value.trim();
+      const clash = state.data.members.find((x) => x !== m && (x.tags || []).some((y) => y.toUpperCase() === t.toUpperCase()));
+      if (!t || /[\\/:*?"<>|]/.test(t) || t.startsWith("_")) { notify("The file tag must be a short name without special characters", "err"); return; }
+      if (clash) { notify(`The file tag ${t} already belongs to ${nameOf(clash)}`, "err"); return; }
+      if (tagOf(m) && t !== tagOf(m) && (m.assigned || m.done) && !await confirmed("Change the file tag?",
+        `${who}'s earlier codings and assigned papers stay under ${tagOf(m)}; new work is saved under ${t}.`, "Change", true)) return;
+      const patch = { tags: [t, ...(m.tags || []).slice(1)], username: m.username };
+      if (m.role !== "owner") patch.tasks = boxes.filter(([, cb]) => cb.checked).map(([id]) => id);
+      if (await run(save, () => putMember(m, patch), "Saved")) { box.close(); reload(); }
+    });
+    const danger = [];
+    if (m.can_invite && !m.me) {
+      const label = server ? (m.status === "active" ? "New password link" : "New invitation link") : "New invitation";
+      danger.push(button(label, "", async () => {
+        const text = server && m.status === "active"
+          ? `${who} chooses a new password with the link. The old password works until then.`
+          : `The invitation ${who} has now stops working.`;
+        if (!await confirmed(`${label}?`, text, "Create")) return;
+        box.close();
+        await newInvitation(m);
+      }));
+    }
+    if (!m.me && m.user_id) {
+      if (state.data.kind === "nextcloud" && m.status === "invitation") {
+        danger.push(button("Withdraw access", "danger", async () => {
+          if (!await confirmed(`Withdraw ${who}'s access?`, "Their app becomes read-only. Nothing they coded is deleted.", "Withdraw", true)) return;
+          if (await run(null, () => api(`${API}/invite/${m.user_id}`, { method: "DELETE" }), `${who}'s access was withdrawn`)) { box.close(); reload(); }
+        }));
+      }
+      danger.push(button("Remove from project", "danger", async () => {
+        if (!await confirmed(`Remove ${who}?`, "They lose access. Everything they coded stays in the project.", "Remove", true)) return;
+        if (await run(null, () => api(`${API}/members/${m.user_id}`, { method: "DELETE" }), `${who} was removed`)) { box.close(); reload(); }
+      }));
+    }
+    box.body.append(
+      m.username !== who ? muted(`Username: ${m.username}`) : "",
+      el("h4", { text: "May do" }),
+      el("div", { class: "oa-checks" }, boxes.map(([, , n]) => n)),
+      m.role === "owner" ? muted("Owners may do everything.") : "",
+      el("details", { class: "oa-more" },
+        el("summary", { text: `File tag: ${tag.value}` }),
+        field("File tag", tag, "Names this person's files, for example “Smith (2020) - AB”. It is chosen automatically; change it only to continue codings that already exist under another tag.")),
+      danger.length ? el("div", { class: "oa-actions-row oa-danger" }, danger) : "");
+    box.foot.append(button("Cancel", "ghost", box.close), save);
+  }
+
+  /* -- one person's papers */
+
+  async function papersDialog(m) {
+    const who = nameOf(m);
+    const keys = await paperKeys().catch((e) => { notify(explain(e), "err"); return null; });
+    if (!keys) return;
+    const mine = new Set((m.tags || []).flatMap((t) => state.data.assigned[t] || []));
+    const owners = new Map();
+    state.data.members.forEach((x) => {
+      if (x === m) return;
+      (x.tags || []).forEach((t) => (state.data.assigned[t] || []).forEach((k) => {
+        owners.set(k, [...(owners.get(k) || []), nameOf(x)]);
+      }));
+    });
+    const picked = new Set(mine);
+    const all = [...new Set([...keys, ...mine])].sort((a, b) => a.localeCompare(b));
+    const box = dialog(`Papers for ${who}`, { wide: true });
+    const search = el("input", { class: "input", type: "search", placeholder: "Search author or year…", "aria-label": "Search papers" });
+    const show = el("select", { class: "select", "aria-label": "Show" },
+      [["all", "All papers"], ["mine", `${who}'s papers`], ["free", "Assigned to nobody"], ["other", "Assigned to others"]]
+        .map(([v, t]) => el("option", { value: v, text: t })));
+    const count = el("span", { class: "oa-muted", "aria-live": "polite" });
+    const list = el("div", { class: "oa-picker", role: "group", "aria-label": "Papers" });
+    let shown = [];
+
+    const tell = () => { count.textContent = `${plural(picked.size, "paper")} selected, ${shown.length} shown`; };
+    const draw = () => {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      shown = all.filter((k) => words.every((w) => k.toLowerCase().includes(w))
+        && (show.value === "all"
+          || (show.value === "mine" && picked.has(k))
+          || (show.value === "free" && !owners.has(k) && !picked.has(k))
+          || (show.value === "other" && owners.has(k))));
+      list.replaceChildren(...(shown.length ? shown.map((k) => {
+        const cb = el("input", { type: "checkbox", checked: picked.has(k) });
+        cb.addEventListener("change", () => { if (cb.checked) picked.add(k); else picked.delete(k); tell(); });
+        return el("label", { class: "oa-pick" }, cb, el("span", { text: k }),
+          owners.has(k) ? el("span", { class: "oa-hint", text: owners.get(k).join(", ") }) : null);
+      }) : [muted("No paper matches.")]));
+      tell();
+    };
+    search.addEventListener("input", draw);
+    show.addEventListener("change", draw);
+    const save = button("Save", "primary");
+    save.addEventListener("click", async () => {
+      const r = await run(save, async () => {
+        const tag = await ensureTag(m);
+        return api(`${API}/assignments/set`, { method: "POST", body: { stage: STAGE, tag, keys: [...picked] } });
+      });
+      if (!r) return;
+      notify(`${who}: ${r.added || 0} added, ${r.removed || 0} removed`);
+      box.close();
+      reload();
+    });
+    box.body.append(
+      el("div", { class: "oa-inline-form" }, search, show),
+      el("div", { class: "oa-actions-row" },
+        button("Select all shown", "ghost", () => { shown.forEach((k) => picked.add(k)); draw(); }),
+        button("Clear all shown", "ghost", () => { shown.forEach((k) => picked.delete(k)); draw(); }),
+        count),
+      list);
+    box.foot.append(button("Cancel", "ghost", box.close), save);
+    draw();
+    search.focus();
+  }
+
+  /* -- the Nextcloud share link behind the invitations */
+
+  function attachLinkForm(onDone) {
+    const url = el("input", { class: "input", type: "text", spellcheck: "false", placeholder: "https://cloud.example.org/s/…" });
+    const pw = el("input", { class: "input", type: "password", autocomplete: "off" });
+    const go = button("Use this link", "");
+    go.addEventListener("click", async () => {
+      const ok = await run(go, () => api("api/online/link", { method: "POST",
+        body: { action: "attach", url: url.value.trim(), password: pw.value } }), "The share link is saved");
+      if (ok) onDone();
+    });
+    return el("div", { class: "oa-block" },
+      muted("In Nextcloud: open the project folder, Share, “Share link”; set a password and allow editing."),
+      el("div", { class: "oa-form-row" }, field("Share link", url), field("Its password", pw)),
+      el("div", { class: "oa-actions-row" }, go));
+  }
+
+  function shareLinkBlock() {
+    const info = state.data.link || {};
+    const link = info.link;
+    const body = [];
+    if (!link) {
+      const make = button("Create share link", "");
+      make.addEventListener("click", async () => {
+        const ok = await run(make, () => api("api/online/link", { method: "POST", body: { action: "create" } }), "Share link created");
+        if (ok) reload();
+      });
+      body.push(muted("Invitations use a password-protected Nextcloud share link to this folder. It is created "
+        + "automatically with the first invitation; you can also create it now."),
+      el("div", { class: "oa-actions-row" }, make),
+      el("details", { class: "oa-more" }, el("summary", { text: "Use a link I made in Nextcloud" }), attachLinkForm(reload)));
+    } else {
+      const url = el("input", { class: "input oa-mono", type: "text", readonly: true, value: info.share_url || "", "aria-label": "Share link" });
+      if (!info.password_stored) {
+        const pw = el("input", { class: "input", type: "password", autocomplete: "off" });
+        const keep = button("Save", "primary");
+        keep.addEventListener("click", async () => {
+          const ok = await run(keep, () => api("api/online/link", { method: "POST", body: { action: "save_password", password: pw.value } }), "Saved");
+          if (ok) reload();
+        });
+        body.push(el("p", { class: "oa-note", text: "This computer does not know the link's password, so invitations cannot be shown. Type it once (Nextcloud, the share, password)." }),
+          el("div", { class: "oa-inline-form" }, pw, keep));
+      }
+      const renew = button("New link password", "");
+      renew.addEventListener("click", async () => {
+        if (!await confirmed("Set a new link password?",
+          "Everyone who joined with an invitation needs a new one. Their unsent edits stay on their computer.", "Set new password", true)) return;
+        if (await run(renew, () => api("api/online/link/renew", { method: "POST", body: {} }),
+          "New password set: send each person their invitation again")) reload();
+      });
+      const del = button("Delete link", "danger");
+      del.addEventListener("click", async () => {
+        if (!await confirmed("Delete the share link?", "Everyone who joined with an invitation loses access at once.", "Delete link", true)) return;
+        if (await run(del, () => api("api/online/link", { method: "DELETE" }), "Share link deleted")) reload();
+      });
+      body.push(el("div", { class: "oa-inline-form" }, url, button("Copy", "", () => copyText(url.value, "Link copied"))),
+        muted("Invitations already contain this link. The link alone does not add a coder."),
+        el("div", { class: "oa-actions-row" }, renew, del));
+    }
+    return el("details", { class: "oa-more", open: !link || !info.password_stored },
+      el("summary", { text: link ? "Share link: active" : "Share link: not created yet" }), body);
+  }
+
+  /* ------------------------------------------------------------ Overlap */
+
+  function overlapCard() {
+    const p = state.plan;
+    const total = (state.keys || []).length;
+    const pct = el("input", { class: "input oa-num", type: "number", min: "0", max: "100", step: "1", value: String(p.overlap_pct), "aria-label": "Overlap in percent" });
+    const range = el("input", { type: "range", min: "0", max: "100", step: "1", value: String(p.overlap_pct), "aria-label": "Overlap in percent" });
+    const est = el("p", { class: "oa-muted", "aria-live": "polite" });
+    const people = () => coders().filter((m) => (p.shares[m.username] || 0) > 0).length;
+    const draw = () => {
+      const n = people();
+      const k = Math.round(total * p.overlap_pct / 100);
+      const by = p.overlap_mode === "all" ? `all ${n}` : "two";
+      est.textContent = n < 2 ? "Overlap needs at least two people with a share."
+        : k ? `${plural(k, "paper")} of ${total} coded by ${by} people, ${total - k} by one.`
+        : "Every paper is coded by one person.";
+      if (state.onPlan) state.onPlan();
+    };
+    state.drawEstimate = draw;
+    const set = (v, save) => {
+      p.overlap_pct = Math.min(100, Math.max(0, Math.round(Number(v) || 0)));
+      pct.value = range.value = String(p.overlap_pct);
+      draw();
+      if (save) run(null, savePlan);
+    };
+    range.addEventListener("input", () => set(range.value, false));
+    range.addEventListener("change", () => set(range.value, true));
+    pct.addEventListener("change", () => set(pct.value, true));
+    const mode = segmented("Overlapping papers are coded by", [["pairs", "Two people"], ["all", "Everyone"]], p.overlap_mode,
+      async (v) => { p.overlap_mode = v; draw(); return run(null, savePlan).then((r) => r !== undefined); });
+    const box = card("overlap", "Overlap", "Papers coded more than once, to measure agreement between coders.", null,
+      el("div", { class: "oa-row" }, el("span", { class: "oa-row-label", text: "Share of papers" }),
+        el("div", { class: "oa-share oa-grow" }, range, pct, "%")),
+      el("div", { class: "oa-row" }, el("span", { class: "oa-row-label", text: "Coded by" }), mode,
+        el("span", { class: "oa-hint", text: "Two people: the pairs change, so all coders are compared with each other." })),
+      est);
+    draw();
+    return box;
+  }
+
+  /* ------------------------------------------------------------ Run */
+
+  function runCard() {
+    const keys = state.keys || [];
+    const taken = assignedKeys();
+    const free = keys.filter((k) => !taken.has(k));
+    const some = taken.size > 0;
+    let scope = "free";
+    const out = el("div", { "aria-live": "polite" });
+    const preview = button("Preview", "primary");
+    const pickScope = some ? el("div", { class: "oa-radio", role: "radiogroup", "aria-label": "Which papers" },
+      [["free", `Only papers nobody has yet (${free.length})`],
+        ["all", `Start over with all ${keys.length} papers (replaces every current assignment)`]].map(([v, t]) => {
+        const r = el("input", { type: "radio", name: "oa-scope", value: v, checked: v === scope });
+        r.addEventListener("change", () => { scope = v; out.replaceChildren(); preview.disabled = v === "free" && !free.length; });
+        return el("label", { class: "oa-check" }, r, t);
+      })) : null;
+    preview.disabled = !keys.length || (some && !free.length);
+
+    preview.addEventListener("click", () => run(preview, async () => {
+      const who = coders().filter((m) => (state.plan.shares[m.username] || 0) > 0);
+      if (!who.length) throw new AdminError("bad_request", "Give at least one person a share first.");
+      const replace = scope === "all";
+      const list = replace ? keys : free;
+      const body = { stage: STAGE, keys: list, replace,
+        coders: who.map((m) => ({ tag: plannedTag(m), share: state.plan.shares[m.username] })),
+        overlap_pct: who.length > 1 ? state.plan.overlap_pct : 0,
+        overlap_mode: who.length > 1 ? state.plan.overlap_mode : "all" };
+      if (!replace) {
+        body.existing = {};
+        who.forEach((m) => { body.existing[plannedTag(m)] = m.assigned || 0; });
+      }
+      const result = await api(`${API}/assignments/preview`, { method: "POST", body });
+      body.seed = result.params.seed;
+      drawPreview(out, who, result, body, list.length);
+    }));
+
+    const runs = el("div");
+    const history = el("details", { class: "oa-more" }, el("summary", { text: "Earlier runs" }), runs);
+    history.addEventListener("toggle", () => { if (history.open) drawRuns(runs); });
+    return card("run", "Run", "Assigns papers to people by the shares and the overlap above.", null,
+      !keys.length ? muted("This project has no papers yet.") : null,
+      pickScope,
+      some && !free.length ? muted("Every paper is assigned.") : null,
+      el("div", { class: "oa-actions-row" }, preview),
+      out, history);
+  }
+
+  function drawPreview(out, who, result, body, n) {
+    const go = button(`Assign ${plural(n, "paper")}`, "primary");
+    go.addEventListener("click", async () => {
+      if (body.replace && !await confirmed("Replace all assignments?",
+        "Every current assignment is dropped and the papers are distributed again. Codings are not touched.", "Replace", true)) return;
+      const ok = await run(go, async () => {
+        for (const m of who) await ensureTag(m);
+        return api(`${API}/assignments/commit`, { method: "POST", body });
+      }, `${plural(n, "paper")} assigned`);
+      if (ok) reload();
+    });
+    const doubles = Object.values(result.assignments || {}).filter((t) => t.length > 1).length;
+    out.replaceChildren(
+      el("h4", { text: "Preview" }),
+      table(["Person", "New papers", "Then in total"], who.map((m) => {
+        const add = (result.per_coder || {})[plannedTag(m)] || 0;
+        return el("tr", null, el("td", { text: nameOf(m) }),
+          el("td", { class: "oa-numcell", text: String(add) }),
+          el("td", { class: "oa-numcell", text: String(add + (body.replace ? 0 : m.assigned || 0)) }));
+      })),
+      muted(`${plural(n, "paper")}, ${doubles} of them coded more than once. Seed ${body.seed}.`),
+      el("div", { class: "oa-actions-row" }, go, button("Discard", "ghost", () => out.replaceChildren())));
+  }
+
+  async function drawRuns(host) {
+    host.replaceChildren(muted("Loading…"));
+    try {
+      const d = await api(`${API}/assignments/runs`);
+      const rows = ((d && d.runs) || []).filter((r) => (r.stage || STAGE) === STAGE).map((r) => {
+        const id = r.run_id ?? r.id;
+        const par = r.params || {};
+        const manual = (r.mode || par.mode) === "manual";
+        const n = r.n_keys ?? par.n_keys ?? par.keys ?? "";
+        const names = (par.tags || []).map((t) => {
+          const m = state.data.members.find((x) => (x.tags || []).includes(t));
+          return m ? nameOf(m) : t;
+        });
+        const undo = button("Undo", "danger", async () => {
+          if (!await confirmed("Undo this run?", "Its assignments are removed. Codings are not touched.", "Undo", true)) return;
+          if (await run(undo, () => api(`${API}/assignments/runs/${enc(id)}`, { method: "DELETE" }), "Run undone")) reload();
+        });
+        return el("tr", null,
+          el("td", { text: fmtTime(r.ts) }),
+          el("td", { text: manual ? `By hand${names.length ? `: ${names.join(", ")}` : ""}` : "Automatic" }),
+          el("td", { text: `${n} papers${!manual && par.overlap_pct ? `, ${par.overlap_pct} % overlap` : ""}` }),
+          el("td", { class: "oa-actions" }, r.undone ? badge("undone") : undo));
+      });
+      host.replaceChildren(rows.length ? table(["When", "How", "What", ""], rows) : muted("No papers have been assigned yet."));
+    } catch (e) {
+      host.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) }));
+    }
+  }
+
+  /* ------------------------------------------------------------ Audit */
+
+  const ACTIONS = {
+    "project.create": "Project created",
+    "settings.update": "Settings changed",
+    "member.invite": "Person invited",
+    "member.invite_link": "New invitation or password link",
+    "member.invite_withdraw": "Invitation withdrawn",
+    "member.join": "Person joined",
+    "member.set": "Role or tasks changed",
+    "member.remove": "Person removed",
+    "assignments.commit": "Papers assigned automatically",
+    "assignments.manual": "Papers assigned by hand",
+    "assignments.set": "Papers assigned by hand",
+    "assignments.undo": "Assignment undone",
+    "done.mark": "Paper finished",
+    "done.reopen": "Paper reopened",
+    "lock.acquire": "Paper reserved",
+    "lock.renew": "Reservation extended",
+    "lock.release": "Reservation ended",
+    "lock.force_release": "Reservation ended by an owner",
+    "conflict.resolve": "Conflict resolved",
+    "link.create": "Share link created",
   };
 
-  /* ------------------------------------------------------------ wiring */
+  function auditText(detail) {
+    if (!detail) return "";
+    if (typeof detail === "string") return detail;
+    const person = (id) => {
+      const m = state.data.members.find((x) => x.user_id === id);
+      return m ? nameOf(m) : null;
+    };
+    const byTag = (t) => {
+      const m = state.data.members.find((x) => (x.tags || []).includes(t));
+      return m ? nameOf(m) : t;
+    };
+    const bits = [];
+    const who = detail.display_name || person(detail.user_id) || detail.username;
+    if (who) bits.push(who);
+    if (detail.key) bits.push(detail.key);
+    if (detail.path) bits.push(detail.path);
+    if (detail.role) bits.push(detail.role);
+    if (detail.tag && !who) bits.push(byTag(detail.tag));
+    if (Array.isArray(detail.tags)) bits.push(detail.tags.map(byTag).join(", "));
+    if (Array.isArray(detail.changed)) {
+      const words = { blinding: "visibility", lock_ttl_h: "time limits", max_offline_lease_h: "time limits", assignment: "shares and overlap" };
+      bits.push([...new Set(detail.changed.map((c) => words[c] || c))].join(", "));
+    }
+    if (detail.rows) bits.push(`${detail.rows} assignments`);
+    if (detail.added) bits.push(`${detail.added} added`);
+    if (detail.removed) bits.push(`${detail.removed} removed`);
+    return bits.join(", ");
+  }
 
-  window.addEventListener("cs:online-admin-open", () => {
-    // the old header entry: show Settings on the admin page
-    if (window.CS.openSettings) window.CS.openSettings("admin");
-  });
-  window.csOnlineAdmin = { render: renderInline, close };
+  function auditCard() {
+    const host = el("div");
+    const filter = el("input", { class: "input", type: "search", placeholder: "Search…", "aria-label": "Search the audit" });
+    let rows = [];
+    const draw = () => {
+      const q = filter.value.trim().toLowerCase();
+      const hit = rows.filter((r) => !q || r.join(" ").toLowerCase().includes(q));
+      host.replaceChildren(hit.length
+        ? el("div", { class: "oa-scroll" }, table(["When", "Who", "What", "Details"], hit.map((r) => el("tr", null, r.map((c) => el("td", { text: c }))))))
+        : muted(rows.length ? "Nothing matches." : "Nothing has been recorded yet."));
+    };
+    filter.addEventListener("input", draw);
+    const more = el("details", { class: "oa-more" }, el("summary", { text: "Show" }), filter, host);
+    more.addEventListener("toggle", async () => {
+      if (!more.open) return;
+      host.replaceChildren(muted("Loading…"));
+      try {
+        const d = await api(`${API}/audit?limit=300`);
+        rows = ((d && d.audit) || []).map((e) => [fmtTime(e.ts), e.username || "",
+          ACTIONS[e.action] || String(e.action || "").replace(/[._]/g, " "), auditText(e.detail)]);
+        draw();
+      } catch (e) {
+        host.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) }));
+      }
+    });
+    return card("audit", "Audit", state.data.kind === "server" ? "Who changed what." : "Invitations and assignments. The folder itself keeps no other log.", null, more);
+  }
+
+  window.csOnlineAdmin = { render, close };
 })();

@@ -165,10 +165,6 @@
       <span class="btn-label" id="online-badge-text">Local</span>
       <span class="cs-online-flag" id="online-badge-flag" hidden></span>
     </button>
-    <button class="btn ghost" id="online-admin-btn" hidden title="Project admin — members, assignments, blinding, publish and audit (owners)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg>
-      <span class="btn-label">Project admin</span>
-    </button>
     <button class="btn ghost icon" id="project-btn" aria-label="Project folder" title="Choose the project folder (Papers/, Text/, Extraction/)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
     </button>
@@ -972,9 +968,9 @@
 
 <div class="toasts" id="toasts"></div>
 
-<!-- Mount marker for the online project admin module (admin_online.js): its
-     presence makes online.js load the script; the panel itself is rendered
-     into the Settings view's "Project admin" tab. -->
+<!-- Mount marker for the project settings module (admin_online.js): its
+     presence makes online.js load the script; the page itself is rendered
+     into the Settings view's "Project" section. -->
 <div id="online-admin-root" hidden></div>
 
 <main class="workspace settings" id="view-settings" hidden>
@@ -982,17 +978,17 @@
     <aside class="st-nav">
       <h1>Settings</h1>
       <div class="st-nav-list" id="st-nav">
-        <button class="st-nav-item active" data-section="project" aria-pressed="true">
-          <span class="st-nav-title">Project documentation</span>
-          <span class="st-nav-sub">The AGENTS.md of the open project</span>
-        </button>
         <button class="st-nav-item" data-section="admin" aria-pressed="false" id="st-nav-admin">
-          <span class="st-nav-title">Project admin</span>
-          <span class="st-nav-sub">People, access, assignments, publishing</span>
+          <span class="st-nav-title">Project</span>
+          <span class="st-nav-sub">Visibility, collaborators, assignments</span>
+        </button>
+        <button class="st-nav-item active" data-section="project" aria-pressed="true">
+          <span class="st-nav-title">Project notes</span>
+          <span class="st-nav-sub">What colleagues and agents should know</span>
         </button>
         <button class="st-nav-item" data-section="updates" aria-pressed="false">
           <span class="st-nav-title">Updates</span>
-          <span class="st-nav-sub">Check for, and install, a new version</span>
+          <span class="st-nav-sub">Version of the app</span>
         </button>
       </div>
     </aside>
@@ -1000,13 +996,13 @@
     <section class="st-body">
       <div class="st-panel" id="st-panel-project">
         <header class="st-head">
-          <h2>Project documentation</h2>
-          <p>Every project carries an <code>AGENTS.md</code> next to its folders: what
-            the project is, which scheme it codes against, and the rules that keep the
-            corpus valid. A colleague - or an agent - reads it before touching the folder.</p>
+          <h2>Project notes</h2>
+          <p>One text that explains the project: what it is about, which rules apply, what to
+            watch out for. Colleagues and AI agents read it before they work on the project. It is
+            stored as <code>AGENTS.md</code> in the project folder.</p>
           <p class="st-path" id="st-doc-path"></p>
         </header>
-        <textarea class="textarea st-doc" id="st-doc" spellcheck="false" aria-label="The project's AGENTS.md"></textarea>
+        <textarea class="textarea st-doc" id="st-doc" spellcheck="false" aria-label="Project notes"></textarea>
         <div class="st-actions">
           <button class="btn primary" id="st-doc-save">Save</button>
           <button class="btn" id="st-doc-reset" title="Replace the file with a fresh template for this project">Restore template</button>
@@ -1017,10 +1013,8 @@
 
       <div class="st-panel" id="st-panel-admin" hidden>
         <header class="st-head">
-          <h2>Project admin</h2>
-          <p>Everyone who works in this online project, what they may see, and which
-            papers they code. Changes apply to all computers within seconds; nothing here
-            touches the papers on your disk.</p>
+          <h2 id="st-admin-title">Project</h2>
+          <p id="st-admin-sub" hidden></p>
         </header>
         <div id="st-admin-body" class="st-admin"></div>
       </div>
@@ -1028,8 +1022,8 @@
       <div class="st-panel" id="st-panel-updates" hidden>
         <header class="st-head">
           <h2>Updates</h2>
-          <p>CodingStudio checks the releases of this project on GitHub. A new version
-            downloads next to the app and installs itself when you restart.</p>
+          <p>New versions are downloaded first and installed when you restart the app. Your projects
+            are not changed by an update.</p>
         </header>
         <div class="st-versions">
           <div class="st-version"><span>This version</span><b id="st-current">-</b></div>

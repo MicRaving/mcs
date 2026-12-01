@@ -78,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import tempfile
 import threading
 import time
@@ -87,6 +88,8 @@ import zipfile
 
 from online_shared import merge as merge_mod
 from online_shared import protocol
+from online_shared.assign import plan_assignment
+from online_shared.naming import pick_tag, slug_username
 
 from . import ncarchive
 from .errors import (
@@ -272,26 +275,6 @@ def new_invite_id() -> str:
     return uuid.uuid4().hex[:20]
 
 
-_SLUG_RE = re.compile(r"[^a-z0-9_.-]+")
-
-
-def slug_username(display_name: str, taken=(), limit: int = 24) -> str:
-    """An app identity for a link coder (never equal to an existing username).
-
-    The invitation's ``username`` is what members.json, tags, locks, presence
-    and done marks carry; it is *not* a Nextcloud user.  Two coders called
-    "Anna" therefore get ``anna`` and ``anna2`` instead of colliding.
-    """
-    used = {str(t or "").strip().lower() for t in (taken or ())}
-    base = _SLUG_RE.sub("", str(display_name or "").strip().lower().replace(" ", "."))
-    base = base.strip(".-_")[:limit] or "coder"
-    candidate = base
-    n = 1
-    while candidate.lower() in used:
-        n += 1
-        suffix = str(n)
-        candidate = (base[: max(1, limit - len(suffix))] + suffix)
-    return candidate
 
 
 def _clean_member_row(row: dict) -> dict:
@@ -2333,36 +2316,89 @@ class NextcloudClient:
                 continue
         raise ConflictError("could not write the assignments file", 409, "conflict")
 
-    def assignment_preview(self, pid: str, payload: dict) -> dict:
-        raise BadRequestError(
-            "planning an assignment run needs the studio server; in Nextcloud mode "
-            "write .studio/assignments.json or use the manual assignment", 400, "bad_request")
+    def _plan(self, payload: dict) -> dict:
+        """The planner of the studio server, run here (a share has no server)."""
+        seed = payload.get("seed")
+        try:
+            return plan_assignment(
+                list(payload.get("keys") or []),
+                [(str(c.get("tag") or ""), c.get("share")) for c in payload.get("coders") or []],
+                payload.get("overlap_pct") or 0, str(payload.get("overlap_mode") or "pairs"),
+                int(seed) if seed is not None else secrets.randbits(31),
+                existing={} if payload.get("replace") else payload.get("existing") or {})
+        except (TypeError, ValueError) as exc:
+            raise BadRequestError(str(exc), 400, "bad_request") from exc
 
-    def _manual_assignment(self, pid: str, payload: dict) -> dict:
+    def assignment_preview(self, pid: str, payload: dict) -> dict:
+        self._use(pid)
+        return self._plan(payload)
+
+    def _add_run(self, doc: dict, stage: str, params: dict, pairs) -> str:
+        run_id = uuid.uuid4().hex
+        doc["runs"].append({"run_id": run_id, "stage": stage, "ts": _iso(self.clock()),
+                            "params": params, "undone": False})
+        doc["rows"].extend({"key": key, "tag": tag, "stage": stage, "run_id": run_id}
+                           for key, tag in pairs)
+        return run_id
+
+    def assignment_manual(self, pid: str, payload: dict) -> dict:
+        self._use(pid)
+        self._require_admin("assign papers")
         stage = str(payload.get("stage") or "coding")
         keys = [str(k) for k in (payload.get("keys") or []) if str(k).strip()]
         tags = [str(t) for t in (payload.get("tags") or []) if str(t).strip()]
         if not keys or not tags:
             raise BadRequestError("keys and tags are required", 400, "bad_request")
-        import uuid
-        run_id = str(payload.get("run_id") or uuid.uuid4().hex)
         doc = self._assignments_doc()
-        doc["runs"].append({"run_id": run_id, "stage": stage, "ts": _iso(self.clock()),
-                            "params": {"mode": "manual", "n_keys": len(keys)}, "undone": False})
-        for key in keys:
-            for tag in tags:
-                doc["rows"].append({"key": key, "tag": tag, "stage": stage, "run_id": run_id})
+        run_id = self._add_run(doc, stage, {"mode": "manual", "n_keys": len(keys)},
+                               [(k, t) for k in keys for t in tags])
         self._write_assignments(doc)
         return {"run_id": run_id, "assignments": {k: tags for k in keys},
                 "per_coder": {t: len(keys) for t in tags}}
 
-    def assignment_manual(self, pid: str, payload: dict) -> dict:
-        self._use(pid)
-        return self._manual_assignment(pid, payload)
-
     def assignment_commit(self, pid: str, payload: dict) -> dict:
         self._use(pid)
-        return self._manual_assignment(pid, payload)
+        self._require_admin("assign papers")
+        plan = self._plan(payload)
+        stage = str(payload.get("stage") or "coding")
+        doc = self._assignments_doc()
+        if payload.get("replace"):
+            for run in doc["runs"]:
+                if run.get("stage") == stage:
+                    run["undone"] = True
+        run_id = self._add_run(doc, stage, dict(plan["params"], mode="planned"),
+                               [(k, t) for k, ts in plan["assignments"].items() for t in ts])
+        self._write_assignments(doc)
+        return {"run_id": run_id}
+
+    def assignment_set(self, pid: str, payload: dict) -> dict:
+        """Exactly these papers belong to the tag (add the new, drop the rest)."""
+        self._use(pid)
+        self._require_admin("assign papers")
+        stage = str(payload.get("stage") or "coding")
+        tag = str(payload.get("tag") or "").strip()
+        if not tag:
+            raise BadRequestError("a tag is required", 400, "bad_request")
+        want = dict.fromkeys(str(k) for k in (payload.get("keys") or []) if str(k).strip())
+        doc = self._assignments_doc()
+        undone = {r.get("run_id") for r in doc["runs"] if r.get("undone")}
+
+        def mine(row):
+            return (row.get("stage") == stage and row.get("tag") == tag
+                    and row.get("run_id") not in undone)
+
+        have = {row["key"] for row in doc["rows"] if mine(row)}
+        added = [k for k in want if k not in have]
+        removed = have - set(want)
+        if removed:
+            doc["rows"] = [r for r in doc["rows"] if not (mine(r) and r["key"] in removed)]
+        run_id = None
+        if added:
+            run_id = self._add_run(doc, stage, {"mode": "manual", "n_keys": len(added),
+                                                "tags": [tag]}, [(k, tag) for k in added])
+        if added or removed:
+            self._write_assignments(doc)
+        return {"run_id": run_id, "added": len(added), "removed": len(removed)}
 
     def assignment_runs(self, pid: str) -> list[dict]:
         self._use(pid)
@@ -2440,14 +2476,22 @@ class NextcloudClient:
     def put_member(self, pid: str, user_id, payload: dict) -> dict:
         self._use(pid)
         self._require_admin("change the member list")
-        rows = self.members(pid)
+        rows = self._listed_rows(pid)
         idx = int(user_id) - 1
+        if idx < 0:                             # 0: the owner who is not listed yet
+            me = self.username.lower()
+            idx = next(i for i, r in enumerate(rows)
+                       if str(r.get("username") or "").lower() == me)
         row = dict(rows[idx]) if 0 <= idx < len(rows) else {"username": str(payload.get("username") or "")}
         row.update({k: payload[k] for k in self._MEMBER_FIELDS if k in payload})
+        if "tags" in payload and list(payload["tags"] or []) != list(
+                (rows[idx].get("tags") or []) if 0 <= idx < len(rows) else []):
+            check_tags_available(row.get("tags"), rows, row.get("username"))
         if 0 <= idx < len(rows):
             rows[idx] = row
         else:
             rows.append(row)
+        self._check_owner_left(rows)
         self._write_members(rows)
         return row
 
@@ -2458,7 +2502,60 @@ class NextcloudClient:
         idx = int(user_id) - 1
         if 0 <= idx < len(rows):
             rows.pop(idx)
+            self._check_owner_left(rows)
             self._write_members(rows)
+
+    def _listed_rows(self, pid: str) -> list[dict]:
+        """The member rows, with me in them.
+
+        The first person of a share is its owner by fallback and is not written
+        anywhere; the moment a member list is written they belong on it.
+        """
+        rows = self.members(pid)
+        me = self.username.lower()
+        if not any(str(r.get("username") or "").lower() == me for r in rows):
+            rows.append({"username": self.username, "role": "owner",
+                         "display_name": self.display_name or self.username,
+                         "tags": [], "tasks": list(protocol.TASKS)})
+        return rows
+
+    @staticmethod
+    def _check_owner_left(rows) -> None:
+        if not any(r.get("role") == "owner" for r in rows):
+            raise BadRequestError("A project needs at least one owner.", 400, "bad_request")
+
+    def used_tags(self, pid: str) -> set[str]:
+        """Tags of members and of files already in the project."""
+        self._use(pid)
+        tags = {str(t) for r in self.members(pid) for t in r.get("tags") or []}
+        for rel in list(self._index_files()):
+            tag = _classify(rel).tag
+            if tag:
+                tags.add(tag)
+        return tags
+
+    def add_account_member(self, pid: str, payload: dict) -> dict:
+        """Someone who opens the folder with an account of their own."""
+        self._use(pid)
+        self._require_admin("add a person")
+        username = str(payload.get("username") or "").strip()
+        if not username:
+            raise BadRequestError("The account's username is needed.", 400, "bad_request")
+        rows = self._listed_rows(pid)
+        if any(str(r.get("username") or "").lower() == username.lower() for r in rows):
+            raise BadRequestError(f"{username} is already on the list.", 400, "bad_request")
+        name = " ".join(str(payload.get("display_name") or "").split()) or username
+        tags = [str(t).strip() for t in (payload.get("tags") or []) if str(t).strip()]
+        check_tags_available(tags, rows)
+        row = {"username": username, "display_name": name,
+               "role": str(payload.get("role") or "coder"),
+               "tags": tags or [pick_tag(name, self.used_tags(pid))],
+               "tasks": [t for t in protocol.TASKS
+                         if payload.get("tasks") is None or t in payload["tasks"]]}
+        rows.append(row)
+        self._write_members(rows)
+        return next(r for r in self.members(pid)
+                    if str(r.get("username") or "").lower() == username.lower())
 
     # -- share-link invitations (owner, D11) ---------------------------------------------
 
@@ -2477,8 +2574,9 @@ class NextcloudClient:
         if not display:
             raise BadRequestError("a display name is required (it is what the coder is called "
                                   "in the app)", 400, "bad_request")
-        rows = self.members(pid)
+        rows = self._listed_rows(pid)
         check_tags_available(tags, rows)
+        tags = tags or [pick_tag(display, self.used_tags(pid))]
         username = slug_username(display, [r.get("username") for r in rows])
         row = {"username": username, "display_name": display,
                "role": str(payload.get("role") or "coder"),
@@ -2594,7 +2692,26 @@ class NextcloudClient:
         raise ConflictError("could not write settings.json", 409, "conflict")
 
     def audit(self, pid: str, limit: int = 100) -> list[dict]:
-        return []
+        """What the folder itself records (there is no server to keep a log)."""
+        self._use(pid)
+        rows = []
+        for m in self.members(pid):
+            if m.get("invited_at"):
+                rows.append({"ts": m["invited_at"], "username": "", "action": "member.invite",
+                             "detail": {"username": m.get("display_name") or m.get("username")}})
+        for run in self._assignments_doc().get("runs") or []:
+            if isinstance(run, dict):
+                params = run.get("params") or {}
+                rows.append({"ts": run.get("ts"), "username": "",
+                             "action": "assignments.undo" if run.get("undone")
+                             else "assignments.commit",
+                             "detail": {"rows": params.get("n_keys"), "tags": params.get("tags")}})
+        link = self.link(pid)
+        if link and link.get("created_at"):
+            rows.append({"ts": link["created_at"], "username": "", "action": "link.create",
+                         "detail": {}})
+        rows.sort(key=lambda r: str(r.get("ts") or ""), reverse=True)
+        return rows[:limit]
 
     def admin_users(self) -> list[dict]:
         return [{"id": 1, "username": self.username, "display_name": self.display_name,

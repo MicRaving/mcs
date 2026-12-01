@@ -110,6 +110,7 @@ hiddenimports += [
     # derived master: the compile job and its route
     "routes_master", "master_job", "compile_master",
     "online_shared", "online_shared.protocol", "online_shared.merge",
+    "online_shared.assign", "online_shared.naming",
 ]
 
 # the native-window backend of this platform

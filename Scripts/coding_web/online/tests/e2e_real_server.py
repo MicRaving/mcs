@@ -837,6 +837,21 @@ def test_06_admin_passthroughs_manual_undo_users_settings_audit(world):
     removed = w.owner_client.delete(f"/api/online/admin/members/{created['id']}").get_json()
     assert removed["ok"] is True and removed["user_id"] == created["id"]
 
+    # the project settings page: one overview, one-time invitation links
+    made = w.owner_client.post("/api/online/admin/invite",
+                               json={"display_name": "Newcomer One"}).get_json()
+    assert made["kind"] == "server" and made["path"].startswith("/join/"), made
+    uid = made["member"]["user_id"]
+    view = w.owner_client.get("/api/online/admin/overview").get_json()
+    row = next(m for m in view["members"] if m["user_id"] == uid)
+    assert (view["kind"], row["status"], row["can_invite"]) == ("server", "invited", True)
+    shown = w.owner_client.get(f"/api/online/admin/invite/{uid}").get_json()
+    assert shown["path"] == made["path"]
+    info = w.owner_client.post("/api/online/invite",
+                               json={"text": made["server"] + made["path"]}).get_json()
+    assert info["needs_password"] and info["username"] == "newcomer.one", info
+    assert w.owner_client.delete(f"/api/online/admin/members/{uid}").status_code == 200
+
     audit = w.owner_client.get("/api/online/admin/audit?limit=200").get_json()["audit"]
     actions = {e["action"] for e in audit}
     # the project audit trail is project-scoped (user.create is a global entry)

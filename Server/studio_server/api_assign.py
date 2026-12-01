@@ -41,6 +41,16 @@ class PlanBody(BaseModel):
     overlap_pct: float = 0
     overlap_mode: str = "pairs"
     seed: int | None = None
+    #: what each tag already holds; the shares then describe the final load
+    existing: dict[str, int] = Field(default_factory=dict)
+    #: commit only: undo every earlier run of the stage first ("start over")
+    replace: bool = False
+
+
+class SetBody(BaseModel):
+    stage: str
+    tag: str
+    keys: list[str] = Field(default_factory=list)
 
 
 class ManualBody(BaseModel):
@@ -62,7 +72,8 @@ def _plan(body: PlanBody) -> dict[str, Any]:
     coders = [(coder.tag, coder.share) for coder in body.coders]
     try:
         return plan_assignment(
-            list(body.keys), coders, body.overlap_pct, body.overlap_mode, seed
+            list(body.keys), coders, body.overlap_pct, body.overlap_mode, seed,
+            existing={} if body.replace else body.existing,
         )
     except (TypeError, ValueError) as exc:
         raise fail(400, "bad_request", str(exc))
@@ -112,6 +123,12 @@ def commit(
         (key, tag) for key, tags in plan["assignments"].items() for tag in tags
     ]
     with transaction(conn, immediate=True):
+        if body.replace:
+            conn.execute(
+                "UPDATE assignment_runs SET undone = 1"
+                " WHERE project_id = ? AND stage = ? AND undone = 0",
+                (pid, stage),
+            )
         run_id = _new_run(
             conn, pid, stage, dict(plan["params"], mode="planned"), int(member["user_id"])
         )
@@ -153,6 +170,47 @@ def manual(
             {"run_id": run_id, "stage": stage, "rows": len(pairs)},
         )
     return {"run_id": run_id}
+
+
+@router.post("/api/p/{pid}/assignments/set")
+def set_for_tag(
+    body: SetBody,
+    member: dict[str, Any] = Depends(require_owner),
+    conn=Depends(get_db),
+) -> dict[str, Any]:
+    """Exactly these papers belong to *tag*: adds the new ones, drops the rest."""
+    stage = _stage(body.stage)
+    tag = (body.tag or "").strip()
+    if not tag:
+        raise fail(400, "bad_request", "a tag is required.")
+    want = dict.fromkeys(str(key) for key in body.keys if str(key).strip())
+    pid = member["project_id"]
+    with transaction(conn, immediate=True):
+        rows = conn.execute(
+            "SELECT DISTINCT a.key FROM assignments a JOIN assignment_runs r ON r.run_id = a.run_id"
+            " WHERE a.project_id = ? AND a.stage = ? AND a.tag = ? AND r.undone = 0",
+            (pid, stage, tag),
+        ).fetchall()
+        have = {row["key"] for row in rows}
+        added = [key for key in want if key not in have]
+        removed = sorted(have - set(want))
+        conn.executemany(
+            "DELETE FROM assignments WHERE project_id = ? AND stage = ? AND tag = ? AND key = ?",
+            [(pid, stage, tag, key) for key in removed],
+        )
+        run_id = None
+        if added:
+            run_id = _new_run(
+                conn, pid, stage,
+                {"mode": "manual", "stage": stage, "keys": len(added), "tags": [tag]},
+                int(member["user_id"]),
+            )
+            _insert_rows(conn, pid, run_id, stage, [(key, tag) for key in added])
+        if added or removed:
+            audit(conn, pid, int(member["user_id"]), "assignments.set",
+                  {"run_id": run_id, "stage": stage, "tag": tag,
+                   "added": len(added), "removed": len(removed)})
+    return {"run_id": run_id, "added": len(added), "removed": len(removed)}
 
 
 @router.get("/api/p/{pid}/assignments")

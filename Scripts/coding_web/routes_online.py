@@ -547,11 +547,56 @@ def api_invite_describe():
 
     payload = request.get_json(force=True, silent=True) or {}
     text = str(payload.get("text") or payload.get("invitation") or "")
+    link = invite_mod.parse_server_link(text)
+    if link:
+        try:
+            info = get_store()._new_client(link["server"]).invite_info(link["token"])
+        except OnlineError as exc:
+            return _link_error(exc)
+        return jsonify({"ok": True, "kind": "server", "server": link["server"],
+                        "needs_passphrase": False, "needs_password": True, **info})
     try:
         info = invite_mod.describe(text)
     except invite_mod.InviteError as exc:
         return _err(exc.code, str(exc), 400)
     return jsonify({"ok": True, **info})
+
+
+def _link_error(exc):
+    if isinstance(exc, OfflineError):
+        return _err("offline", str(exc), 503)
+    if isinstance(exc, RateLimitedError):
+        return _err("rate_limited", "Too many attempts. Wait a few minutes and try again.", 429)
+    return _err(getattr(exc, "code", "") or "error", str(exc),
+                404 if isinstance(exc, NotFoundError) else 400)
+
+
+def _join_server_link(link, password: str):
+    """Choose the password, sign in and open the project the link is for."""
+    store = get_store()
+    try:
+        info = store._new_client(link["server"]).accept_invite(link["token"], password)
+    except OnlineError as exc:
+        return _link_error(exc)
+    try:
+        store.close()
+    except Exception:                           # noqa: BLE001
+        pass
+    try:
+        store.connect(link["server"], info["username"], password)
+        root = store.open(info["project_id"], analysis_prefetch=run_analysis_locally())
+    except OnlineError as exc:
+        # the password is set: from here an ordinary sign-in works
+        return _err("joined_not_opened",
+                    f"Your password is saved, but the project could not be opened ({exc}). "
+                    f"Sign in to {link['server']} as {info['username']}.", 400)
+    S.set_online(store, root)
+    conn = _remember(store)
+    status = _online_status(store)
+    log(f"server invitation accepted: {info['username']} at {root}")
+    return jsonify({"ok": True, "root": S.ROOT, "status": status, "connection": conn,
+                    "project": {"name": info.get("project"), "username": info["username"],
+                                "display_name": info.get("display_name")}})
 
 
 @bp.post("/api/online/diagnose")
@@ -570,7 +615,10 @@ def api_diagnose():
     url = str(payload.get("url") or "").strip()
     user = payload.get("username")
     secret = payload.get("password")
-    if text:
+    link = invite_mod.parse_server_link(text)
+    if link:
+        url, user, secret = link["server"] + "/api/health", None, None
+    elif text:
         try:
             inv = invite_mod.parse_invite(text, passphrase)
         except invite_mod.InviteError as exc:
@@ -581,7 +629,7 @@ def api_diagnose():
     if not url.lower().startswith(("http://", "https://")):
         url = "https://" + url
     try:
-        result = netdiag.run(url, user, secret)
+        result = netdiag.run(url, user, secret, kind="server" if link else "webdav")
     except Exception as exc:                       # noqa: BLE001 - report, never 500
         return _err("error", f"{type(exc).__name__}: {exc}", 400)
     log(f"diagnose {result.get('host')}: " +
@@ -602,6 +650,9 @@ def api_join():
     payload = request.get_json(force=True, silent=True) or {}
     text = str(payload.get("text") or payload.get("invitation") or "")
     passphrase = str(payload.get("passphrase") or "") or None
+    link = invite_mod.parse_server_link(text)
+    if link:
+        return _join_server_link(link, str(payload.get("password") or ""))
     try:
         inv = invite_mod.parse_invite(text, passphrase)
     except invite_mod.InviteError as exc:
@@ -694,6 +745,30 @@ def _link_state(store, client, *, probe: bool = True) -> dict:
     return out
 
 
+def _create_share_link(store, client, password: str = "") -> dict:
+    """A password-protected link on the project folder; returns its document."""
+    from online import sharelink
+
+    ocs = _ocs_for(client, store)
+    try:
+        if not ocs.available():
+            raise sharelink.ShareLinkUnavailable(
+                "ocs_unavailable",
+                "The app cannot create the share link on this server. Create it in Nextcloud "
+                "(Files → Share) and paste it here.")
+        password = password or sharelink.random_password(24)
+        share = ocs.create_share(_share_folder(client), password)
+    finally:
+        ocs.close()
+    doc = {"share_id": share["share_id"], "token": share["token"],
+           "public_root": sharelink.public_root_for(client.server_url, share["token"]),
+           "created_at": _now_iso()}
+    sharelink.save_link_password(doc["public_root"], password, _link_fallback(store),
+                                 use_keyring=store.use_keyring)
+    client.put_link(client.project_id, doc)
+    return doc
+
+
 @bp.get("/api/online/link")
 @online_route
 def api_link_get(store):
@@ -724,23 +799,7 @@ def api_link_post(store):
     password = str(payload.get("password") or "")
     try:
         if action == "create":
-            ocs = _ocs_for(client, store)
-            try:
-                if not ocs.available():
-                    return _err("ocs_unavailable",
-                                "This server has no Nextcloud sharing API, so the link cannot be "
-                                "created from here. Create it in Nextcloud (Files → Share) and "
-                                "paste it below.", 400)
-                password = password or sharelink.random_password(24)
-                share = ocs.create_share(_share_folder(client), password)
-            finally:
-                ocs.close()
-            doc = {"share_id": share["share_id"], "token": share["token"],
-                   "public_root": sharelink.public_root_for(client.server_url, share["token"]),
-                   "created_at": _now_iso()}
-            sharelink.save_link_password(doc["public_root"], password, _link_fallback(store),
-                                         use_keyring=store.use_keyring)
-            client.put_link(client.project_id, doc)
+            _create_share_link(store, client, password)
         elif action == "attach":
             share = sharelink.parse_share_url(str(payload.get("url") or ""), client.server_url)
             password = password or sharelink.link_password(
@@ -1696,6 +1755,8 @@ def api_admin_assignments(store, action):
         return jsonify(store.client.assignment_commit(store.pid, payload))
     if action == "manual":
         return jsonify(store.client.assignment_manual(store.pid, payload))
+    if action == "set":
+        return jsonify(store.client.assignment_set(store.pid, payload))
     return _err("not_found", f"unknown assignment action {action!r}", 404)
 
 
@@ -1778,6 +1839,249 @@ def api_admin_audit(store):
     except (TypeError, ValueError):
         limit = 100
     return jsonify({"audit": store.client.audit(store.pid, limit=limit)})
+
+
+# ---------------------------------------------------------------------------
+# collaborators: one overview and one invitation vocabulary for every backend
+# ---------------------------------------------------------------------------
+
+#: how a project gets its people: a one-time link (server), an invitation that
+#: carries the share link (Nextcloud), or an account of their own (Sync+Share)
+KIND_SERVER, KIND_NEXTCLOUD, KIND_SAS = "server", "nextcloud", "syncandshare"
+
+
+def _project_kind(store) -> str:
+    client = _nc_client(store)
+    if client is None:
+        return KIND_SERVER
+    host = (_host(getattr(client, "server_url", "")) or "").lower()
+    return KIND_SAS if host.split(":")[0] == "syncandshare.lrz.de" else KIND_NEXTCLOUD
+
+
+def _or(fn, default, *caught):
+    try:
+        return fn()
+    except (caught or (OnlineError,)):
+        return default
+
+
+def _file_tags(store) -> set[str]:
+    """Coding tags that already name files in the project."""
+    tags = set()
+    for rel in _or(store._known_files, {}, Exception) or {}:
+        try:
+            tag = protocol.classify(rel).tag
+        except ValueError:
+            continue
+        if tag:
+            tags.add(tag)
+    return tags
+
+
+@bp.get("/api/online/admin/overview")
+@online_route
+def api_admin_overview(store):
+    """Everything the project settings page shows, in one answer."""
+    from online_shared.naming import pick_tag
+
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    client, pid, kind = store.client, store.pid, _project_kind(store)
+    info = client.project(pid)
+    members = [dict(m) for m in client.members(pid)]
+    me = str(store.username or "").lower()
+    if not any(str(m.get("username") or "").lower() == me for m in members):
+        mine = info.get("me") or {}
+        # a server admin owns every project without being listed; a listed row is
+        # written the first time they are given papers
+        user = store.user or (_or(client.me, {}).get("user") or {} if kind == KIND_SERVER else {})
+        uid = int(user.get("id") or 0) if kind == KIND_SERVER else 0
+        members.insert(0, {"user_id": uid, "username": store.username, "role": "owner",
+                           "display_name": mine.get("display_name") or store.username,
+                           "tags": [], "tasks": list(protocol.TASKS), "unlisted": True})
+    supported = True
+    pending = {}
+    if kind == KIND_SERVER:
+        try:
+            pending = {int(r["user_id"]): r for r in client.invites(pid)}
+        except NotFoundError:                   # a server from before invitations
+            supported = False
+    assigned, seen = {}, set()
+    for row in _or(lambda: client.assignments(pid, stage="coding"), []):
+        pair = (row.get("key"), row.get("tag"))
+        if pair not in seen:
+            seen.add(pair)
+            assigned.setdefault(row.get("tag"), []).append(row.get("key"))
+    done = {}
+    for row in _or(lambda: store.done_list(stage="coding"), []):
+        done.setdefault(row.get("tag"), set()).add(row.get("key"))
+    used = {t for m in members for t in m.get("tags") or []} | _file_tags(store)
+    for m in members:
+        m["me"] = str(m.get("username") or "").lower() == me
+        tags = [t for t in m.get("tags") or [] if t != "*"]
+        m["tags"] = tags
+        if not tags:
+            m["suggested_tag"] = pick_tag(m.get("display_name") or m.get("username"), used)
+            used.add(m["suggested_tag"])
+        if kind != KIND_SERVER:
+            m["status"] = ("withdrawn" if m.get("revoked")
+                           else "invitation" if m.get("login") == "link" else "account")
+        m.setdefault("status", "active")
+        link = pending.get(int(m.get("user_id") or 0))
+        if link and m["status"] == "invited" and link.get("expired"):
+            m["status"] = "expired"
+        m["can_invite"] = (supported if kind == KIND_SERVER
+                           else kind == KIND_NEXTCLOUD and m.get("login") == "link")
+        mine = {k for t in tags for k in assigned.get(t, [])}
+        m["assigned"] = len(mine)
+        m["done"] = len(mine & {k for t in tags for k in done.get(t, ())})
+    out = {"kind": kind, "name": info.get("name") or "", "server": store.server,
+           "settings": info.get("settings") or {}, "members": members,
+           "assigned": assigned, "invites_supported": supported, "link": None, "accounts": []}
+    if kind == KIND_NEXTCLOUD:
+        out["link"] = _or(lambda: _link_state(store, _nc_client(store), probe=False), None, Exception)
+    if kind == KIND_SERVER:
+        # server admins only (403 for a project owner): accounts that could be added
+        have = {int(m.get("user_id") or 0) for m in members}
+        out["accounts"] = [{k: u.get(k) for k in ("id", "username", "display_name")}
+                           for u in _or(client.admin_users, [])
+                           if not u.get("disabled") and int(u.get("id") or 0) not in have]
+    return jsonify(out)
+
+
+def _invitation_out(store, kind, member, invite=None):
+    """``{kind, member, link_path|code}`` - what the invitation window shows."""
+    if kind == KIND_SERVER:
+        return {"kind": kind, "member": member, "path": invite["path"],
+                "expires": invite.get("expires"), "server": store.server}
+    client = _nc_client(store)
+    doc = client.link(client.project_id)
+    if not doc:
+        raise NotFoundError("The project has no share link. Invite somebody to create one.",
+                            404, "not_found")
+    made = _invitation_for(store, client, doc, member)
+    return {"kind": kind, "member": member, "code": made["invitation"],
+            "filename": made["filename"]}
+
+
+def _invite_errors(fn):
+    from online import sharelink
+
+    try:
+        return jsonify(fn())
+    except sharelink.ShareLinkUnavailable as exc:
+        return _err("ocs_unavailable", str(exc), 400)
+    except sharelink.ShareLinkError as exc:
+        return _err(exc.code, str(exc), 400)
+
+
+def _member_by_id(store, uid):
+    row = next((m for m in store.client.members(store.pid)
+                if int(m.get("user_id") or 0) == int(uid)), None)
+    if row is None:
+        raise NotFoundError("That person is not in this project any more.", 404, "not_found")
+    return row
+
+
+@bp.post("/api/online/admin/invite")
+@online_route
+def api_admin_invite(store):
+    """Add a person: only a name is needed (username and tag follow from it)."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    payload = request.get_json(force=True, silent=True) or {}
+    kind = _project_kind(store)
+    body = {"display_name": " ".join(str(payload.get("display_name") or "").split()),
+            "role": "owner" if payload.get("role") == "owner" else "coder",
+            "tasks": list(protocol.TASKS)}
+    tag = str(payload.get("tag") or "").strip()
+
+    def run():
+        if payload.get("account"):              # Nextcloud / Sync+Share: their own account
+            client = _nc_client(store)
+            if client is None:
+                raise BadRequestError("this project has no account list", 400, "bad_request")
+            row = client.add_account_member(store.pid, {
+                **body, "username": payload["account"], "tags": [tag] if tag else []})
+            return {"kind": "account", "member": row}
+        if not body["display_name"]:
+            raise BadRequestError("Type the person's name.", 400, "bad_request")
+        if kind == KIND_SERVER:
+            made = store.client.invite_member(store.pid, {**body, "tag": tag})
+            return _invitation_out(store, kind, made["member"], made["invite"])
+        if kind == KIND_SAS:
+            raise BadRequestError("Sync+Share has no invitations; add the person with their "
+                                  "LRZ account.", 400, "bad_request")
+        client = _nc_client(store)
+        if body["role"] == "owner":
+            raise BadRequestError("An owner needs a Nextcloud account of their own; an "
+                                  "invitation is for coders.", 400, "bad_request")
+        if not client.link(client.project_id):
+            _create_share_link(store, client)
+        row = client.invite_member(client.project_id, {**body, "tags": [tag] if tag else []})
+        return _invitation_out(store, kind, row)
+
+    return _invite_errors(run)
+
+
+@bp.get("/api/online/admin/invite/<int:uid>")
+@online_route
+def api_admin_invite_show(store, uid):
+    """The invitation again, unchanged, so it can be sent a second time."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    kind = _project_kind(store)
+
+    def run():
+        member = _member_by_id(store, uid)
+        if kind != KIND_SERVER:
+            return _invitation_out(store, kind, member)
+        row = next((r for r in store.client.invites(store.pid)
+                    if int(r["user_id"]) == uid and not r.get("expired")), None)
+        if row is None:
+            raise NotFoundError("This person has no open invitation link.", 404, "not_found")
+        return _invitation_out(store, kind, member, row)
+
+    return _invite_errors(run)
+
+
+@bp.post("/api/online/admin/invite/<int:uid>")
+@online_route
+def api_admin_invite_renew(store, uid):
+    """A new invitation; the one sent before stops working."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    kind = _project_kind(store)
+
+    def run():
+        member = _member_by_id(store, uid)
+        if kind == KIND_SERVER:
+            return _invitation_out(store, kind, member,
+                                   store.client.renew_invite(store.pid, uid)["invite"])
+        client = _nc_client(store)
+        fresh = client.reissue_invite(client.project_id, member["username"])
+        return _invitation_out(store, kind, fresh)
+
+    return _invite_errors(run)
+
+
+@bp.delete("/api/online/admin/invite/<int:uid>")
+@online_route
+def api_admin_invite_withdraw(store, uid):
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    member = _member_by_id(store, uid)
+    if _project_kind(store) == KIND_SERVER:
+        store.client.withdraw_invite(store.pid, uid)
+    else:
+        client = _nc_client(store)
+        client.withdraw_invite(client.project_id, member["username"])
+    return jsonify({"ok": True})
 
 
 # ---------------------------------------------------------------------------

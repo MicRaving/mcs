@@ -35,6 +35,7 @@ from typing import Any, BinaryIO
 
 from online_shared import protocol
 
+from . import tls
 from .errors import (
     AuthError,
     BadRequestError,
@@ -81,7 +82,9 @@ class UrllibTransport:
                 url += "?" + urllib.parse.urlencode(clean)
         req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
         try:
-            resp = urllib.request.urlopen(req, timeout=timeout or self.timeout)
+            # the app's own CA store: the packaged macOS build has no system one
+            secure = {"context": tls.context()} if url.lower().startswith("https:") else {}
+            resp = urllib.request.urlopen(req, timeout=timeout or self.timeout, **secure)
         except urllib.error.HTTPError as exc:
             try:
                 data = exc.read()
@@ -380,6 +383,32 @@ class ServerClient:
 
     def assignment_manual(self, pid: str, payload: dict) -> dict:
         return self._json("POST", self._p(pid, "/assignments/manual"), payload=payload) or {}
+
+    def assignment_set(self, pid: str, payload: dict) -> dict:
+        return self._json("POST", self._p(pid, "/assignments/set"), payload=payload) or {}
+
+    # -- invitations (one-time links) --------------------------------------
+
+    def invites(self, pid: str) -> list[dict]:
+        data = self._json("GET", self._p(pid, "/invites"))
+        return data.get("invites", []) if isinstance(data, dict) else []
+
+    def invite_member(self, pid: str, payload: dict) -> dict:
+        return self._json("POST", self._p(pid, "/invites"), payload=payload) or {}
+
+    def renew_invite(self, pid: str, user_id) -> dict:
+        return self._json("POST", self._p(pid, f"/invites/{int(user_id)}"), payload={}) or {}
+
+    def withdraw_invite(self, pid: str, user_id) -> None:
+        self._call("DELETE", self._p(pid, f"/invites/{int(user_id)}"))
+
+    def invite_info(self, token: str) -> dict:
+        return self._json("GET", f"/api/invites/{self._q(token)}")
+
+    def accept_invite(self, token: str, password: str) -> dict:
+        data = self._json("POST", f"/api/invites/{self._q(token)}", payload={"password": password})
+        self.token = data.get("token")
+        return data
 
     def assignment_runs(self, pid: str) -> list[dict]:
         data = self._json("GET", self._p(pid, "/assignments/runs"))

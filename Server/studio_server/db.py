@@ -57,6 +57,15 @@ CREATE TABLE IF NOT EXISTS tokens (
     label      TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS invites (
+    token      TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    user_id    INTEGER NOT NULL,
+    created    TEXT NOT NULL,
+    expires    TEXT NOT NULL,
+    created_by INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS projects (
     id       TEXT PRIMARY KEY,
     name     TEXT NOT NULL,
@@ -638,12 +647,20 @@ def get_member_row(
 
 def list_members(conn: sqlite3.Connection, project_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT m.user_id, m.role, m.tags, m.tasks, u.username, u.display_name"
+        "SELECT m.user_id, m.role, m.tags, m.tasks, u.username, u.display_name,"
+        " u.disabled, u.pw_hash"
         " FROM members m JOIN users u ON u.id = m.user_id"
         " WHERE m.project_id = ? ORDER BY u.username COLLATE NOCASE",
         (project_id,),
     ).fetchall()
-    return [member_public(r) for r in rows]
+    out = []
+    for r in rows:
+        row = member_public(r)
+        # invited: the account exists but nobody has chosen its password yet
+        row["status"] = ("disabled" if r["disabled"]
+                         else "active" if r["pw_hash"] else "invited")
+        out.append(row)
+    return out
 
 
 def upsert_member(
@@ -667,6 +684,16 @@ def remove_member(conn: sqlite3.Connection, project_id: str, user_id: int) -> bo
     cur = conn.execute(
         "DELETE FROM members WHERE project_id = ? AND user_id = ?",
         (project_id, user_id),
+    )
+    conn.execute(
+        "DELETE FROM invites WHERE project_id = ? AND user_id = ?", (project_id, user_id)
+    )
+    # an invited account nobody ever opened has no work and no password: it
+    # goes with its last membership, so the name is free for a new invitation
+    conn.execute(
+        "DELETE FROM users WHERE id = ? AND pw_hash = '' AND is_admin = 0"
+        " AND NOT EXISTS (SELECT 1 FROM members WHERE user_id = users.id)",
+        (user_id,),
     )
     return cur.rowcount > 0
 

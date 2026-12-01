@@ -26,7 +26,8 @@ from .security import LoginRateLimiter
 logger = logging.getLogger(__name__)
 
 #: Routers owned by other tasks; included when importable (no app.py edit).
-OPTIONAL_ROUTERS = ("api_sync", "api_locks", "api_presence", "api_done", "api_assign")
+OPTIONAL_ROUTERS = ("api_sync", "api_locks", "api_presence", "api_done", "api_assign",
+                    "api_invites")
 
 _MESSAGES = dict(CODE_MESSAGES)
 

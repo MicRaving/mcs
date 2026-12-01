@@ -13,10 +13,12 @@ server answered).
 
 from __future__ import annotations
 
+import json
 import socket
 import ssl
 import time
 import urllib.parse
+import urllib.request
 
 from . import tls
 from .errors import OfflineError
@@ -29,7 +31,8 @@ def _step(name: str, ok: bool, **detail) -> dict:
     return {"step": name, "ok": bool(ok), **detail}
 
 
-def run(url: str, username: str | None = None, password: str | None = None) -> dict:
+def run(url: str, username: str | None = None, password: str | None = None, *,
+        kind: str = "webdav") -> dict:
     """Check *url*; returns ``{"ok", "url", "host", "tls", "steps", "hint"}``."""
     raw = str(url or "").strip()
     parts = urllib.parse.urlsplit(raw if "://" in raw else "https://" + raw)
@@ -89,6 +92,20 @@ def run(url: str, username: str | None = None, password: str | None = None) -> d
             out["steps"].append(_step("tls", False, error=f"{type(exc).__name__}: {exc}"))
             out["hint"] = "The encrypted connection could not be set up."
             return out
+
+    if kind == "server":
+        started = time.perf_counter()
+        try:
+            opts = {"context": tls.context()} if https else {}
+            with urllib.request.urlopen(raw, timeout=STEP_TIMEOUT, **opts) as resp:
+                answer = json.loads(resp.read(65536) or b"{}")
+            out["steps"].append(_step("server", bool(answer.get("ok")),
+                                      ms=round((time.perf_counter() - started) * 1000)))
+        except (OSError, ValueError) as exc:
+            out["steps"].append(_step("server", False, error=f"{type(exc).__name__}: {exc}"))
+            out["hint"] = "The address answers, but there is no CodingStudio server on it."
+        out["ok"] = all(s["ok"] for s in out["steps"])
+        return out
 
     dav = WebDAV(raw, username, password, timeout=STEP_TIMEOUT,
                  allow_insecure_http=not https, retries=0)

@@ -1,8 +1,8 @@
 /* ============================================================
    CodingStudio — Settings
 
-   Two sections for now: the project's AGENTS.md (the documentation an
-   agent reads when it opens the folder) and the application's updates.
+   Three sections: the online project (admin_online.js), the project notes
+   (AGENTS.md) and the application's updates.
    The page is a list plus one panel so later sections need no redesign.
 
    Contract with the back end (routes_settings.py):
@@ -53,34 +53,54 @@
     else if (window.csOnlineAdmin) window.csOnlineAdmin.close();
   }
 
-  /* The project admin is one page inside Settings (not a modal): the module
-     admin_online.js renders its sections into this panel. */
+  /* The project settings (admin_online.js) are one page inside Settings.  An
+     owner edits them; a coder sees what applies to them; a project on this
+     computer only says how it becomes a shared one. */
   async function loadAdmin() {
     const body = $("#st-admin-body");
-    const nav = $("#st-nav-admin");
     if (!body) return;
     let st = null;
     try { st = await api("api/online/status"); } catch (_) { st = null; }
+    if (state.section !== "admin") return;
     const online = !!(st && st.active);
     const me = (st && st.me) || {};
-    if (nav) nav.hidden = false;
+    const title = $("#st-admin-title");
+    if (title) title.textContent = (online && st.project_name) || "Project";
     if (!online) {
-      body.replaceChildren(h("p", { class: "st-status", text:
-        "Open an online project first — the project admin belongs to it." }));
+      const open = h("button", { class: "btn", text: "Open online project…" });
+      open.type = "button";
+      open.addEventListener("click", () => window.CSOnline && window.CSOnline.openConnectDialog());
+      body.replaceChildren(
+        h("p", { class: "st-text", text: "This project is on this computer only, so there is nobody to manage. "
+          + "To work with others, open a project on a studio server, in Nextcloud or in Sync+Share; "
+          + "its collaborators and assignments then appear here." }),
+        h("div", { class: "st-actions" }, open));
       return;
     }
-    if (me.role !== "owner") {
-      body.replaceChildren(h("p", { class: "st-status", text:
-        "Only the project owner can change people, access or assignments. "
-        + "Ask them if something needs adjusting." }));
+    if (me.role !== "owner" || me.login === "link") {
+      renderMyAccess(body, st, me);
       return;
     }
     if (!window.csOnlineAdmin) {
-      body.replaceChildren(h("p", { class: "st-status err", text:
-        "The project admin could not be loaded." }));
+      body.replaceChildren(h("p", { class: "st-status err", text: "The project settings could not be loaded." }));
       return;
     }
     await window.csOnlineAdmin.render(body);
+  }
+
+  function renderMyAccess(body, st, me) {
+    const bl = (st.settings || {}).blinding || {};
+    const line = (label, value) => [h("dt", { text: label }), h("dd", { text: value })];
+    const see = (v) => (v === "visible" ? "visible" : "hidden");
+    body.replaceChildren(
+      h("dl", { class: "st-facts" },
+        ...line("Signed in as", st.user || "-"),
+        ...line("Your role", st.readonly ? "read-only" : me.role === "viewer" ? "viewer" : "coder"),
+        ...line("Your files end in", (me.tags || []).filter((t) => t !== "*").join(", ") || "-"),
+        ...line("Others' screening", see(bl.abstract)),
+        ...line("Others' full-text decisions", see(bl.fulltext)),
+        ...line("Others' codings", bl.coding === "visible" ? "visible" : "hidden until you finish the paper")),
+      h("p", { class: "st-text", text: "Only the project owner can change this." }));
   }
 
   function h(tag, attrs = {}, ...kids) {
@@ -110,6 +130,12 @@
       return;
     }
     path.textContent = (info.exists ? "" : "(not created yet) ") + info.path;
+  }
+
+  // in an online project the notes belong to the owner; a coder's edit would be refused
+  function coderOnline() {
+    const o = window.CSOnline;
+    return !!(o && o.active() && (o.me() || {}).role !== "owner");
   }
 
   function docDirty() {
@@ -142,9 +168,13 @@
     if (area) {
       area.value = state.doc;
       area.disabled = !info.root;
+      const coder = coderOnline();
+      area.readOnly = coder;
+      ["#st-doc-save", "#st-doc-reset"].forEach((id) => { const b = $(id); if (b) b.hidden = coder; });
     }
     renderDocMeta(info);
-    setDocStatus(info.exists ? "" : "This project has no AGENTS.md yet — Save creates it.");
+    setDocStatus(coderOnline() ? "Only the project owner can edit the notes."
+      : info.exists ? "" : "This project has no notes yet. Save creates them.");
   }
 
   async function saveDoc() {
@@ -163,7 +193,7 @@
         state.busy = false;
         setDocStatus("Not saved: the file was changed on disk", "err");
         const reload = await confirmDialog(
-          "AGENTS.md changed on disk",
+          "The notes changed on disk",
           "Someone else (an agent, an editor) rewrote the file after you opened it. "
           + "Reload it from disk? Your edits in this editor are discarded.", "Reload from disk");
         if (reload) await loadProjectDoc(true);
@@ -174,11 +204,11 @@
       state.savedDoc = area.value;
       state.doc = area.value;
       renderDocMeta({ root: true, path: data.path, exists: true });
-      setDocStatus(`Saved (${data.bytes} bytes)`, "ok");
-      toast("Project documentation saved", "ok", "AGENTS.md");
+      setDocStatus("Saved", "ok");
+      toast("Project notes saved", "ok");
     } catch (err) {
       setDocStatus("Not saved: " + (err.message || err), "err");
-      toast("The documentation could not be saved", "err", String(err.message || err));
+      toast("The notes could not be saved", "err", String(err.message || err));
     } finally {
       state.busy = false;
     }
@@ -188,7 +218,7 @@
     if (state.busy) return;
     const ok = await confirmDialog(
       "Restore the template?",
-      "The current AGENTS.md is replaced by a fresh template for this project. "
+      "The notes are replaced by a fresh template for this project. "
       + "A copy of it is kept in the project's archive/ folder; unsaved edits "
       + "in the editor are lost.", "Restore template");
     if (!ok) return;
@@ -396,7 +426,7 @@
   function wire() {
     $("#st-nav")?.addEventListener("click", (e) => {
       const btn = e.target.closest(".st-nav-item");
-      if (btn) showSection(btn.dataset.section);
+      if (btn) { state.chosen = true; showSection(btn.dataset.section); }
     });
     $("#st-doc-save")?.addEventListener("click", saveDoc);
     $("#st-doc-reset")?.addEventListener("click", resetDoc);
@@ -411,11 +441,15 @@
     document.addEventListener("cs:view", (e) => {
       if (String(e && e.detail) === "settings") {
         loadProjectDoc();
+        const o = window.CSOnline;
+        if (!state.chosen && o && o.active() && (o.me() || {}).role === "owner") showSection("admin");
+        else if (state.section === "admin") loadAdmin();
         if (state.section === "updates") loadUpdateState();
       } else if (state.poll) {
         clearTimeout(state.poll);
         state.poll = 0;
       }
+      if (String(e && e.detail) !== "settings" && window.csOnlineAdmin) window.csOnlineAdmin.close();
     });
   }
 
@@ -426,8 +460,9 @@
     if (window.CS.currentView() === "settings") loadProjectDoc();
   }
 
-  // Other views (the header's "Project admin") land here on one section.
+  // Other views can land here on one section.
   window.CS.openSettings = function (section) {
+    state.chosen = true;
     if (window.CS.showView) window.CS.showView("settings");
     showSection(section || "project");
   };

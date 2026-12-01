@@ -18,7 +18,7 @@
 
    Route shapes are those of Results/INTERFACES_online_projects.md §4.  The
    admin panel is a separate module (admin_online.js) that mounts into
-   #online-admin-root when the header entry dispatches cs:online-admin-open.
+   the Settings view (settings.js mounts it).
    ============================================================ */
 (() => {
   "use strict";
@@ -155,6 +155,14 @@
   function isOwner() { return String(me().role || "") === "owner"; }
   function settings() { return (S.status && S.status.settings) || {}; }
   function myTags() { return Array.isArray(me().tags) ? me().tags : []; }
+  // the tags my assignments are filed under: an owner's "*" means the coder
+  // they currently code as
+  function myAssignedTags() {
+    const tags = myTags().filter((t) => t !== "*");
+    if (tags.length && !isOwner()) return tags;
+    const coder = window.CS.app ? String(window.CS.app.state().coder || "").trim() : "";
+    return coder ? [...tags, coder] : tags;
+  }
 
   /* ---------------------------------------------------------------- status */
   function applyStatus(st) {
@@ -194,7 +202,6 @@
     renderBadge();
     renderReadonlyBanner();
     renderCoderField();
-    renderAdminEntry();
     if (S.active && !wasActive) {
       startPresence();
       startLockPoll();
@@ -258,14 +265,14 @@
     }
     badge.hidden = false;
     badge.dataset.mode = S.mode;
-    const bestEffort = st.backend === "nextcloud";
-    let label = bestEffort ? `${davLabel(st.server)} (best-effort)` : "Online";
+    const dav = st.backend === "nextcloud";
+    let label = dav ? davLabel(st.server) : "Online";
     const dl = downloadInfo(st);
     if (isReadonly()) label = "read-only — ask the owner";
-    else if (dl) label = (bestEffort ? "Nextcloud — " : "") + dl.short;
-    else if (S.mode === "syncing") label = bestEffort ? "Nextcloud — syncing…" : "Syncing…";
+    else if (dl) label = (dav ? `${davLabel(st.server)} — ` : "") + dl.short;
+    else if (S.mode === "syncing") label = dav ? `${davLabel(st.server)} — syncing…` : "Syncing…";
     if (S.mode === "offline") label = `offline — ${Number(st.pending) || 0} pending`;
-    else if (S.mode === "error") label = bestEffort ? "Nextcloud — sync error" : "Sync error";
+    else if (S.mode === "error") label = dav ? `${davLabel(st.server)} — sync error` : "Sync error";
     if (text) text.textContent = label;
     if (flag) {
       const n = S.conflictCount;
@@ -285,7 +292,6 @@
     if (isLinkMode()) bits.push("Signed in with a share-link invitation (one folder only)");
     if (st.link_error) bits.push(st.link_error);
     if (dl) bits.push(dl.long);
-    if (bestEffort) bits.push("Nextcloud mode: best-effort locks, honour-system roles and blinding");
     if (st.project_name) bits.push(st.project_name);
     if (st.server) bits.push(st.server);
     if (st.user) bits.push(st.user);
@@ -483,14 +489,6 @@
       });
       host.appendChild(btn);
     });
-  }
-
-  /* ---------------------------------------------------------------- admin entry */
-  function renderAdminEntry() {
-    const btn = $("#online-admin-btn");
-    if (!btn) return;
-    // a share-link invitation is never a project admin (D11)
-    btn.hidden = !(S.active && isOwner() && !isLinkMode());
   }
 
   /* ---------------------------------------------------------------- coder tags */
@@ -731,8 +729,8 @@
 
     const form = h("form", { class: "online-form", id: "online-form", autocomplete: "off" });
     const field = (label, input) => h("label", { class: "online-field" }, h("span", { text: label }), input);
-    // Two backends, one client (PLAN §13): the studio server (strong
-    // guarantees) or a shared Nextcloud folder over WebDAV (best-effort).
+    // Two backends, one client (PLAN §13): the studio server 
+    // or a shared Nextcloud folder over WebDAV.
     const kind = h("select", { class: "input select", id: "online-kind" });
     // "LRZ Sync+Share" is the same WebDAV backend (PowerFolder serves plain
     // WebDAV at /webdav/<folder>); only the defaults and the labels differ.
@@ -818,13 +816,12 @@
             h("b", { text: st.server || "—" }),
             h("span", { text: "User" }), h("b", { text: st.user || "—" }),
             h("span", { text: "Role" }), h("b", { text: (me().role || "—") }),
-            h("span", { text: "Guarantees" }), h("b", { text: st.guarantees || "strong" }),
-            h("span", { text: "Mode" }), h("b", { text: S.mode })),
+            h("span", { text: "State" }), h("b", { text: MODE_TEXT[S.mode] || S.mode })),
         ),
       );
       return d;
     }
-    sub.textContent = "Sign in to a studio server, or open a shared Nextcloud or LRZ Sync+Share folder over WebDAV (best-effort: locks, roles and blinding are honour system). The project is mirrored into the app's cache; the server's token or the Nextcloud app password is kept in the system's credential store (Windows Credential Manager / Keychain), never in the app's settings; “Forget” or “Log out” removes it.";
+    sub.textContent = "Sign in to a studio server or to a shared Nextcloud or LRZ Sync+Share folder. Your password is kept in the computer's own password store and removed with “Forget” or “Log out”.";
     form.hidden = false;
     if (joinBlock) joinBlock.hidden = false;
     offBtn.hidden = true;
@@ -861,10 +858,9 @@
       S.projects = (r && r.projects) || [];
       renderProjectList();
       if (st) {
-        const weak = nc ? " Nextcloud mode is best-effort: locks, roles and blinding are honour system." : "";
-        st.textContent = (S.projects.length
+        st.textContent = S.projects.length
           ? `${S.projects.length} project${S.projects.length === 1 ? "" : "s"} available.`
-          : "This account is not a member of any project.") + weak;
+          : "This account is not a member of any project.";
         st.className = "online-status";
       }
     } catch (err) {
@@ -988,7 +984,7 @@
     const block = h("div", { class: "online-join", id: "online-join" });
     const text = h("textarea", {
       class: "input online-invite-text", id: "online-invite-text", rows: "3",
-      spellcheck: "false", placeholder: "csinvite1.…  (paste the whole invitation)",
+      spellcheck: "false", placeholder: "Paste the invitation link or the invitation here",
     });
     const file = h("input", { class: "input", id: "online-invite-file", type: "file",
       accept: ".csinvite,text/plain" });
@@ -996,9 +992,20 @@
       autocomplete: "off", placeholder: "the passphrase you were given" });
     const passField = h("label", { class: "online-field", id: "online-invite-pass-field", hidden: true },
       h("span", { text: "Passphrase" }), pass);
+    // a server's one-time link: the person chooses their password right here
+    const pw = (id, label) => h("label", { class: "online-field" }, h("span", { text: label }),
+      h("input", { class: "input", id, type: "password", autocomplete: "new-password", minlength: "8" }));
+    const newPass = h("div", { class: "online-row", id: "online-invite-newpass", hidden: true },
+      pw("online-invite-pw1", "Choose a password (at least 8 characters)"),
+      pw("online-invite-pw2", "Repeat the password"));
+    let typing = 0;
+    text.addEventListener("input", () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => { describeInvite(); }, 400);
+    });
     const status = h("p", { class: "online-status", id: "online-invite-status" });
     const btn = h("button", { class: "btn primary", id: "online-join-btn", type: "button",
-      text: "Join with this invitation" });
+      text: "Join" });
     const diagBtn = h("button", { class: "btn ghost", id: "online-invite-diagnose", type: "button",
       text: "Test connection" });
     diagBtn.addEventListener("click", () => diagnoseInvite());
@@ -1008,16 +1015,13 @@
     block.append(
       h("h4", { text: "Join with an invitation" }),
       h("p", { class: "online-muted",
-        text: "The project owner sent you an invitation (a text starting with “csinvite1.” or a "
-          + ".csinvite file). Paste it below, open the file, or drop the file on this window. "
-          + "You do not need a Nextcloud account for this." }),
+        text: "Paste the link or text the project owner sent you, or open the .csinvite file "
+          + "(you can also drop it here)." }),
       text,
-      h("div", { class: "online-row" },
-        h("div", { class: "online-actions" }, fileBtn, h("span", { class: "online-muted",
-          text: " you can also drop the .csinvite file here" }))),
       passField,
+      newPass,
       status,
-      h("div", { class: "online-actions" }, btn, diagBtn),
+      h("div", { class: "online-actions" }, btn, fileBtn, diagBtn),
     );
     file.hidden = true;
     fileBtn.addEventListener("click", () => file.click());
@@ -1051,7 +1055,7 @@
       const raw = await file.text();
       if (text) text.value = raw;
       if (status) {
-        status.textContent = `Read ${file.name} — now press “Join with this invitation”.`;
+        status.textContent = `Read ${file.name} — now press “Join”.`;
         status.className = "online-status";
       }
       await describeInvite();
@@ -1068,16 +1072,29 @@
   async function describeInvite() {
     const text = (($("#online-invite-text") || {}).value || "").trim();
     const passField = $("#online-invite-pass-field");
+    const newPass = $("#online-invite-newpass");
+    const st = $("#online-invite-status");
+    S.inviteError = null;
     if (!text) {
       if (passField) passField.hidden = true;
+      if (newPass) newPass.hidden = true;
       return null;
     }
     try {
       const info = await POST("api/online/invite", { text });
       if (passField) passField.hidden = !info.needs_passphrase;
+      if (newPass) newPass.hidden = !info.needs_password;
+      if (st) {
+        st.className = "online-status";
+        st.textContent = `Invitation for ${info.display_name || info.username || "you"}`
+          + (info.project ? ` to “${info.project}”` : "")
+          + (info.needs_password ? `. Your username will be ${info.username}.` : ".");
+      }
       return info;
-    } catch {
+    } catch (err) {
+      S.inviteError = err;
       if (passField) passField.hidden = true;
+      if (newPass) newPass.hidden = true;
       return null;
     }
   }
@@ -1102,9 +1119,19 @@
     say("Checking the invitation…");
     const info = await describeInvite();
     if (!info) {
-      say("This is not a CodingStudio invitation. Paste the whole text you received "
-        + "(it starts with “csinvite1.”).", "err");
+      const known = S.inviteError && S.inviteError.code !== "not_invitation";
+      say(known ? inviteErrorText(S.inviteError)
+        : "This is not a CodingStudio invitation. Paste the whole link or text you received.", "err");
       return;
+    }
+    let password = null;
+    if (info.needs_password) {
+      password = ($("#online-invite-pw1", d) || {}).value || "";
+      if (password.length < 8) { say("Choose a password with at least 8 characters.", "err"); return; }
+      if (password !== (($("#online-invite-pw2", d) || {}).value || "")) {
+        say("The two passwords are not the same.", "err");
+        return;
+      }
     }
     if (info.needs_passphrase && !passphrase) {
       say(`${info.display_name || "This invitation"} is protected with a passphrase — type it above.`, "err");
@@ -1115,7 +1142,8 @@
     if (btn) { btn.disabled = true; btn.textContent = "Joining…"; }
     S.switching = true;
     try {
-      const r = await POST("api/online/join", { text, passphrase });
+      const r = await POST("api/online/join", { text, passphrase, password });
+      ["#online-invite-pw1", "#online-invite-pw2"].forEach((id) => { const f = $(id, d); if (f) f.value = ""; });
       if (textEl) textEl.value = "";
       if (passEl) passEl.value = "";
       d.close();
@@ -1129,7 +1157,7 @@
       say(inviteErrorText(err), "err");
     } finally {
       S.switching = false;
-      if (btn) { btn.disabled = false; btn.textContent = "Join with this invitation"; }
+      if (btn) { btn.disabled = false; btn.textContent = "Join"; }
     }
   }
 
@@ -1209,13 +1237,14 @@
     const grid = h("div", { class: "online-grid" });
     grid.append(
       h("section", { class: "online-card", id: "online-card-state" }),
-      h("section", { class: "online-card", id: "online-card-cache" }),
+      h("section", { class: "online-card" },
+        h("div", { id: "online-card-cache" }),
+        h("div", { class: "online-sub-block", id: "online-card-offline" })),
     );
     body.append(grid,
       h("section", { class: "online-card", id: "online-card-conflicts" }),
       h("section", { class: "online-card", id: "online-card-presence" }),
       h("section", { class: "online-card", id: "online-card-locks" }),
-      h("section", { class: "online-card", id: "online-card-offline" }),
     );
 
     const foot = h("div", { class: "sheet-foot" },
@@ -1286,6 +1315,9 @@
     return box;
   }
 
+  const MODE_TEXT = { online: "connected", syncing: "sending and receiving changes", offline: "offline",
+    error: "sync problem", connecting: "connecting" };
+
   function renderStateCard() {
     const st = S.status || {};
     const box = card("online-card-state", "Connection",
@@ -1296,13 +1328,11 @@
         ["Role", me().role],
         ["Signed in", isLinkMode() ? "share link (invitation)" : "account"],
         ["Access", isReadonly() ? "read-only" : "read & write"],
-        ["Guarantees", st.guarantees || "strong"],
-        ["Mode", S.mode + (S.mode === "offline" && st.pending ? ` — ${st.pending} pending` : "")],
+        ["State", MODE_TEXT[S.mode] || S.mode],
         ["Last sync", when(st.last_sync)],
-        ["Changes pending", st.pending],
+        ["Changes not sent yet", st.pending || 0],
         ["Conflicts", S.conflictCount],
-        ["Head seq", st.seq],
-        ["Next retry", st.next_retry_in != null ? `${Math.round(Number(st.next_retry_in))} s` : ""],
+        ...(st.next_retry_in != null ? [["Next try in", `${Math.round(Number(st.next_retry_in))} s`]] : []),
       ]));
     if (!box) return;
     const dl = downloadInfo(st);
@@ -1347,8 +1377,8 @@
     const bar = h("div", { class: "online-bar" },
       h("i", { style: `width:${limit ? Math.min(100, Math.round(used / limit * 100)) : 0}%` }));
 
-    const box = card("online-card-cache", "Cache",
-      kv([["Used", mb(used)], ["Limit", `${limit} MB`], ["Pinned keys", pinned.length]]),
+    const box = card("online-card-cache", "Cache and offline papers",
+      kv([["Used", mb(used)], ["Papers kept offline", pinned.length]]),
       bar,
       h("label", { class: "online-field inline" }, h("span", { text: "Limit" }), range, num, h("span", { class: "online-muted", text: "MB" })),
       h("label", { class: "online-field inline" }, h("span", { text: "Supplements" }), supp,
@@ -1362,21 +1392,21 @@
       pinned.forEach((k) => {
         const chip = h("span", { class: "online-chip" }, h("span", { text: k }));
         chip.appendChild(h("button", {
-          class: "online-chip-x", type: "button", title: `Unpin ${k}`, text: "×",
+          class: "online-chip-x", type: "button", title: `Stop keeping ${k} offline`, text: "×",
           onclick: () => unpin([k]),
         }));
         chips.appendChild(chip);
       });
       box.appendChild(chips);
     } else {
-      box.appendChild(h("p", { class: "online-muted", text: "Nothing pinned yet." }));
+      box.appendChild(h("p", { class: "online-muted", text: "No paper is kept offline yet." }));
     }
   }
 
   async function myAssignmentKeys() {
     try {
       const d = await GET("api/online/assignments?stage=coding");
-      const my = new Set(myTags().map((t) => String(t).toLowerCase()));
+      const my = new Set(myAssignedTags().map((t) => String(t).toLowerCase()));
       const rows = (d && d.assignments) || [];
       const keys = rows
         .filter((r) => r && r.key && (!my.size || !r.tag || my.has(String(r.tag).toLowerCase())))
@@ -1410,7 +1440,7 @@
       await POST("api/online/cache/clear", {});
       S.cache = await GET("api/online/cache").catch(() => S.cache);
       renderCacheCard();
-      toast("Cache cleared", "ok", "Pinned papers and your core files stay.");
+      toast("Cache cleared", "ok", "Papers kept offline and your own files stay.");
     } catch (err) { toast("Could not clear the cache", "err", String(err.message || err)); }
   }
 
@@ -1535,16 +1565,16 @@
     const box = $("#online-card-offline");
     if (!box) return;
     box.innerHTML = "";
-    box.appendChild(h("h4", { text: "Take papers offline" }));
+    box.appendChild(h("h5", { text: "Take papers offline" }));
     box.appendChild(h("p", { class: "online-muted",
-      text: "Choose papers from your assignments, then take an offline lease (a lock that survives without the server) and pin their files — so you can keep coding on a train." }));
+      text: "Downloads your assigned papers and reserves them for you, so you can code without a connection." }));
 
     const maxH = Number(settings().max_offline_lease_h) || 72;
     const hours = h("input", { class: "input online-num", id: "online-offline-hours", type: "number", min: "1", max: String(maxH), value: "72" });
     const list = h("div", { class: "online-list online-scroll", id: "online-offline-list" }, h("p", { class: "online-muted", text: "Loading your assignments…" }));
     const go = h("button", { class: "btn primary", type: "button", text: "Take offline" });
     box.append(
-      h("label", { class: "online-field inline" }, h("span", { text: "Lease" }), hours,
+      h("label", { class: "online-field inline" }, h("span", { text: "Reserve for" }), hours,
         h("span", { class: "online-muted", text: `hours (max ${maxH})` })),
       list,
       h("div", { class: "online-actions" }, go));
@@ -1553,13 +1583,13 @@
 
     // Fill the key list from the coder's assignments.
     GET("api/online/assignments?stage=coding").then((d) => {
-      const my = new Set(myTags().map((t) => String(t).toLowerCase()));
+      const my = new Set(myAssignedTags().map((t) => String(t).toLowerCase()));
       const rows = ((d && d.assignments) || [])
         .filter((r) => r && r.key && (!my.size || !r.tag || my.has(String(r.tag).toLowerCase())));
       const keys = Array.from(new Set(rows.map((r) => r.key)));
       list.innerHTML = "";
       if (!keys.length) {
-        list.appendChild(h("p", { class: "online-muted", text: "No assigned papers — nothing to take offline." }));
+        list.appendChild(h("p", { class: "online-muted", text: "No papers are assigned to you yet." }));
         return;
       }
       keys.forEach((k) => {
@@ -1596,7 +1626,7 @@
     }
     await fetchLocks();
     renderLocksIfOpen();
-    toast("Taken offline", "ok", `${keys.length} pinned · ${leased} leased for ${hours} h`);
+    toast("Taken offline", "ok", `${keys.length} downloaded, ${leased} reserved for ${hours} hours`);
   }
 
   function openSyncPanel() {
@@ -1713,16 +1743,14 @@
     const offline = err.status === 503 || err.code === "offline"
       || /offline/i.test(String(err.code || ""));
     if (!offline) return false;
-    toast("Not available offline — pin it next time", "err",
-      "This paper is not in the cache yet. Pin it (online badge → Take papers offline) and it opens without the server.");
+    toast("Not available offline", "err",
+      "This paper has not been downloaded. Use “Take papers offline” (click the online badge) and it opens without a connection.");
     return true;
   }
 
   /* ---------------------------------------------------------------- boot */
-  /* The admin panel is a module of its own (admin_online.js/.css) that mounts
-     into #online-admin-root on cs:online-admin-open.  It is pulled in here, and
-     only when the page does not carry its tags already, so the two sessions
-     cannot include it twice. */
+  /* The project settings page is a module of its own (admin_online.js/.css)
+     that settings.js mounts; it is pulled in here, once. */
   function ensureAdminAssets() {
     if (!document.getElementById("online-admin-root")) return;
     if (!document.querySelector('script[src="static/admin_online.js"]')) {
@@ -1746,14 +1774,6 @@
     ensureAdminAssets();
     const badge = $("#online-badge");
     if (badge) badge.addEventListener("click", () => openSyncPanel());
-    const adminBtn = $("#online-admin-btn");
-    if (adminBtn) {
-      adminBtn.addEventListener("click", () => {
-        // one place: the Settings view's "Project admin" tab
-        if (window.CS.openSettings) window.CS.openSettings("admin");
-        else window.dispatchEvent(new CustomEvent("cs:online-admin-open"));
-      });
-    }
     const projectOnline = $("#project-online");
     if (projectOnline) {
       projectOnline.addEventListener("click", () => {

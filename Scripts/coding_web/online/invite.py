@@ -218,6 +218,15 @@ def extract_token(text: str) -> str | None:
     return None
 
 
+_SERVER_LINK_RE = re.compile(r"(https?://[^\s/<>\"']+)/join/([A-Za-z0-9_-]{20,64})", re.I)
+
+
+def parse_server_link(text: str) -> dict | None:
+    """``{server, token}`` of a studio server's one-time link in *text*, else None."""
+    m = _SERVER_LINK_RE.search(str(text or ""))
+    return {"server": m.group(1), "token": m.group(2)} if m else None
+
+
 def looks_like_invite(text: str) -> bool:
     return PREFIX in str(text or "")
 

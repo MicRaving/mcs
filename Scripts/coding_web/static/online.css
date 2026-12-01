@@ -13,9 +13,6 @@
   font-variant-numeric: tabular-nums;
 }
 .cs-online-badge[hidden] { display: none !important; }
-/* `.btn` sets display:inline-flex, which beats the UA rule for [hidden]: the
-   admin entry must really disappear for a local project / a non-owner. */
-#online-admin-btn[hidden] { display: none !important; }
 
 .cs-online-dot {
   width: 8px; height: 8px; border-radius: 99px; flex: none;
@@ -148,6 +145,7 @@ dialog.online-sheet h5 {
   gap: 12px;
   margin-bottom: 12px;
 }
+.online-grid .online-card { margin-bottom: 0; }
 @media (max-width: 720px) { .online-grid { grid-template-columns: 1fr; } }
 
 .online-card {
@@ -159,6 +157,8 @@ dialog.online-sheet h5 {
 }
 .online-card:last-child { margin-bottom: 0; }
 
+.online-sub-block:not(:empty) { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.online-row[hidden] { display: none !important; }
 .online-kv {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -194,7 +194,7 @@ dialog.online-sheet h5 {
 .online-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 640px) { .online-row { grid-template-columns: 1fr; } }
 
-.online-range { flex: 1; accent-color: var(--accent); }
+.online-range { flex: 1; min-width: 0; accent-color: var(--accent); }
 .online-num { width: 92px; }
 .online-check { accent-color: var(--accent); width: 15px; height: 15px; }
 .online-check-row {
