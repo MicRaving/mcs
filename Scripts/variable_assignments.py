@@ -130,6 +130,16 @@ SPLIT_FIXES = {"veracity_split", "split_veracity", "veracity-split", "split",
 
 _BLANK = {"", "nan", "none", "nat", "<na>"}
 
+#: arm roles `<Key> - conditions.csv` may carry (read by suite_common)
+ARM_ROLES = ("intervention", "control", "active_control", "other")
+#: a value that is not an arm at all (test rows, blanks): stored as `other`,
+#: which the analysis leaves out of both sides of the comparison
+NOT_AN_ARM = "not_an_arm"
+
+#: item_scope of a decision about the whole STUDY (a coverage slot), not about
+#: one variable: "S3", "S3:<arm value>", "S6cell", "S9" ...
+_STUDY_SCOPE = re.compile(r"^S\d+(cell)?(:.*)?$")
+
 RECORD_COLS = ["action", "artifact", "original_variable", "item_scope",
                "uniform_variable", "field", "old", "new", "status", "coder",
                "evidence", "note"]
@@ -186,6 +196,104 @@ def _is_na_row(r) -> bool:
     return _s(r.get("role")).lower() in NA_ROLES
 
 
+def is_study_scope(item_scope) -> bool:
+    """True for a study-level decision row (never matched to a variable)."""
+    return bool(_STUDY_SCOPE.match(_s(item_scope)))
+
+
+def norm_condition_code(x) -> str:
+    """Mirror of ``suite_common._norm_condition_code`` (numeric + case/sep fold)."""
+    s = _s(x)
+    if not s:
+        return ""
+    try:
+        f = float(s)
+        return str(int(f)) if f == int(f) else str(f)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+def arm_role_decisions(assignments) -> list:
+    """The confirmed arm-role answers (``item_scope`` ``S3:<value>``).
+
+    The value and the role travel in ``evidence`` as JSON
+    ``{"code": ..., "role": ...}``.
+    """
+    out = []
+    for _, r in assignments.iterrows():
+        if not _s(r.get("item_scope")).startswith("S3:"):
+            continue
+        if _s(r.get("status")).lower() != "confirmed":
+            continue
+        spec = _parse_kv(r.get("evidence"))
+        code = str(spec.get("code", "")).strip()
+        role = str(spec.get("role", "")).strip().lower()
+        if not code or role not in ARM_ROLES + (NOT_AN_ARM,):
+            continue
+        out.append({"code": code, "role": role, "coder": _s(r.get("coder")),
+                    "decided_at": _s(r.get("decided_at"))})
+    return out
+
+
+def apply_arm_roles(key, folder, assignments=None) -> list:
+    """Write the confirmed arm roles into ``<Key> - conditions.csv``.
+
+    That file is what the analysis reads (``suite_common.load_condition_map``);
+    the assignment rows are the record of who decided.  Existing columns and
+    rows are kept, only the answered values change, and the previous file is
+    archived.  Idempotent: returns ``[]`` when the file already says this.
+    """
+    if assignments is None:
+        assignments = load(key, folder)
+    decisions = arm_role_decisions(assignments)
+    if not decisions:
+        return []
+    path = os.path.join(folder, f"{key} - conditions.csv")
+    if os.path.isfile(path):
+        df = pd.read_csv(path, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+        df.columns = [str(c).strip().lstrip("\ufeff") for c in df.columns]
+    else:
+        df = pd.DataFrame(columns=["code", "role", "label", "evidence", "artifact"])
+    if "code" not in df.columns:
+        df["code"] = df["condition"] if "condition" in df.columns else ""
+    for c in ("role", "label", "evidence", "artifact"):
+        if c not in df.columns:
+            df[c] = "*" if c == "artifact" else ""
+    records = []
+    codes = df["code"].map(norm_condition_code)
+    added = []
+    for d in decisions:
+        not_arm = d["role"] == NOT_AN_ARM
+        role = "other" if not_arm else d["role"]
+        why = f"confirmed in CodingStudio by {d['coder']}, {d['decided_at']}"
+        hits = list(df.index[codes == norm_condition_code(d["code"])])
+        if hits:
+            changed = [i for i in hits if _s(df.at[i, "role"]).lower() != role]
+            for i in changed:
+                old = _s(df.at[i, "role"])
+                df.at[i, "role"] = role
+                df.at[i, "evidence"] = why
+                if not_arm:
+                    df.at[i, "label"] = "not an arm"
+                records.append(_rec("conditions", _norm_key("*", d["code"]), "role",
+                                    old, role, "confirmed", d["coder"]))
+        else:
+            row = {c: "" for c in df.columns}
+            row.update(code=d["code"], role=role, evidence=why, artifact="*",
+                       label="not an arm" if not_arm else "")
+            added.append(row)
+            records.append(_rec("conditions", _norm_key("*", d["code"]), "role",
+                                "", role, "confirmed", d["coder"]))
+    if not records:
+        return []
+    if added:
+        df = pd.concat([df, pd.DataFrame(added)], ignore_index=True)
+    _archive_existing(path, key, "conditions")
+    _atomic_csv(df, path)
+    return records
+
+
 def _read_csv(path):
     """Read a CSV with project conventions (utf-8-sig, de-BOM-ed header)."""
     df = pd.read_csv(path, encoding="utf-8-sig", low_memory=False)
@@ -239,14 +347,14 @@ def _append_jsonl(records):
             fh.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
 
 
-def _archive_existing(path, key):
+def _archive_existing(path, key, what="variable_assignments"):
     if not (os.path.isfile(path) and os.path.getsize(path) > 0):
         return ""
     try:
         adir = _archive_dir()
         os.makedirs(adir, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
-        base = f"{key} - variable_assignments {ts}.csv"
+        base = f"{key} - {what} {ts}.csv"
         dst = os.path.join(adir, base)
         i = 1
         while os.path.exists(dst):
@@ -606,6 +714,7 @@ def apply(key, folder, side, wide):
     if assignments.empty:
         return side, wide, records
 
+    records.extend(apply_arm_roles(key, folder, assignments))
     side, wide = _handle_splits(key, folder, side, wide, assignments, records)
     side = _side_label_cols(side)
 
@@ -615,8 +724,8 @@ def apply(key, folder, side, wide):
     for key_tuple, group in assignments.groupby("_key", sort=False):
         artifact, original, item_scope = key_tuple
         rkey = _norm_key(artifact, original, item_scope)
-        if not original:
-            continue
+        if not original or is_study_scope(item_scope):
+            continue          # study-level decisions label no variable
         if all(_is_split_row(r) for _, r in group.iterrows()):
             continue
         eff = _effective_fields(group)

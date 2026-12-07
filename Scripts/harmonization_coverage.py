@@ -126,11 +126,11 @@ def _s(v):
 
 
 def _wide_cols(path):
-    """Column names of the wide CSV (header only -- cheap)."""
-    if not os.path.isfile(path):
+    """Column names of the wide CSV (header only -- cheap; plain or .gz)."""
+    if not CSVIO.exists(path):
         return []
     try:
-        with open(path, encoding="utf-8-sig", newline="") as fh:
+        with CSVIO.open_text(path, newline="") as fh:
             row = next(csv.reader(fh))
         return [str(c).strip().lstrip("\ufeff") for c in row]
     except (OSError, StopIteration):
@@ -154,9 +154,13 @@ def _is_composite(name, notes=""):
 
 
 def _assignment_index(key, folder):
-    """raw key -> {field: (value,status,coder,decided_at,evidence)} plus flags."""
+    """raw key -> {field: (value,status,coder,decided_at,evidence)} plus flags.
+
+    ``slot_fixes`` maps a slot code to ``"confirmed"`` or ``"na"``: a coder's
+    decision about the whole study.
+    """
     out = {}
-    slot_fixes = set()
+    slot_fixes = {}
     if _va is None:
         return out, slot_fixes
     try:
@@ -180,9 +184,15 @@ def _assignment_index(key, folder):
         if _va._is_na_row(r):
             d["_na"] = ("na", "na", _s(r.get("coder")), _s(r.get("decided_at")),
                         _s(r.get("evidence")))
-        sf = _s(r.get("slot_fix")).upper()
+            # `slot_fix = na:S6` limits the verdict to those slots; without it
+            # the verdict covers every slot of the variable
+            limit = _s(r.get("slot_fix")).upper()
+            slots = set(limit[3:].split(",")) if limit.startswith("NA:") else None
+            before = d.get("_na_slots", set())
+            d["_na_slots"] = None if (slots is None or before is None) else before | slots
+        sf = _s(r.get("slot_fix")).upper().replace("S6CELL", "S6cell")
         if sf in SLOT_CODES:
-            slot_fixes.add(sf)
+            slot_fixes[sf] = "na" if _va._is_na_row(r) else "confirmed"
     return out, slot_fixes
 
 
@@ -190,7 +200,7 @@ def _lookup(idx, artifact, original, item_scope=""):
     if not original:
         return None
     for (a, o, it), d in idx.items():
-        if o != original:
+        if o != original or (_va is not None and _va.is_study_scope(it)):
             continue
         if item_scope and it and it != item_scope:
             continue
@@ -242,13 +252,13 @@ def coverage_for_study(key, folder):
     wide_cols = _wide_cols(wide_path)
     idx, slot_fixes = _assignment_index(key, folder)
 
-    def _confirm(slot):
-        return slot in slot_fixes
-
     def _push(slot, scope, target, status, evidence="", auto_detail="",
               coder="", decided_at=""):
         if slot in slot_fixes and status != "na":
-            status, evidence, coder, decided_at = "confirmed", "assignments", coder, decided_at
+            if slot_fixes[slot] == "confirmed":
+                status, evidence = "confirmed", "assignments"
+            elif status in ("missing", "ambiguous"):
+                status, evidence = "na", "assignments"
         rows.append(_row(key, slot, scope, target, status, evidence,
                          auto_detail, coder, decided_at))
 
@@ -317,6 +327,10 @@ def coverage_for_study(key, folder):
         a = _lookup(idx, _va._norm_artifact(art) if _va else art, orig,
                     _s(r.get("item_scope")) if "item_scope" in side.columns else "")
         a = a or {}
+
+        def _na(slot, a=a):
+            return "_na" in a and (a.get("_na_slots") is None or slot in a["_na_slots"])
+
         ev_row = f"sidecar:{pos}"
         ver = _s(r.get("veracity"))
         dom = _s(r.get("dv_domain"))
@@ -327,7 +341,7 @@ def coverage_for_study(key, folder):
         if "dv_domain" in a:
             _push("S5", "variable", uv, "confirmed", "assignments:" + orig,
                   coder=a["dv_domain"][2], decided_at=a["dv_domain"][3])
-        elif "_na" in a:
+        elif _na("S5"):
             _push("S5", "variable", uv, "na", "assignments:" + orig,
                   coder=a["_na"][2], decided_at=a["_na"][3])
         elif dom:
@@ -339,7 +353,7 @@ def coverage_for_study(key, folder):
         if "veracity" in a:
             _push("S6", "variable", uv, "confirmed", "assignments:" + orig,
                   coder=a["veracity"][2], decided_at=a["veracity"][3])
-        elif "_na" in a:
+        elif _na("S6"):
             _push("S6", "variable", uv, "na", "assignments:" + orig,
                   coder=a["_na"][2], decided_at=a["_na"][3])
         elif ver:
@@ -359,7 +373,7 @@ def coverage_for_study(key, folder):
         if "timepoint" in a:
             _push("S7", "variable", uv, "confirmed", "assignments:" + orig,
                   coder=a["timepoint"][2], decided_at=a["timepoint"][3])
-        elif "_na" in a:
+        elif _na("S7"):
             _push("S7", "variable", uv, "na", "assignments:" + orig,
                   coder=a["_na"][2], decided_at=a["_na"][3])
         elif tp:
@@ -376,7 +390,7 @@ def coverage_for_study(key, folder):
         if "dv_polarity" in a:
             _push("S8", "variable", uv, "confirmed", "assignments:" + orig,
                   coder=a["dv_polarity"][2], decided_at=a["dv_polarity"][3])
-        elif "_na" in a:
+        elif _na("S8"):
             _push("S8", "variable", uv, "na", "assignments:" + orig,
                   coder=a["_na"][2], decided_at=a["_na"][3])
         elif pol:
@@ -481,7 +495,12 @@ def _summarize(key, rows, n_dv_rows, n_dv_cols):
     out["missingness_score"] = round(score, 2)
     # blocking flags
     s6_states = set(by_slot.get("S6", []))
-    out["blocks_sdt"] = int(out["S3"] == "missing" or out["S6cell"] in ("missing", "ambiguous")
+    # "not applicable" on the arm roles or on the true/false pair closes the
+    # question but still leaves nothing to compare, so it keeps blocking
+    # per row, not per rollup: an "ambiguous" slot rolls up to "partial" (one
+    # veracity only, an arm file without roles) and must block too
+    out["blocks_sdt"] = int(bool({"missing", "ambiguous", "na"}
+                                 & set(by_slot.get("S3", []) + by_slot.get("S6cell", [])))
                             or out["S4"] in ("missing", "partial")
                             or "missing" in s6_states)
     out["blocks_did"] = int(out["S1"] == "missing" or out["S2"] == "missing"
