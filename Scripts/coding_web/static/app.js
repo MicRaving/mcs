@@ -4054,8 +4054,11 @@
     if (state.view === "pdf") {
       const my = ++coderLocateToken;
       if (!pdfFind) initPdfFind();
-      if (pdfFindToggle) pdfFindToggle.open("");
+      // show the find box without focusing it: the keyboard stays on the
+      // variable being coded (number keys, Tab, Enter)
+      if (pdfFindToggle) pdfFindToggle.setOpen(true);
       const inp = $("#pdf-find");
+      if (inp) inp.value = "";
       let hit = "";
       for (const term of terms) {
         const n = pdfFind ? await pdfFind.search(term) : 0;
