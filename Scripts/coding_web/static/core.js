@@ -114,8 +114,8 @@
      The order of sacrifice:
        1. the helper toggles, data-compact="1" (Coder mode, Fast resolve);
        2. the tab labels - and the helpers get theirs back if that made room;
-       3. the helpers again, then data-compact="2" (the save status, Blind,
-          Clear, Shuffle);
+       3. the helpers again, then "2" (the save status, which keeps its colour
+          and icon), then "3" (Blind, Clear, Shuffle);
        4. every button label (Next, Finish paper, ...); the strip scrolls as
           the last resort. */
   let fitTimer = null;
@@ -163,9 +163,10 @@
     if (!fits()) {
       tabs.forEach((t) => t.classList.add("is-icon"));
       icons("1", false);
-      // 3. the helpers again, then the workflow buttons
+      // 3. the helpers again, the save status, then the workflow buttons
       if (!fits()) icons("1", true);
       if (!fits()) icons("2", true);
+      if (!fits()) icons("3", true);
       // 4. everything else
       if (!fits()) actions.classList.add("is-icon");
     }
