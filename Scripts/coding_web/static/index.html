@@ -447,41 +447,45 @@
 <main class="workspace agreement" id="view-agreement" hidden>
   <div class="ag-page">
     <div class="ag-head">
-      <div class="an-title">
-        <h1>Inter-rater agreement</h1>
-        <p>Gwet's AC1 (nominal) and AC2 (linear weights) across every original coder route in <code>Codings/</code>. Raters are never overwritten; settling a conflict records the decision in <code>Codings/_settlements.json</code> and updates the consensus coding in <code>Extraction/&lt;Key&gt;.json</code>.</p>
-      </div>
+      <h1>Inter-rater agreement</h1>
+      <button type="button" class="ag-i" data-info="about" aria-label="About this tab">i</button>
     </div>
 
     <div class="an-tabbar">
       <div class="seg" id="ag-scope">
-        <button class="active" data-agscope="fulltext">Fulltext</button>
+        <button class="active" data-agscope="fulltext">Full text</button>
         <button data-agscope="abstract">Abstract</button>
       </div>
       <div class="seg" id="ag-tabs">
-        <button class="active" data-agtab="reliability">Reliability</button>
-        <button data-agtab="conflicts">Conflicts</button>
+        <button class="active" data-agtab="conflicts">Resolve</button>
+        <button data-agtab="reliability">Reliability</button>
       </div>
       <span class="grow"></span>
       <span class="an-hint" id="ag-hint"></span>
     </div>
 
-    <section id="ag-panel-reliability">
-      <section class="ag-kpis" id="ag-kpis"></section>
+    <div class="ag-coderbar">
+      <span class="ag-coderlabel">Coders compared</span>
+      <button type="button" class="ag-i" data-info="coders" aria-label="About the coder selection">i</button>
       <div class="ag-raters" id="ag-raters"></div>
+    </div>
+    <div class="ag-progress" id="ag-progress" role="status" hidden><div class="ag-progressbar"><i></i></div><span></span></div>
+
+    <section id="ag-panel-reliability" hidden>
+      <section class="ag-kpis" id="ag-kpis"></section>
+      <div id="ag-rel-warn"></div>
       <div class="an-tablewrap ag-tablewrap"><div id="ag-rel-table"></div></div>
-      <p class="an-note" id="ag-rel-note"></p>
       <div id="ag-dv-align"></div>
     </section>
 
-    <section id="ag-panel-conflicts" hidden>
+    <section id="ag-panel-conflicts">
       <div class="ag-conflicts">
         <aside class="ag-side">
-          <div class="ag-sidehead">Conflicted studies <span class="pill" id="ag-studycount">–</span>
-            <button class="btn icon ghost" id="ag-show-settled" aria-pressed="false" title="Show only studies with settled conflicts" aria-label="Toggle settled studies filter">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>
-            </button>
+          <div class="seg" id="ag-group" title="Work through one paper at a time, or one field across all papers">
+            <button class="active" data-aggroup="study">By paper</button>
+            <button data-aggroup="field">By field</button>
           </div>
+          <div class="ag-sidehead" id="ag-studyhead">Papers <span class="pill" id="ag-studycount">–</span></div>
           <div class="ag-studylist" id="ag-studies"></div>
           <div class="ag-sidehead">Fields <span class="pill" id="ag-fieldcount">–</span></div>
           <aside class="ag-fieldlist" id="ag-fields"></aside>
@@ -489,6 +493,7 @@
         </aside>
         <div class="ag-confmain">
           <div class="ag-conftoolbar">
+            <button class="btn ag-narrowbtn" id="ag-toggle-list" type="button" aria-expanded="false">Papers &amp; fields</button>
             <label class="field-inline"><span>Show</span>
               <select class="select" id="ag-status">
                 <option value="open">Open</option>
@@ -496,14 +501,15 @@
                 <option value="all">All</option>
               </select>
             </label>
-            <button class="btn" id="ag-bulk-majority" type="button" title="Settle every OPEN conflict of this study that has a strict rater majority (human-judgement fields are skipped)">Settle majority</button>
-            <button class="btn ghost" id="ag-study-done" type="button" title="Mark this study's conflict review as complete (or reopen it)">Mark complete</button>
-            <a class="btn ghost" id="ag-export-csv" href="api/agreement/settlements.csv" download="settlements.csv" title="Download all recorded settlements as CSV">Export CSV</a>
+            <button class="btn" id="ag-bulk-majority" type="button">Settle majority</button>
+            <span class="ag-why" id="ag-bulk-why" hidden></span>
+            <button class="btn ghost" id="ag-study-done" type="button" title="Mark the review of this paper as complete (or reopen it)">Mark complete</button>
+            <a class="btn ghost" id="ag-export-csv" href="api/agreement/settlements.csv" download="settlements.csv" title="Download every recorded decision as CSV">Export CSV</a>
+            <button type="button" class="ag-i" data-info="resolve" aria-label="About settling">i</button>
             <span class="grow"></span>
-            <span class="ag-totcounts" id="ag-totcounts"></span>
-            <span class="pill" id="ag-confcount">–</span>
+            <button class="btn ag-narrowbtn ag-viewerbtn" id="ag-toggle-viewer" type="button" aria-pressed="false">Show paper</button>
           </div>
-          <p class="an-note" id="ag-confnote">Click a rater's value (or the current consensus value) to settle the conflict; all decisions are saved in <code>Codings/_settlements.json</code> and written to the consensus coding <code>Extraction/&lt;Key&gt;.json</code>.</p>
+          <div class="ag-countline"><span class="ag-badge" id="ag-confcount">–</span><span class="ag-totcounts" id="ag-totcounts"></span></div>
           <div id="ag-conflist"></div>
           <div id="ag-conftail"></div>
         </div>
