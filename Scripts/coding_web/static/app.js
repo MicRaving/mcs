@@ -4970,10 +4970,8 @@
     const pend = row.querySelector(".coder-pending");
     if (pend) pend.remove();
     if (!def) return;
-    if (def.options && def.options.length) {
-      const choice = choiceOf(row);
-      if (choice && !choice.multi && choice.current() === null) coderSelectRow(row, def.options[0].value);
-    } else if (def.editor === "number") {
+    // an unset choice stays unset: only a number key or a pick writes a value
+    if (def.editor === "number") {
       const inp = row.querySelector("input[type='number']");
       if (inp && String(inp.value || "").trim() === "") {
         const host = row.querySelector(".control") || row;
