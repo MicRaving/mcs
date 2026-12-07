@@ -530,25 +530,23 @@
   function interventionEditor(rec, inter, i) {
     const row = el("div", "iv-editor");
 
-    const typeSel = el("select", "select iv-type");
-    const cur = inter.Intervention_Type || "";
-    const vocab = interventionTypes();
-    const opts = vocab.includes(cur) || !cur ? vocab : vocab.concat([cur]);
-    // the arm type shows its human label (the stored value stays the token)
-    const itField = fieldIndex.get("Intervention_Type") || {};
-    const itLabels = (itField.vocab_labels && typeof itField.vocab_labels === "object") ? itField.vocab_labels : {};
-    if (!cur) typeSel.appendChild(new Option("— choose type —", ""));
-    opts.forEach((v) => typeSel.appendChild(new Option(itLabels[v] || v, v)));
-    typeSel.value = cur;
-    typeSel.title = "Intervention type";
-    typeSel.addEventListener("change", () => {
-      inter.Intervention_Type = typeSel.value;
+    // the same control as in the form: names on screen, the token is stored
+    const typeDef = Object.assign(
+      interventionTypeField(fieldIndex.get("Intervention_Type") || {}),
+      { name: "Intervention_Type", label: "Intervention type" });
+    const typeCtl = selectControl(typeDef, inter.Intervention_Type || "", (v) => {
+      inter.Intervention_Type = v === null ? "" : v;
       touch();
-      // Defer the rebuild to the next frame: destroying the <select> while its
-      // native popup is still closing orphans the popup/arrow mid-animation.
-      requestAnimationFrame(() => renderForm());
+      // the type decides which module fields show: rebuild on the next frame
+      // and put the focus back on this control
+      requestAnimationFrame(() => {
+        renderForm();
+        const again = $("#interventions-panel .iv-type");
+        if (again) again.csChoice.focus();
+      });
     });
-    row.appendChild(typeSel);
+    typeCtl.classList.add("iv-type");
+    row.appendChild(typeCtl);
 
     row.appendChild(el("span", "iv-id mono", inter.Intervention_ID || ""));
 
