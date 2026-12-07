@@ -1855,6 +1855,8 @@
       state.lastMark = null;
       clearPdfMarks();
     }
+    const coderSec = form.querySelector(".section.coder-open");
+    const heldSec = coderSec && coderSec.dataset.sec;
     form.innerHTML = "";
     const rec = state.records[state.current];
     if (!rec) return;
@@ -1969,7 +1971,11 @@
     }
     if (scroller) scroller.scrollTop = keepTop;
     renderFulltext();
-    if (state.coderMode) decorateCoderMode();
+    if (state.coderMode) {
+      const back = heldSec && form.querySelector(`.section[data-sec="${heldSec}"]`);
+      if (back) { back.classList.add("coder-open"); back.dataset.held = "1"; }
+      decorateCoderMode();
+    }
     renderCompareGutter();
   }
 
@@ -2530,6 +2536,9 @@
     const from = openRowIndex();
     const src = from !== null ? rec.DV_Metrics[from] : (rows.length ? rows[rows.length - 1].dv : null);
     const nd = blankDv(state.coderMode ? src || undefined : undefined);
+    if (state.coderMode) {
+      ["timepoint_1", "timepoint_2", "eligible_primary"].forEach((k) => { nd[k] = null; });
+    }
     if (src) {
       const copy = layerFields("outcome").map((f) => f.name)
         .concat(["dv_name", "group1_label", "group2_label", "timepoint_1", "timepoint_2", "posttest_type", "delay_weeks"]);
@@ -2551,6 +2560,7 @@
     rememberSections({ results: true });
     touch();
     renderForm();
+    revealSection("results");
     const tr = resultRowEl(i);
     if (tr) { tr.focus({ preventScroll: true }); tr.scrollIntoView({ block: "start" }); }
   }
@@ -3149,6 +3159,19 @@
     return inp;
   }
 
+  /* The one n the same group label has in results outside the current scope. */
+  function sizeElsewhere(rec, group) {
+    const scope = dvScope(rec);
+    const seen = new Set();
+    (rec.DV_Metrics || []).forEach((dv, i) => {
+      if (scope.indexes.has(i)) return;
+      [1, 2].forEach((side) => {
+        if (textOf(dv[`group${side}_label`]) === group.label && isNum(dv[`n${side}i`])) seen.add(Number(dv[`n${side}i`]));
+      });
+    });
+    return seen.size === 1 ? Array.from(seen)[0] : null;
+  }
+
   function setGroupN(rec, group, raw) {
     const n = raw.trim() === "" ? null : Number(raw);
     if (n !== null && !Number.isFinite(n)) return;
@@ -3238,6 +3261,14 @@
           inp.title = `Results disagree: ${each.join(", ")}. A number typed here replaces all of them.`;
         }
         size.appendChild(inp);
+        const other = n.n === null && !n.varies ? sizeElsewhere(rec, g) : null;
+        if (other !== null) {
+          const use = el("button", "linkish", `Use ${other}`);
+          use.type = "button";
+          use.title = `The same group has n = ${other} under another intervention`;
+          use.addEventListener("click", () => setGroupN(rec, g, String(other)));
+          size.appendChild(use);
+        }
         const used = el("td", "grp-used");
         if (g.uses.length) {
           const results = new Set(g.uses.map((u) => u.i));
@@ -5036,7 +5067,7 @@
     const derived = dvDeriveFromDescriptives(dv);
     if (!derived) { clearAuto(); return; }
     Object.entries(derived).forEach(([f, v]) => {
-      if (!isNum(dv[f]) || autoSet.has(f)) { dv[f] = v; autoSet.add(f); }
+      if (!isNum(dv[f]) || autoSet.has(f)) { dv[f] = v; autoSet.add(f); setOf(autoValues, dv).add(f); }
     });
     dvAutoFill.set(key, autoSet);
   }
@@ -5053,6 +5084,9 @@
       const inp = node.matches("input, select") ? node : node.querySelector("input, select");
       if (!inp || inp.type === "checkbox") return;
       inp.value = dv[f] == null ? "" : dv[f];
+      const auto = isAuto(dv, f) && !isEmptyVal(dv[f]);
+      if (inp.classList.contains("dv-grid-input")) inp.classList.toggle("is-auto", auto);
+      else if (auto && node.classList.contains("field")) autoTag(node);
     });
   }
 
@@ -5065,15 +5099,31 @@
     return null;
   }
 
+  /* Coder mode, after the coder typed a number in this row: the values that
+     follow from it go into EMPTY fields only (or ones filled the same way) and
+     are marked "auto". */
   function mirrorDvPrePost(dv, field) {
     if (!state.coderMode) return;
-    if (DV_POST_TO_BASE[field]) dv[DV_POST_TO_BASE[field]] = dv[field];
-    if (!dv.timepoint_1) dv.timepoint_1 = "pre";
-    if (!dv.timepoint_2) dv.timepoint_2 = "post";
+    const auto = setOf(autoValues, dv);
+    auto.delete(field);
+    const put = (name, value) => {
+      if (name === field || value === null || value === undefined) return;
+      if (!isEmptyVal(dv[name]) && !auto.has(name)) return;
+      if (dv[name] === value) return;
+      dv[name] = value;
+      auto.add(name);
+    };
+    if (DV_POST_TO_BASE[field]) put(DV_POST_TO_BASE[field], dv[field]);
+    // a before/after value says the row compares those two times
+    if (/_(pre|post)$/.test(field) && !isEmptyVal(dv[field])
+        && isEmptyVal(dv.timepoint_1) && isEmptyVal(dv.timepoint_2)) {
+      put("timepoint_1", "pre");
+      put("timepoint_2", "post");
+    }
     const n1 = dvN(dv, 1), n2 = dvN(dv, 2);
-    if (n1 != null) { dv.n1i = n1; dv.n1i_pre = n1; dv.n1i_post = n1; }
-    if (n2 != null) { dv.n2i = n2; dv.n2i_pre = n2; dv.n2i_post = n2; }
-    if (n1 != null && n2 != null) dv.n_total = n1 + n2;
+    ["n1i", "n1i_pre", "n1i_post"].forEach((k) => put(k, n1));
+    ["n2i", "n2i_pre", "n2i_post"].forEach((k) => put(k, n2));
+    if (n1 != null && n2 != null) put("n_total", n1 + n2);
   }
 
   function dvGridInput(parent, field, dv, onEdit) {
@@ -5102,10 +5152,10 @@
     const tpRow = el("div", "dv-tp-row");
     const tp1 = el("input", "input dv-tp");
     tp1.type = "text"; tp1.dataset.field = "timepoint_1";
-    tp1.value = dv.timepoint_1 || "pre"; tp1.title = "First measurement time";
+    tp1.value = dv.timepoint_1 || ""; tp1.placeholder = "pre"; tp1.title = "First measurement time";
     const tp2 = el("input", "input dv-tp");
     tp2.type = "text"; tp2.dataset.field = "timepoint_2";
-    tp2.value = dv.timepoint_2 || "post"; tp2.title = "Second measurement time";
+    tp2.value = dv.timepoint_2 || ""; tp2.placeholder = "post"; tp2.title = "Second measurement time";
     [tp1, tp2].forEach((t) => t.addEventListener("input", () => { dv[t.dataset.field] = t.value; touch(); }));
     tpRow.append(el("span", "dv-tp-lab", "Times"), tp1, el("span", "dv-tp-sep", "→"), tp2);
     sub.appendChild(tpRow);
@@ -5594,12 +5644,11 @@
     // criterion, which lives in the otherwise-empty Metadata category and would
     // otherwise make that category look like it has something to code).
     const visibleRows = (sec) => sec
-      ? $$(".field:not(.manual), .dv-grid-input, .dv-tp", sec)
-        .filter((r) => r.dataset.field && fieldIndex.get(r.dataset.field))
+      ? $$(".field:not(.manual), .dv-grid-input, .dv-tp", sec).filter(coderLandable)
       : [];
     const anchorRows = (sec) => visibleRows(sec).filter((r) => r.dataset.field !== "Fulltext_Exclusion_Criterion");
     const openable = (sec) => !!sec && (!armFocus || sec.classList.contains("arm-keep"))
-      && (!on || visibleRows(sec).length > 0);
+      && (!on || !!sec.dataset.held || visibleRows(sec).length > 0);
     const anchorable = (sec) => !!sec && (!armFocus || sec.classList.contains("arm-keep"))
       && (!on || anchorRows(sec).length > 0);
 
@@ -6519,8 +6568,11 @@
             // a manual edit of a derived field opts it out of auto-fill
             const autoSet = dvAutoFill.get(`${state.current}:${idx}`);
             if (autoSet && DV_DERIVED.includes(dvField)) autoSet.delete(dvField);
-            mirrorDvPrePost(dv, dvField);
-            recomputeDvEffects(idx);
+            const def = dvDef(dvField);
+            if (def && dvLayer(def) === "numbers") {
+              mirrorDvPrePost(dv, dvField);
+              recomputeDvEffects(idx);
+            }
             syncDvCardInputs(idx);
             const line = dvCard.querySelector(".dv-derived");
             if (line) {

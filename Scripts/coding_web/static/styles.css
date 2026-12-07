@@ -805,6 +805,8 @@ body.view-analysis #coder-mode { display: none !important; }
 .grp-table td { padding: 4px 8px; }
 .grp-table .input { width: 100%; min-height: 28px; padding: 4px 8px; }
 .grp-used { white-space: nowrap; }
+.grp-table .linkish { display: block; }
+.grp-used .linkish { display: inline; }
 .grp-used > * + * { margin-left: 10px; }
 .derived-muted, .derived-note { color: var(--muted); font-size: 12px; }
 .derived-note { margin: 8px; }
