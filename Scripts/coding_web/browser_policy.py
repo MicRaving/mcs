@@ -72,6 +72,8 @@ CLASSIFICATION: dict[str, str] = {
     "agreement.api_agreement_abstract_resolve": ALLOW,
     "agreement.api_agreement_conflicts": ALLOW,
     "agreement.api_agreement_masters": ALLOW,
+    "agreement.api_agreement_progress": ALLOW,
+    "agreement.api_agreement_raters": ALLOW,
     "agreement.api_agreement_reliability": ALLOW,
     "agreement.api_agreement_resolve": ALLOW,
     "agreement.api_agreement_settle_bulk": ALLOW,

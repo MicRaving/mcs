@@ -279,6 +279,7 @@ RESPONSE_PATHS = {
     "/api/summary/dimensions",
     "/api/summary/levels",
     "/api/summary/variables",
+    "/api/agreement/raters",
     "/api/agreement/reliability",
     "/api/agreement/conflicts",
     "/api/agreement/abstract/reliability",
