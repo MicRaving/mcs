@@ -66,7 +66,7 @@ analysis need the codings to be finished first.
 | Key | What it does |
 |---|---|
 | `Ctrl+K` | jump to the search box (papers, abstracts) |
-| `Ctrl+S` | save the paper you are coding |
+| `Ctrl+S` | save now (the coding form also saves by itself) |
 | `Ctrl+Enter` or `Insert` | next paper |
 | `Ctrl+B` | blind mode on / off |
 | `Tab` / `Shift+Tab` | in coder mode, next / previous variable |
@@ -87,9 +87,8 @@ reading the documentation.
 * **The scheme** — next to the application, in `Schemes/<id>/`, not inside the
   project. Several projects can share one scheme.
 
-Nothing is written until you press **Save** (coding form) or finish an abstract
-(screening). A paper you closed unsaved is still there when you come back — but
-it is not coded.
+The coding form saves by itself once you change something; screening saves when
+you finish an abstract. A paper you only opened is not coded.
 
 ## When something looks wrong
 

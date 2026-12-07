@@ -37,6 +37,13 @@
     selIntervention: -1,
     showAllDvs: false,   // DV list scoped to the selected intervention unless toggled
     dirty: false,
+    saving: null,         // promise of the save in flight
+    saveError: "",        // why the last save failed ("" = it did not)
+    holdAutosave: false,  // the form did not start from the saved coding: ask first
+    loadingCopy: false,   // the records on screen are being replaced
+    moving: false,        // Next / Finish is running
+    coderPrompted: false, // "choose a coder" was said for this paper
+    screening: {},        // paper key -> title/authors/year/DOI from screening
     filter: "all",
     showExcluded: false,
     search: "",
@@ -60,7 +67,6 @@
     textCache: {},
     notesCache: {},
     facets: { module: new Set(), type: new Set(), age: new Set(), setting: new Set(), design: new Set(), availability: new Set() },
-    busy: false,
     coderMode: false,
     coderField: null,
     coderEl: null,
@@ -259,8 +265,32 @@
       rec.Authors = p.authorPart;
       rec.Study_ID = `${p.token}${p.year}_Exp${expNo}`;
       rec.Rationale_Notes = "";
+      prefillFromScreening(rec, key);
     }
     return rec;
+  }
+
+  /* A new coding starts with what screening already knows about the paper.
+     Only empty fields are filled.  Authors is the one exception: the study
+     key's short form ("Basol et al.") gives way to a real author list. */
+  function prefillFromScreening(rec, key) {
+    const meta = state.screening[key];
+    if (!meta) return;
+    const fill = (name, v) => {
+      if (name in rec && v && (rec[name] === null || rec[name] === "")) rec[name] = v;
+    };
+    fill("Title", meta.title);
+    fill("DOI", meta.doi);
+    fill("Year", Number(meta.year) || null);
+    if ("Authors" in rec && /[;,]/.test(meta.authors || "")) rec.Authors = meta.authors;
+  }
+
+  async function loadScreeningMeta(key) {
+    if (!key || state.screening[key]) return;
+    try {
+      const d = await api(`api/papers/meta/${encodeURIComponent(key)}`);
+      if (d && !d.pending) state.screening[key] = d.meta || {};
+    } catch { /* a new coding then starts without the pre-filled fields */ }
   }
 
   /* Blind coding hides every value but keeps the original's STRUCTURE so the new
@@ -583,8 +613,8 @@
     return row;
   }
 
-  function recordHasContent(rec) {
-    const blank = blankRecord(state.key, 1);
+  function recordHasContent(rec, expNo = 1) {
+    const blank = blankRecord(state.key, expNo);
     blank.Intervention_Type = rec.Intervention_Type || [];
     ensureModuleFields(blank);
     if ((rec.DV_Metrics || []).length) return true;
@@ -597,7 +627,7 @@
   }
 
   function payloadHasContent() {
-    return state.records.some((r) => recordHasContent(r));
+    return state.records.some((r, i) => recordHasContent(r, i + 1));
   }
 
   // A blind coding should persist only what the coder actually entered, so the
@@ -644,8 +674,13 @@
   async function loadSource(kind, seq) {
     const key = state.key;
     if (!key) return;
+    const stale = () => state.key !== key || (seq !== undefined && seq !== state.loadSeq);
+    const startBlank = async () => {
+      await loadScreeningMeta(key);
+      if (!stale()) state.records = [blankRecord(key, 1)];
+    };
     if (kind === "blank") {
-      state.records = [blankRecord(key, 1)];
+      await startBlank();
       return;
     }
     let records = null;
@@ -660,9 +695,9 @@
     // A slower answer for a paper (or coder) the user has already left must
     // not land in the working copy: it would show paper A's coding under paper
     // B's key, and the next Save would write A's records into B's file.
-    if (state.key !== key || (seq !== undefined && seq !== state.loadSeq)) return;
+    if (stale()) return;
     if (!records || !records.length) {
-      state.records = [blankRecord(key, 1)];
+      await startBlank();
       return;
     }
     state.records = JSON.parse(JSON.stringify(records));
@@ -872,10 +907,7 @@
   async function shuffleUncoded() {
     const coder = state.coder.trim();
     if (!coder) { toast("Enter your coder name before shuffling", "err"); $("#coder-input").focus(); return; }
-    if (state.dirty) {
-      const ok = await save({ quiet: true });
-      if (!ok) return;
-    }
+    if (!(await saveBeforeLeaving())) return;
     const pool = state.papers.filter((p) => !codedBy(p, coder) && p.key !== state.key);
     if (!pool.length) { toast("Nothing left to code", "ok", `Every paper is coded by ${coder}.`); return; }
     const pick = pickUncoded(pool);
@@ -900,6 +932,9 @@
       `to archive/codings_deleted/ (you can restore it later).`,
       "Delete coding", true);
     if (!ok) return;
+    // an autosave must not write the file back after it was archived
+    if (state.key === key) { cancelAutosave(); state.dirty = false; }
+    while (state.saving) await state.saving;
     try {
       await api("api/coding/delete", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -1040,6 +1075,7 @@
         tab.appendChild(x);
       }
       tab.addEventListener("click", () => {
+        if (state.dirty) autosave();
         state.current = i;
         state.selIntervention = -1;
         state.openDv = new Set();
@@ -3061,9 +3097,13 @@
      viewed / compared against; it must never be saved over. */
   const OG_CODER = "Original (OG)";
 
-  function isOriginalSource() {
-    const c = String(state.coder || "").trim().toLowerCase();
+  function isOriginalName(name) {
+    const c = String(name || "").trim().toLowerCase();
     return c === "og" || c === OG_CODER.toLowerCase();
+  }
+
+  function isOriginalSource() {
+    return isOriginalName(state.coder);
   }
 
   function knownCoders() {
@@ -3246,7 +3286,23 @@
      two cannot drift apart. */
   async function commitCoder(raw) {
     const name = String(raw || "").trim();
-    if (name === state.coderLoaded) { renderCoderOptions(); return; }
+    if (name === state.coderLoaded) { renderCoderOptions(); updateDirty(); return; }
+    // the edits belong to the coder whose copy is on screen: save them for them
+    if (state.dirty) await flushAutosave();
+    // edits made before any coder was chosen go to the one chosen now, unless
+    // that coder already has a coding of this paper
+    if (state.dirty && !state.coderLoaded.trim() && state.key && name && !isOriginalName(name)
+        && !codedBy(state.byKey[state.key] || {}, name)) {
+      state.coder = state.coderLoaded = name;
+      safeStore("cs.coder", name);
+      rememberCoder(name);
+      renderCoderOptions();
+      window.dispatchEvent(new CustomEvent("cs:coder", { detail: name }));
+      renderCompareSelect();
+      updateDirty();
+      scheduleAutosave();
+      return;
+    }
     if (state.dirty) {
       const ok = await confirmDialog("Discard unsaved changes?",
         "Switching coder replaces the working copy with that coder's coding.",
@@ -3291,6 +3347,19 @@
     state.coderLoaded = state.coder;
     const key = state.key;
     const p = state.byKey[key] || {};
+    // until the new copy is in, the records on screen are the old coder's (or
+    // mode's): nothing may be saved automatically
+    cancelAutosave();
+    state.loadingCopy = true;
+    const loaded = () => {
+      if (seq !== state.loadSeq || state.key !== key) return false;
+      state.loadingCopy = false;
+      state.dirty = false;
+      state.saveError = "";
+      // blind mode starts empty: it must not silently replace a saved coding
+      state.holdAutosave = state.blind && coderHasCoding(p);
+      return true;
+    };
     if (state.blind) {
       state.source = "blind";
       let records = null;
@@ -3298,9 +3367,10 @@
         try { const d = await api(`api/extraction/${encodeURIComponent(key)}`); records = d.records; }
         catch { records = null; }
       }
+      if (!records || !records.length) await loadScreeningMeta(key);
       if (seq !== state.loadSeq || state.key !== key) return false;
       state.records = (records && records.length) ? blindSeedRecords(records) : [blankRecord(key, 1)];
-      return true;
+      return loaded();
     }
     let kind = "blank";
     if (isOriginalSource()) {
@@ -3313,7 +3383,7 @@
     }
     state.source = kind;
     await loadSource(kind, seq);
-    return seq === state.loadSeq && state.key === key;
+    return loaded();
   }
 
   /* Compare dropdown: another coder's coding, shown in a read-only side column. */
@@ -4483,10 +4553,18 @@
 
   /* ================================================================ paper selection */
   async function selectPaper(key, opts = {}) {
-    if (state.dirty && !opts.force) {
+    if (state.dirty) await flushAutosave();
+    // still unsaved: ask (a failed save is asked about even on Next / Shuffle).
+    // An empty form that was never saved has nothing to lose.
+    const nothing = state.dirty && autosaveBlocker() === "empty" && !coderHasCoding(state.byKey[state.key] || {});
+    if (state.dirty && !nothing && (!opts.force || state.saveError)) {
       const ok = await confirmDialog("Discard unsaved changes?", `The working copy for ${state.key} has unsaved edits. Open ${key} anyway?`, "Discard & open", true);
       if (!ok) return;
     }
+    cancelAutosave();
+    state.saveError = "";
+    state.holdAutosave = false;
+    state.coderPrompted = false;
     state.key = key;
     state.current = 0;
     state.selIntervention = -1;
@@ -4507,6 +4585,7 @@
     // Until the new working copy is in, state.records still holds the previous
     // paper's coding under the new key: Save refuses while this is set.
     state.loadingKey = key;
+    updateDirty();
     let current;
     try {
       current = await loadWorkingCopyForCoder();
@@ -4579,32 +4658,148 @@
     updateDirty();
     const item = document.querySelector(".paper-item.active .dot");
     if (item) item.classList.add("dirty");
+    if (!(state.coder || "").trim() && !state.coderPrompted) {
+      state.coderPrompted = true;
+      toast("Choose a coder to save your work", "ok", "Pick your name in the Coder box at the top.");
+    }
+    scheduleAutosave();
   }
 
   function updateDirty() {
-    const btn = $("#save-btn");
-    if (btn) {
-      btn.classList.toggle("save-pending", state.dirty);
-      btn.classList.toggle("save-saved", !state.dirty);
-    }
+    renderSaveStatus();
     document.title = `${state.dirty ? "• " : ""}${state.key || "Coding Studio"}`;
   }
 
+  /* ---------------------------------------------------------- autosave */
+  /* An edit is saved shortly after the typing stops, and at once before the
+     paper, the experiment, the view or the window is left.  It goes through
+     save(), so online projects, coder names and blind mode behave as with
+     Ctrl+S. */
+  const AUTOSAVE_MS = 1500;
+  let autosaveTimer = null;
+
+  function cancelAutosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+  }
+
+  function scheduleAutosave() {
+    cancelAutosave();
+    autosaveTimer = setTimeout(autosave, AUTOSAVE_MS);
+  }
+
+  /* Why the working copy may not be saved without being asked ("" = it may). */
+  function autosaveBlocker() {
+    if (!state.key || state.loadingKey || state.loadingCopy) return "loading";
+    // the coder the copy was loaded for, not a name still being typed
+    const coder = state.coderLoaded.trim();
+    if (!coder) return "coder";
+    if (isOriginalName(coder)) return "readonly";
+    if (!payloadHasContent()) return "empty";
+    if (state.holdAutosave) return "replace";
+    return "";
+  }
+
+  async function autosave() {
+    cancelAutosave();
+    while (state.saving) await state.saving;
+    if (!state.dirty || autosaveBlocker()) { updateDirty(); return false; }
+    return save({ quiet: true, auto: true, coder: state.coderLoaded });
+  }
+
+  /* Save now if that is allowed; true when nothing unsaved is left. */
+  async function flushAutosave() {
+    if (state.dirty) await autosave();
+    while (state.saving) await state.saving;
+    return !state.dirty;
+  }
+
+  function confirmReplace() {
+    return confirmDialog("Replace your saved coding?",
+      "You already saved a coding of this paper, and the form on screen did not start from it. Saving replaces it.",
+      "Replace", true);
+  }
+
+  /* Before Next / Shuffle move on by themselves.  A form with nothing in it
+     does not create a coding file. */
+  async function saveBeforeLeaving() {
+    while (state.saving) await state.saving;
+    if (!state.dirty || isOriginalSource()) return true;
+    if (!payloadHasContent() && !coderHasCoding(state.byKey[state.key] || {})) return true;
+    if (state.holdAutosave && !(await confirmReplace())) return false;
+    return save({ quiet: true });
+  }
+
+  const SAVE_STATUS = {
+    saved: ["i-check", "Saved", "Your coding is saved. Changes are saved automatically."],
+    saving: ["i-save", "Saving…", "Saving your changes (Ctrl+S saves now)."],
+    idle: ["i-mark", "No changes", "Nothing is written until you change something (Ctrl+S saves now)."],
+    error: ["i-alert", "Not saved – retry", "Click to try again."],
+    coder: ["i-users", "Choose a coder", "Nothing is saved until you pick your coder name."],
+    readonly: ["i-lock", "Read-only", "The original coding cannot be changed. Pick your own name to code."],
+    replace: ["i-alert", "Replace saved?", "Not saved: you already have a coding of this paper. Click to replace it with what is on screen."],
+  };
+
+  function saveStatusKind() {
+    if (!state.key || state.loadingKey || state.loadingCopy) return "none";
+    if (state.saving) return "saving";
+    if (!(state.coder || "").trim()) return "coder";
+    if (isOriginalSource()) return "readonly";
+    if (state.dirty) {
+      if (state.saveError) return "error";
+      const why = autosaveBlocker();
+      if (why === "replace") return "replace";
+      return why === "empty" ? "idle" : "saving";
+    }
+    return !state.holdAutosave && coderHasCoding(state.byKey[state.key] || {}) ? "saved" : "idle";
+  }
+
+  function renderSaveStatus() {
+    const btn = $("#save-status");
+    if (!btn) return;
+    const kind = saveStatusKind();
+    btn.classList.toggle("is-empty", kind === "none");
+    btn.dataset.state = kind;
+    if (kind === "none") return;
+    const [ico, label, tip] = SAVE_STATUS[kind];
+    $("#save-status-icon").setAttribute("href", "#" + ico);
+    const text = $("#save-status-label");
+    if (text.textContent !== label) text.textContent = label;
+    btn.title = kind === "error" ? `${state.saveError} ${tip}` : tip;
+    btn.setAttribute("aria-label", label);
+  }
+
+  async function clickSaveStatus() {
+    const kind = saveStatusKind();
+    if (kind === "coder" || kind === "readonly") {
+      $("#coder-input").focus();
+      openCoderMenu();
+      return;
+    }
+    if (kind === "replace" && !(await confirmReplace())) return;
+    if (kind === "error" || kind === "replace") await save();
+  }
+
   /* ================================================================ actions */
-  async function save({ quiet = false } = {}) {
-    if (document.body.classList.contains("view-summary")) return false;  // Summary handles its own save
-    if (document.body.classList.contains("view-screening")) return false; // Screening handles its own save
-    if (document.body.classList.contains("view-agreement")) return false; // Agreement handles its own save
-    if (document.body.classList.contains("view-analysis")) return false; // Analysis owns its own outputs
-    if (document.body.classList.contains("view-reproduction")) return false; // Reproduction owns its own outputs
-    if (state.busy) return false;
-    const coder = state.coder.trim();
+  async function save({ quiet = false, auto = false, coder: asCoder } = {}) {
+    // the other views handle Save themselves; an autosave of the coding copy
+    // still runs while the user is looking at one of them
+    if (!auto) {
+      if (document.body.classList.contains("view-summary")) return false;  // Summary handles its own save
+      if (document.body.classList.contains("view-screening")) return false; // Screening handles its own save
+      if (document.body.classList.contains("view-agreement")) return false; // Agreement handles its own save
+      if (document.body.classList.contains("view-analysis")) return false; // Analysis owns its own outputs
+      if (document.body.classList.contains("view-reproduction")) return false; // Reproduction owns its own outputs
+    }
+    // one save at a time: a second request waits for the one in flight
+    while (state.saving) await state.saving;
+    const coder = String(asCoder !== undefined ? asCoder : state.coder).trim();
     if (!coder) {
       toast("Enter your coder name before saving", "err");
       $("#coder-input").focus();
       return false;
     }
-    if (isOriginalSource()) {
+    if (isOriginalName(coder)) {
       toast("Original is read-only", "err",
         "Pick your own coder initials to save a coding — the original extraction is never overwritten.");
       $("#coder-input").focus();
@@ -4622,8 +4817,15 @@
       if (!quiet) toast("Nothing entered yet", "ok", "Blind coding is only saved once you enter variables.");
       return true;
     }
+    const failed = (message) => {
+      // an autosave says it once; the status button keeps saying it
+      const again = auto && state.saveError;
+      state.saveError = message;
+      if (!again) toast("Save failed", "err", message);
+    };
     if ($(".json-invalid", $("#form"))) {
-      toast("Fix invalid JSON before saving", "err", "A conversion_inputs / object field could not be parsed.");
+      failed("A field holds text that is not valid. Fix the field marked in red.");
+      updateDirty();
       return false;
     }
     const missing = [];
@@ -4634,39 +4836,57 @@
     });
     if (missing.length && !quiet) toast("Saving with required fields still empty", "err", missing.slice(0, 4).join(", "));
 
-    state.busy = true;
+    let release;
+    state.saving = new Promise((resolve) => { release = resolve; });
     // The paper and the edit count this save covers: the user may type on, or
     // even open another paper, while the request is in flight.
     const savedKey = state.key;
     const savedEdit = state.editSeq || 0;
     try {
       const recordsOut = state.blind ? stripEmptyForBlind(state.records) : state.records;
-      const res = await fetch("api/save", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: savedKey, coder, records: recordsOut, blind: state.blind }),
-      });
-      const data = await res.json();
-      if (!data.ok) throw new Error(data.error || "save failed");
+      const body = JSON.stringify({ key: savedKey, coder, records: recordsOut, blind: state.blind });
+      updateDirty();
+      let res;
+      try {
+        res = await fetch("api/save", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      } catch {
+        throw new Error("The app is not responding. Check that it is still running.");
+      }
+      const data = await res.json().catch(() => null);
+      if (!data || !data.ok) throw new Error((data && data.error) || `save failed (HTTP ${res.status})`);
       // only what was sent is saved: an edit made during the request keeps the
       // working copy dirty, and another paper's flag is not this save's to clear
-      if (state.key === savedKey && (state.editSeq || 0) === savedEdit) state.dirty = false;
-      updateDirty();
+      if (state.key === savedKey) {
+        state.saveError = "";
+        state.holdAutosave = false;
+        if ((state.editSeq || 0) === savedEdit) state.dirty = false;
+        else scheduleAutosave();
+      }
       const meta = state.byKey[savedKey];
-      if (meta && !meta.codings.some((c) => c.coder.toLowerCase() === coder.toLowerCase())) {
+      const isNew = !!meta && !meta.codings.some((c) => c.coder.toLowerCase() === coder.toLowerCase());
+      if (isNew) {
         meta.codings.push({ coder, file: "", modified: new Date().toISOString() });
         meta.n_coders = meta.codings.length;
       }
-      renderPaperList();
-      renderCompareSelect();
-      renderCoderOptions();
+      if (isNew || !auto) {
+        const list = $("#paper-list");
+        const top = list.scrollTop;
+        renderPaperList();
+        list.scrollTop = top;
+        renderCompareSelect();
+        renderCoderOptions();
+      } else if (!state.dirty) {
+        document.querySelector(".paper-item.active .dot")?.classList.remove("dirty");
+      }
       if (!quiet) toast(`Saved ${data.records} record${data.records === 1 ? "" : "s"}`, "ok", data.path);
       return true;
     } catch (err) {
-      toast("Save failed", "err", String(err.message || err));
+      failed(String(err.message || err));
       return false;
     } finally {
-      state.busy = false;
+      state.saving = null;
+      release();
+      updateDirty();
     }
   }
 
@@ -4694,10 +4914,16 @@
       if (!quiet) toast(empty.title, "ok", empty.sub);
       return false;
     }
-    const at = list.findIndex((p) => p.key === here);
-    const idx = at < 0 ? 0 : at;
+    let at = list.findIndex((p) => p.key === here);
+    if (at < 0) {
+      // the open paper has left this view (saved under "To code", say): go on
+      // from its place in the full list, not from the top
+      const order = new Map(state.papers.map((p, i) => [p.key, i]));
+      const next = list.findIndex((p) => order.get(p.key) > order.get(here));
+      at = (next < 0 ? list.length : next) - 1;
+    }
     for (let step = 1; step <= list.length; step += 1) {
-      const cand = list[(idx + step) % list.length];
+      const cand = list[(at + step + list.length) % list.length];
       if (cand.key === here) continue;
       if (!isDone(cand)) {
         await selectPaper(cand.key, { force: true });
@@ -4712,11 +4938,17 @@
     return !!(window.CSOnline && window.CSOnline.active && window.CSOnline.active());
   }
 
-  async function goNext() {
-    if (state.dirty && !isOriginalSource()) {
-      const ok = await save({ quiet: true });
-      if (!ok) return;
-    }
+  /* one Next / Finish at a time: a second press while it runs is ignored */
+  async function moveOnce(step) {
+    if (state.moving) return;
+    state.moving = true;
+    try { await step(); } finally { state.moving = false; }
+  }
+
+  function goNext() { return moveOnce(openNext); }
+
+  async function openNext() {
+    if (!(await saveBeforeLeaving())) return;
     await refreshDone();
     /* In an online project the queue is the coder's own assignment first, and a
        paper counts as done when it carries a finished mark — a saved coding file
@@ -4739,8 +4971,9 @@
      Next (shuffle rule included), from the coder's assigned papers first.  It
      works in a local folder project too: the done mark is recorded in the
      project's `.studio/done.json` by the same route. */
-  async function finishPaper() {
-    if (state.busy) return;
+  function finishPaper() { return moveOnce(finishAndMoveOn); }
+
+  async function finishAndMoveOn() {
     const coder = (state.coder || "").trim();
     if (!coder) { toast("Enter your coder name before finishing", "err"); $("#coder-input").focus(); return; }
     if (isOriginalSource()) {
@@ -4751,7 +4984,12 @@
     }
     if (!state.key) { toast("Select a paper first", "err"); return; }
     const key = state.key;
-    if (!(await save({ quiet: true }))) return;
+    // a cleared or blind form over a saved coding: with nothing entered the
+    // saved coding stands, otherwise ask before replacing it
+    if (!state.holdAutosave || state.dirty) {
+      if (state.holdAutosave && !(await confirmReplace())) return;
+      if (!(await save({ quiet: true }))) return;
+    }
     if (!(await markDone(key))) return;
     await refreshDone({ force: true });
     await refreshAssigned({ force: true });
@@ -4772,34 +5010,45 @@
   }
 
   async function clearCoding() {
+    if (!state.key) { toast("Select a paper first", "err"); return; }
     const ok = await confirmDialog(
-      "Clear manual coding?",
-      "This resets the working copy for this paper to blank fields. The original extraction and any saved coder files are not touched.",
+      "Clear the form?",
+      "The form for this paper goes back to blank. The original extraction and your saved coding are not changed; you are asked before anything new replaces your saved coding.",
       "Clear fields", true
     );
     if (!ok) return;
+    await flushAutosave();
     if (state.blind) {
       // blind coding keeps the original's structure, so "clear" re-seeds it
       if (!(await loadWorkingCopyForCoder())) return;
     } else {
+      await loadScreeningMeta(state.key);
       state.records = [blankRecord(state.key, 1)];
       state.source = "blank";
     }
+    // a cleared form is not an edit: nothing is saved until something is entered
+    cancelAutosave();
+    state.dirty = false;
+    state.saveError = "";
+    state.holdAutosave = coderHasCoding(state.byKey[state.key] || {});
     state.current = 0;
     state.selIntervention = -1;
     state.openDv = new Set();
     state.statChoice = {};
-    touch();
+    updateDirty();
+    renderPaperList();
     renderTabs();
     renderForm();
     syncRationale();
     renderCompareSelect();
-    toast("Fields cleared", "ok", "Start fresh; Save writes a new coder file.");
+    toast("Fields cleared", "ok", "Start fresh. Nothing is saved until you enter something.");
   }
 
   async function toggleBlind() {
-    if (!state.blind && state.dirty) {
-      const ok = await confirmDialog("Start blind coding?", "Unsaved edits will be discarded and the structure will be shown with all values hidden.", "Start blind", true);
+    if (state.dirty) await flushAutosave();
+    if (state.dirty) {
+      const ok = await confirmDialog(state.blind ? "Leave blind coding?" : "Start blind coding?",
+        "Your unsaved edits will be discarded.", state.blind ? "Discard & leave" : "Discard & start", true);
       if (!ok) return;
     }
     state.blind = !state.blind;
@@ -4811,7 +5060,6 @@
       state.records.forEach(ensureModuleFields);
       state.statChoice = {};
       state.selIntervention = -1;
-      state.dirty = false;
       syncMissingOpen();
       renderTabs();
       renderForm();
@@ -4930,6 +5178,12 @@
      working copy, caches and the scheme editor all belong to one project, so
      they are reset here and nowhere else. */
   async function applyRootSwitch(r) {
+    // the server already serves the other project: nothing may be saved into it
+    cancelAutosave();
+    state.dirty = false;
+    state.saveError = "";
+    state.holdAutosave = false;
+    state.screening = {};
     const fresh = await api("api/papers");
     state.papers = fresh.papers;
     state.byKey = {};
@@ -4971,6 +5225,7 @@
     const path = $("#project-input").value.trim();
     if (!path) return;
     // Switching project drops the working copy: never silently.
+    if (state.dirty) await flushAutosave();
     if (state.dirty) {
       const ok = await confirmDialog("Discard unsaved changes?",
         `The working copy for ${state.key} has unsaved edits. Switch project anyway?`,
@@ -5126,6 +5381,10 @@
     try { state.fulltext.criteria = (await api("api/fulltext/criteria")).criteria || []; } catch { /* ignore */ }
 
     renderPaperList();
+    // reading the screening table takes a while: ask early for the first paper
+    // that has no coding yet, so a new coding can start pre-filled
+    const unseen = state.papers.find((p) => !p.has_extraction);
+    if (unseen) loadScreeningMeta(unseen.key);
     $("#form").innerHTML = "";
     $("#form").appendChild(emptyState("i-search", "Choose a paper to begin", "Search or pick a study from the left. Existing codings load for correction; Blind mode hides them."));
 
@@ -5181,7 +5440,6 @@
       const btn = $("#shuffle-btn");
       const on = btn.getAttribute("aria-pressed") !== "true";
       btn.setAttribute("aria-pressed", on ? "true" : "false");
-      btn.classList.toggle("primary", on);
       if (screeningView()) {
         window.dispatchEvent(new CustomEvent("cs:screening-shuffle", { detail: on }));
       } else {
@@ -5198,6 +5456,7 @@
        coder changes, and draw the list again so the "done" badges follow.
        (app.js dispatches cs:coder on window, not on document.) */
     window.addEventListener("cs:coder", async () => {
+      updateDirty();
       await refreshDone({ force: true });
       await refreshAssigned({ force: true });
       renderPaperList();
@@ -5283,6 +5542,7 @@
       if (screeningView()) window.dispatchEvent(new CustomEvent("cs:screening-save"));
       else save();
     });
+    $("#save-status").addEventListener("click", clickSaveStatus);
     $("#next-btn").addEventListener("click", () => goNext());
     $("#clear-btn").addEventListener("click", () => clearCoding());
     $("#blind-btn").addEventListener("click", () => {
@@ -5621,26 +5881,28 @@
 
     window.addEventListener("resize", syncWideLayout);
 
+    // leaving the window or the tab: save without waiting for the timer
+    window.addEventListener("blur", () => { if (state.dirty) autosave(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && state.dirty) autosave(); });
+
     window.addEventListener("beforeunload", (e) => {
       // Auto-save any open edits when the app is closed.
       if (!state.dirty) return;
-      if (document.body.classList.contains("view-screening")) return;
-      if (document.body.classList.contains("view-reproduction")) return;
-      const coder = state.coder.trim();
-      if (!coder || !state.key) return;
-      // the same refusals as Save: the Original is read-only, and while a
-      // paper loads the working copy is still the previous paper's
-      if (isOriginalSource() || state.loadingKey) return;
-      if (state.blind && !payloadHasContent()) return;   // nothing entered in blind mode
+      // nothing to write: the Original is read-only, an empty form creates no
+      // file, and while a paper loads the copy is still the previous paper's
+      const why = autosaveBlocker();
+      if (why === "loading" || why === "readonly" || why === "empty") return;
       let sent = false;
-      try {
-        const recordsOut = state.blind ? stripEmptyForBlind(state.records) : state.records;
-        const blob = new Blob([JSON.stringify({ key: state.key, coder, records: recordsOut })],
-                              { type: "application/json" });
-        // sendBeacon refuses bodies over its quota (~64 KB) and says so only
-        // through its return value; a large coding was silently lost here.
-        sent = navigator.sendBeacon("api/save", blob);
-      } catch { sent = false; }
+      if (!why) {
+        try {
+          const recordsOut = state.blind ? stripEmptyForBlind(state.records) : state.records;
+          const blob = new Blob([JSON.stringify({ key: state.key, coder: state.coderLoaded.trim(), records: recordsOut })],
+                                { type: "application/json" });
+          // sendBeacon refuses bodies over its quota (~64 KB) and says so only
+          // through its return value; a large coding was silently lost here.
+          sent = navigator.sendBeacon("api/save", blob);
+        } catch { sent = false; }
+      }
       if (sent) { state.dirty = false; return; }
       // could not queue the save: ask before leaving rather than lose the edits
       e.preventDefault();
@@ -5683,11 +5945,16 @@
     document.addEventListener("cs:view", (e) => {
       const lbl = $("#clear-label");
       if (lbl) lbl.textContent = "Clear";
-      if (e.detail !== "coding") return;
+      if (e.detail !== "coding") {
+        if (state.dirty) autosave();
+        return;
+      }
+      // the coder was changed on another tab: show that coder's copy
+      if (state.key && (state.coder || "").trim() !== state.coderLoaded.trim()) commitCoder(state.coder);
+      updateDirty();
       const btn = $("#shuffle-btn");
       if (btn) {
         btn.setAttribute("aria-pressed", state.shuffleOn ? "true" : "false");
-        btn.classList.toggle("primary", state.shuffleOn);
       }
     });
 

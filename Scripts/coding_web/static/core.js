@@ -112,15 +112,12 @@
      a button keeps its icon and its tooltip and drops its text.
 
      The order of sacrifice:
-       1. the view-specific toggles (Coder mode, Fast resolve, Blind, Clear)
-          - their icons are unambiguous and they only matter in one view;
-       2. the tab labels, from the right, so the leftmost ones - and the tab
-          in use - keep their names for as long as possible;
-       3. Save and Next;
-       4. the strip scrolls, as the last resort.
-
-     So the section tabs keep their names for as long as the window allows,
-     and the Scheme entry is never the first thing to lose its label. */
+       1. the helper toggles, data-compact="1" (Coder mode, Fast resolve);
+       2. the tab labels - and the helpers get theirs back if that made room;
+       3. the helpers again, then data-compact="2" (the save status, Blind,
+          Clear, Shuffle);
+       4. every button label (Next, Finish paper, ...); the strip scrolls as
+          the last resort. */
   let fitTimer = null;
   let lastFitWidth = -1;
   function doFitTopbar() {
@@ -153,20 +150,24 @@
       - others.reduce((n, c) => n + c.offsetWidth, 0);
     const fits = () => strip.scrollWidth <= room() + 1;
 
+    const icons = (level, on) => toggles
+      .filter((t) => t.dataset.compact === level)
+      .forEach((t) => t.classList.toggle("is-icon", on));
+
     reset();
-    // 1. the view-specific toggles give up their labels - but only when the
-    //    strip does not fit with them (they used to lose them unconditionally)
-    if (!fits()) toggles.forEach((t) => t.classList.add("is-icon"));
+    // 1. the helper toggles give up their labels - only when needed
+    if (!fits()) icons("1", true);
     // 2. the tab labels: ALL of them or NONE of them.  A strip with one tab
     //    labelled and the rest as icons reads as broken, so the strip either
     //    shows every name or it shows icons only.
     if (!fits()) {
       tabs.forEach((t) => t.classList.add("is-icon"));
-    }
-    // 3. Save, Next and the rest
-    if (!fits()) {
-      actions.classList.add("is-icon");
-      tabs.forEach((t) => t.classList.add("is-icon"));
+      icons("1", false);
+      // 3. the helpers again, then the workflow buttons
+      if (!fits()) icons("1", true);
+      if (!fits()) icons("2", true);
+      // 4. everything else
+      if (!fits()) actions.classList.add("is-icon");
     }
     // the tab in use must be visible, even when the strip has to scroll
     const active = tabs.find((t) => t.classList.contains("active"));

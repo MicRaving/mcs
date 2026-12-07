@@ -1094,6 +1094,31 @@ body.view-analysis #shuffle-btn { display: none !important; }
 #save-btn.save-pending { background: var(--warn, #e0a800); border-color: var(--warn, #e0a800); color: #1b1b1b; }
 #save-btn.save-saved { background: var(--ok, #2f9e44); border-color: var(--ok, #2f9e44); color: #fff; }
 
+/* ------------------------------------------------ coding view top bar */
+/* The coding view has no Save button: it saves by itself and says so in
+   #save-status.  The other views keep Save and never show the status. */
+body:is(.view-home, .view-summary, .view-screening, .view-agreement, .view-coverage,
+        .view-analysis, .view-reproduction, .view-scheme, .view-settings) #save-status { display: none !important; }
+body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) #save-btn { display: none !important; }
+
+/* a fixed width, so a change of wording never moves the buttons beside it */
+#save-status {
+  width: 144px; justify-content: flex-end; gap: 6px; padding: 0 8px;
+  background: transparent; border-color: transparent; color: var(--muted);
+  box-shadow: none; white-space: nowrap;
+}
+#save-status.is-empty { visibility: hidden; }
+#save-status[data-state="saved"] { color: var(--ok); }
+#save-status[data-state="error"] { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+#save-status:is([data-state="coder"], [data-state="replace"]) { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+#save-status:is([data-state="saved"], [data-state="idle"], [data-state="saving"]) { cursor: default; }
+#save-status.is-icon, .actions.is-icon #save-status { width: 34px; justify-content: center; }
+
+/* the groups of the bar: coder | blind, clear | shuffle | next, finish */
+.actions .btn, .actions .coder-pick { white-space: nowrap; }
+#blind-btn, #shuffle-btn, #next-btn { margin-left: 6px; }
+.actions.is-icon :is(#blind-btn, #shuffle-btn, #next-btn) { margin-left: 0; }
+
 /* ------------------------------------------------ compact coding controls */
 /* the paper search collapses to an icon and expands ready-to-type */
 .var-search { display: flex; align-items: center; gap: 6px; }

@@ -23,6 +23,7 @@
   <defs>
     <symbol id="i-mark" viewBox="0 0 24 24"><path d="M5 4.5h11a3 3 0 0 1 3 3V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1Z"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
@@ -101,8 +102,12 @@
   </nav>
 
   <div class="actions">
+    <button class="btn is-empty" id="save-status" type="button" data-compact="2" data-state="none" title="Your coding is saved automatically (Ctrl+S saves now)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check" id="save-status-icon"/></svg>
+      <span class="btn-label" id="save-status-label" aria-live="polite"></span>
+    </button>
     <button class="btn" id="coder-mode" data-compact="1" aria-pressed="false" title="Coder mode — auto-advance between fields; in screening a verdict jumps to the next unfilled criterion and the last one loads the next abstract">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-play"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-keyboard"/></svg>
       <span class="btn-label">Coder mode</span>
     </button>
     <div class="field-inline coder-field">
@@ -128,28 +133,30 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-play"/></svg>
       <span class="btn-label">Fast resolve</span>
     </button>
-    <button class="btn" id="blind-btn" data-compact="1" aria-pressed="false" title="Blind coding — hide existing coding (Ctrl+B)">
+    <button class="btn" id="blind-btn" data-compact="2" aria-pressed="false" title="Blind coding — hide the values already coded (Ctrl+B)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye" id="blind-icon"/></svg>
       <span class="btn-label" id="blind-label">Blind</span>
     </button>
-    <button class="btn ghost danger" id="clear-btn" data-compact="1" title="Clear the manual coding for this paper">
+    <button class="btn danger" id="clear-btn" data-compact="2" title="Clear the form for this paper (your saved coding is not changed)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-broom"/></svg>
       <span class="btn-label" id="clear-label">Clear</span>
     </button>
-    <button class="btn" id="save-btn" title="Save coding with coder suffix (Ctrl+S)">
+    <!-- Screening and Summary save with this button; the coding view saves by itself -->
+    <button class="btn" id="save-btn" title="Save (Ctrl+S)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-save"/></svg>
       <span class="btn-label">Save</span>
     </button>
-    <button class="btn" id="shuffle-btn" title="Shuffle — jump to a random study you have not coded yet">
+    <button class="btn" id="shuffle-btn" data-compact="2" aria-pressed="false" title="Shuffle — jump to a random paper you have not coded yet; while on, Next picks at random">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shuffle"/></svg>
+      <span class="btn-label">Shuffle</span>
     </button>
-    <button class="btn primary" id="next-btn" title="Save and open the next paper (Ctrl+Enter or Insert)">
+    <button class="btn" id="next-btn" title="Open the next paper (Ctrl+Enter or Insert)">
       <span class="btn-label">Next</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-next"/></svg>
     </button>
-    <button class="btn" id="finish-btn" title="Finish this paper — save, mark it done for your coder, and open the next one (finishes = done marks, so it also works offline and in a local folder)">
+    <button class="btn primary" id="finish-btn" title="Finish paper — save, mark it finished for you, and open the next one">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>
-      <span class="btn-label">Finish</span>
+      <span class="btn-label">Finish paper</span>
     </button>
     <button class="btn" id="merge-btn" hidden title="Merge your abstract-screening decisions into master_dataset.xlsx">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>
@@ -165,10 +172,10 @@
       <span class="btn-label" id="online-badge-text">Local</span>
       <span class="cs-online-flag" id="online-badge-flag" hidden></span>
     </button>
-    <button class="btn ghost icon" id="project-btn" aria-label="Project folder" title="Choose the project folder (Papers/, Text/, Extraction/)">
+    <button class="btn ghost icon" id="project-btn" aria-label="Open another project" title="Project — open another project folder or an online project">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
     </button>
-    <button class="btn ghost theme-toggle" id="theme-btn" title="Toggle theme">
+    <button class="btn ghost theme-toggle" id="theme-btn" aria-label="Switch between light and dark" title="Switch between light and dark">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-moon" id="theme-icon"/></svg>
     </button>
   </div>

@@ -65,6 +65,5 @@ space. When a study "disappears", compare the file names character by character.
 ## Working through a batch
 
 Coder mode plus the *To code* filter is the practical loop: filter to what you
-have not done, open the first row, code it, save, and the app moves to the next
-field or paper. Save before you leave a paper — a tab that was closed unsaved is
-still uncoded.
+have not done, open the first row, code it and press **Finish paper**; the app
+opens the next one. Your answers are saved as you go.
