@@ -123,7 +123,7 @@
        null
       ],
       "title": "Publication",
-      "description": "Publication — Merged publication form (one moderator). Controlled vocabulary: paper_peer_reviewed, paper_unreviewed, thesis, dissertation, preprint, working_paper, conference_paper, unpublished_manuscript, report. Splits `paper` into peer-reviewed vs unreviewed. — Metadata field: read the publication form from page 1 (the journal line, the thesis statement or the preprint banner). Use only the codes in the options list.",
+      "description": "Publication — Form of the publication.\npaper_peer_reviewed - Paper (peer-reviewed): journal article that passed external peer review\npaper_unreviewed - Paper (unreviewed): article without external peer review\nthesis - Thesis: master's-level thesis\ndissertation - Dissertation: doctoral dissertation\npreprint - Preprint: author-shared, not yet peer reviewed\nworking_paper - Working paper: institute working paper\nconference_paper - Conference paper: proceedings or presentation\nunpublished_manuscript - Unpublished manuscript: not published anywhere\nreport - Report: institutional or technical report — Metadata field: read the publication form from page 1 (the journal line, the thesis statement or the preprint banner). Use only the codes in the options list.",
       "x-role": "publication"
      },
      "DOI": {
@@ -191,7 +191,7 @@
        null
       ],
       "title": "N Reported Per Condition",
-      "description": "N Reported Per Condition — 1=cell sizes explicitly reported, 0=not reported (must be inferred), null=unclear. — 1 = the paper reports the cell size of every condition explicitly, 0 = the cell sizes must be inferred, null = unclear. When you set 0, say in Rationale_Notes how the cell sizes were obtained.",
+      "description": "N Reported Per Condition — Does the paper print the per-condition sample sizes?\n0 - not reported (must be inferred): sizes must be derived from the total N\n1 - cell sizes explicitly reported: every condition's n is printed — 1 = the paper reports the cell size of every condition explicitly, 0 = the cell sizes must be inferred, null = unclear. When you set 0, say in Rationale_Notes how the cell sizes were obtained.",
       "x-role": "n_reported_per_condition"
      },
      "N_Inference_Method": {
@@ -206,7 +206,7 @@
        null
       ],
       "title": "N Inference Method",
-      "description": "N Inference Method — 1=Reported, 2=Equal split of total N, 3=Other (specify in Rationale_Notes). — 1 = the cell sizes are reported, 2 = an equal split of the total N was assumed, 3 = another derivation - then specify it in Rationale_Notes.",
+      "description": "N Inference Method — How the per-condition sample sizes were obtained.\n1 - Reported: cell sizes printed as-is\n2 - Equal split of total N: assumed n = N / arms\n3 - Other (say how in the Rationale Notes): any other derivation - state it in Rationale Notes — 1 = the cell sizes are reported, 2 = an equal split of the total N was assumed, 3 = another derivation - then specify it in Rationale_Notes.",
       "x-role": "n_inference_method"
      },
      "Age_Mean": {
@@ -240,7 +240,7 @@
        null
       ],
       "title": "Age Reported As",
-      "description": "Age Reported As — 1=Mean/SD, 2=Median/Range, 3=Categorical band, 4=Not reported. — 1 = mean/SD, 2 = median/range, 3 = categorical band, 4 = not reported. This field says how the paper reports age; Age_Mean and Age_SD carry the numbers.",
+      "description": "Age Reported As — How the paper reports age.\n1 - Mean/SD: mean with standard deviation\n2 - Median/Range: median and/or range\n3 - Categorical band: age brackets (e.g. 18-25)\n4 - Not reported: no age information — 1 = mean/SD, 2 = median/range, 3 = categorical band, 4 = not reported. This field says how the paper reports age; Age_Mean and Age_SD carry the numbers.",
       "x-role": "age_reported_as"
      },
      "Age_Group": {
@@ -256,7 +256,7 @@
        null
       ],
       "title": "Age Group",
-      "description": "Age Group — 1=Children, 2=Adolescents, 3=Adults, 4=Mixed. Null if cannot be determined. — 1 = children, 2 = adolescents, 3 = adults, 4 = mixed. Derive it from the sample the paper describes; null when it cannot be determined.",
+      "description": "Age Group — Age group of the sample.\n1 - Children: under ~13\n2 - Adolescents: roughly 13-17\n3 - Adults: 18 and over\n4 - Mixed: more than one age group — 1 = children, 2 = adolescents, 3 = adults, 4 = mixed. Derive it from the sample the paper describes; null when it cannot be determined.",
       "x-role": "age_group"
      },
      "Gender_Ratio": {
@@ -280,7 +280,7 @@
        null
       ],
       "title": "Gender Reported As",
-      "description": "Gender Reported As — 1=Percentages, 2=Counts, 3=Not reported. — 1 = the paper reports percentages, 2 = counts, 3 = not reported. Gender_Ratio carries the numbers.",
+      "description": "Gender Reported As — How the paper reports gender.\n1 - Percentages: shares per gender\n2 - Counts: numbers per gender\n3 - Not reported: no gender breakdown — 1 = the paper reports percentages, 2 = counts, 3 = not reported. Gender_Ratio carries the numbers.",
       "x-role": "gender_reported_as"
      },
      "Covariates": {
@@ -313,7 +313,7 @@
        "additionalProperties": true
       },
       "title": "Covariates",
-      "description": "Covariates — Array of objects listing variables controlled for, [{\"covariate\": string, \"dv_name\": string, \"r_val\": number|null}]. Empty array if none. — A list-valued field: mark a passage that supports the listed values - one entry per variable the paper controlled for, with the DV it belongs to and the reported correlation when the paper gives one. Empty array if the paper controls for nothing.",
+      "description": "Covariates — Retired from hand coding (owner decision, 2026-11-19): coded in 0 of 1,272 records and hidden from the coder form (scheme coder.form=hide); nothing writes it any more. The field stays declared so already-stored values keep validating. Array of objects listing variables controlled for, [{\"covariate\": string, \"dv_name\": string, \"r_val\": number|null}]. Empty array if none. — A list-valued field: mark a passage that supports the listed values - one entry per variable the paper controlled for, with the DV it belongs to and the reported correlation when the paper gives one. Empty array if the paper controls for nothing.",
       "x-role": "covariates"
      },
      "Country": {
@@ -349,7 +349,7 @@
        null
       ],
       "title": "International Sample",
-      "description": "International Sample — 1=sample spans multiple countries, 0=single country, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact - the sample spans more than one country (1) or a single country (0). Null when the paper does not make it clear.",
+      "description": "International Sample — Does the sample span more than one country?\n0 - single country\n1 - sample spans multiple countries — A boolean/derived coding: mark the sentence that states the underlying fact - the sample spans more than one country (1) or a single country (0). Null when the paper does not make it clear.",
       "x-role": "international_sample"
      },
      "WEIRD_Western": {
@@ -363,7 +363,7 @@
        null
       ],
       "title": "WEIRD - Western",
-      "description": "WEIRD - Western — 1=Western, 0=not, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's Western status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
+      "description": "WEIRD - Western — WEIRD-W: is the sample Western? Leave empty when unclear.\n0 - not: not a Western sample\n1 - Western: Western country or population — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's Western status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
       "x-role": "weird_western"
      },
      "WEIRD_Educated": {
@@ -377,7 +377,7 @@
        null
       ],
       "title": "WEIRD - Educated",
-      "description": "WEIRD - Educated — 1=Educated/high-education, 0=not, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's education level, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
+      "description": "WEIRD - Educated — WEIRD-E: is the sample highly educated? Leave empty when unclear.\n0 - not: not education-heavy\n1 - Educated/high-education: university-heavy or highly educated — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's education level, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
       "x-role": "weird_educated"
      },
      "WEIRD_Industrialized": {
@@ -391,7 +391,7 @@
        null
       ],
       "title": "WEIRD - Industrialized",
-      "description": "WEIRD - Industrialized — 1=Industrialized, 0=not, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's industrialized status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
+      "description": "WEIRD - Industrialized — WEIRD-I: industrialized economy? Leave empty when unclear.\n0 - not: not industrialized\n1 - Industrialized: industrialized economy — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's industrialized status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
       "x-role": "weird_industrialized"
      },
      "WEIRD_Rich": {
@@ -405,7 +405,7 @@
        null
       ],
       "title": "WEIRD - Rich",
-      "description": "WEIRD - Rich — 1=Rich/high-income, 0=not, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's income status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
+      "description": "WEIRD - Rich — WEIRD-R: rich / high-income? Leave empty when unclear.\n0 - not: not high-income\n1 - Rich/high-income: rich economy — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's income status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
       "x-role": "weird_rich"
      },
      "WEIRD_Democratic": {
@@ -419,7 +419,7 @@
        null
       ],
       "title": "WEIRD - Democratic",
-      "description": "WEIRD - Democratic — 1=Democratic, 0=not, null=unclear. — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's democratic status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
+      "description": "WEIRD - Democratic — WEIRD-D: democratic political system? Leave empty when unclear.\n0 - not: not democratic\n1 - Democratic: democratic system — A boolean/derived coding: mark the sentence that states the underlying fact (the sample's democratic status, or the country and region it comes from), not the code itself. Null when the paper does not make it clear.",
       "x-role": "weird_democratic"
      },
      "Setting": {
@@ -438,7 +438,7 @@
        null
       ],
       "title": "Setting",
-      "description": "Setting — 1=Lab, 2=Field, 3=Classroom, 4=Online panel survey, 5=Online experiment, 6=Simulated field, 7=Other. — Mark the sentence or the method section that states where the study ran: 1 lab, 2 field, 3 classroom, 4 online panel survey, 5 online experiment, 6 simulated field, 7 other.",
+      "description": "Setting — Where the study ran.\n1 - Lab: controlled laboratory setting\n2 - Field: real-world setting\n3 - Classroom: school or university class\n4 - Online panel survey: paid panel (Prolific/MTurk) survey\n5 - Online experiment: web-hosted experiment\n6 - Simulated field: mock feed/site inside the study\n7 - Other: say which in the notes — Mark the sentence or the method section that states where the study ran: 1 lab, 2 field, 3 classroom, 4 online panel survey, 5 online experiment, 6 simulated field, 7 other.",
       "x-role": "setting"
      },
      "dataset_availability_status": {
@@ -454,7 +454,7 @@
        null
       ],
       "title": "Dataset Availability Status",
-      "description": "Dataset Availability Status — 1=Open URL, 2=Upon request, 3=Not available, 4=Not stated. — 1 = the paper gives an open URL, 2 = the data are available on request, 3 = the data are not available, 4 = not stated. An absence coding: for 4, mark the nearest relevant statement and say in Rationale_Notes that the paper contains no explicit statement.",
+      "description": "Dataset Availability Status — Are the study data public?\n1 - Open URL: direct download link given\n2 - Upon request: available on request only\n3 - Not available: no data access\n4 - Not stated: the paper says nothing — 1 = the paper gives an open URL, 2 = the data are available on request, 3 = the data are not available, 4 = not stated. An absence coding: for 4, mark the nearest relevant statement and say in Rationale_Notes that the paper contains no explicit statement.",
       "x-role": "dataset_availability"
      },
      "data_url": {
@@ -495,7 +495,7 @@
        null
       ],
       "title": "Code Available",
-      "description": "Code Available — 1=analysis code available, 0=not, null=not stated. — 1 = the paper offers analysis code, 0 = it does not, null = not stated. A boolean/derived coding: mark the sentence that states the underlying fact (the availability statement, a repository link or the open-science badge).",
+      "description": "Code Available — Is analysis code available? Leave empty when not stated.\n0 - not: no code offered\n1 - analysis code available: code is shared — 1 = the paper offers analysis code, 0 = it does not, null = not stated. A boolean/derived coding: mark the sentence that states the underlying fact (the availability statement, a repository link or the open-science badge).",
       "x-role": "code_available"
      },
      "preregistration_status": {
@@ -510,7 +510,7 @@
        null
       ],
       "title": "Preregistration Status",
-      "description": "Preregistration Status — 1=None, 2=Registered (no URL given), 3=Registered (URL given). — 1 = no preregistration, 2 = registered but no URL given, 3 = registered with a URL. An absence coding: for 1, mark the nearest relevant statement (e.g. the open-science statement) and say in Rationale_Notes that the paper contains no explicit statement of a preregistration.",
+      "description": "Preregistration Status — Was the analysis preregistered?\n1 - None: no preregistration\n2 - Registered (no URL given): registered, no link printed\n3 - Registered (URL given): registered with a link — 1 = no preregistration, 2 = registered but no URL given, 3 = registered with a URL. An absence coding: for 1, mark the nearest relevant statement (e.g. the open-science statement) and say in Rationale_Notes that the paper contains no explicit statement of a preregistration.",
       "x-role": "preregistration_status"
      },
      "preregistration_url": {
@@ -519,7 +519,7 @@
        "null"
       ],
       "title": "Preregistration URL",
-      "description": "Preregistration URL — URL of the preregistration, or null. — Copy the preregistration URL exactly as the paper prints it. Leave it empty when the paper registers without a URL (preregistration_status = 2) or does not register at all.",
+      "description": "Preregistration URL — URL of the preregistration, or null. — Copy the preregistration URL exactly as the paper prints it. Leave it empty when the paper registers without a URL (preregistration_status = 2) or does not register at all. Code only if preregistration_status is equals 3.",
       "x-role": "preregistration_url"
      },
      "ethics": {
@@ -535,7 +535,7 @@
        null
       ],
       "title": "Ethics Approval",
-      "description": "Ethics Approval — 0=No mention, 1=Mentioned, 2=Institution named, 3=Institution and protocol number. — 0 = the paper does not mention ethics, 1 = it mentions ethics approval, 2 = it names the institution, 3 = it gives the institution and the protocol number. Mark the sentence (or the ethics-approval footnote) that states it.",
+      "description": "Ethics Approval — How is ethics approval reported?\n0 - No mention: nothing said\n1 - Mentioned: approval stated\n2 - Institution named: the board/committee is named\n3 - Institution and protocol number: full approval details — 0 = the paper does not mention ethics, 1 = it mentions ethics approval, 2 = it names the institution, 3 = it gives the institution and the protocol number. Mark the sentence (or the ethics-approval footnote) that states it.",
       "x-role": "ethics"
      },
      "consent_reported": {
@@ -549,7 +549,7 @@
        null
       ],
       "title": "Consent Reported",
-      "description": "Consent Reported — 1=informed consent reported, 0=not, null=not stated. — 1 = the paper reports that informed consent was obtained, 0 = it does not, null = not stated. A boolean/derived coding: mark the sentence that states the underlying fact (the consent sentence in the participants or ethics section).",
+      "description": "Consent Reported — Was informed consent reported? Leave empty when not stated.\n0 - not: consent not reported\n1 - informed consent reported: consent was obtained — 1 = the paper reports that informed consent was obtained, 0 = it does not, null = not stated. A boolean/derived coding: mark the sentence that states the underlying fact (the consent sentence in the participants or ethics section).",
       "x-role": "consent_reported"
      },
      "n_arms": {
@@ -598,7 +598,7 @@
        "additionalProperties": true
       },
       "title": "Factor Levels",
-      "description": "Factor Levels — Array of objects, [{\"factor\": string, \"levels\": [string]}]. — A list-valued field: mark a passage that supports the listed values - one entry per factor with its levels, e.g. [{'factor': 'inoculation', 'levels': ['yes', 'no']}].",
+      "description": "Factor Levels — Array of objects, [{\"factor\": string, \"levels\": [string]}]. — A list-valued field: mark a passage that supports the listed values - one entry per factor with its levels, e.g. [{'factor': 'inoculation', 'levels': ['yes', 'no']}]. Code only if design_factors is not_empty.",
       "x-role": "factor_levels"
      },
      "within_between": {
@@ -613,7 +613,7 @@
        null
       ],
       "title": "Within/Between",
-      "description": "Within/Between — 1=Between-subjects, 2=Within-subjects, 3=Mixed. — 1 = between-subjects, 2 = within-subjects, 3 = mixed. Mark the sentence that states how participants were allocated.",
+      "description": "Within/Between — How were participants allocated?\n1 - Between-subjects: each person sees one condition\n2 - Within-subjects: every person sees all conditions\n3 - Mixed: both between and within factors — 1 = between-subjects, 2 = within-subjects, 3 = mixed. Mark the sentence that states how participants were allocated.",
       "x-role": "design"
      },
      "unit_of_analysis": {
@@ -629,7 +629,7 @@
        null
       ],
       "title": "Unit of Analysis",
-      "description": "Unit of Analysis — 1=Participant, 2=Item/headline, 3=Dyad/group, 4=Other. — 1 = participant, 2 = item/headline, 3 = dyad/group, 4 = other. Mark the sentence that states the unit the analysis treats as the observation - and set 2 when the paper analyses headlines or claims as the data points.",
+      "description": "Unit of Analysis — The unit the analysis treats as one observation.\n1 - Participant: person-level\n2 - Item/headline: stimulus-level\n3 - Dyad/group: pair- or group-level\n4 - Other: say which — 1 = participant, 2 = item/headline, 3 = dyad/group, 4 = other. Mark the sentence that states the unit the analysis treats as the observation - and set 2 when the paper analyses headlines or claims as the data points.",
       "x-role": "unit_of_analysis"
      },
      "clustering": {
@@ -656,7 +656,7 @@
        null
       ],
       "title": "Control Group Type",
-      "description": "Control Group Type — 1=No-treatment/Passive, 2=Placebo (unrelated content), 3=Active (alternative intervention), 4=Waitlist, 5=Misinformation-only, 6=Other. — 1 = no-treatment/passive, 2 = placebo (unrelated content), 3 = active (alternative intervention), 4 = waitlist, 5 = misinformation-only, 6 = other. Mark the sentence that describes the control arm. A contrast is eligible_primary = 1 only when this control receives no misinformation intervention of its own.",
+      "description": "Control Group Type — What does the control arm receive?\n1 - No-treatment/Passive: nothing or a neutral task\n2 - Placebo (unrelated content): filler content, no intervention\n3 - Active (alternative intervention): a different intervention\n4 - Waitlist: the intervention comes later\n5 - Misinformation-only: misinformation with no counter-content\n6 - Other: say which — 1 = no-treatment/passive, 2 = placebo (unrelated content), 3 = active (alternative intervention), 4 = waitlist, 5 = misinformation-only, 6 = other. Mark the sentence that describes the control arm. A contrast is eligible_primary = 1 only when this control receives no misinformation intervention of its own.",
       "x-role": "control_group_type"
      },
      "Intervention_Type": {
@@ -685,7 +685,7 @@
        "type": "string"
       },
       "title": "Intervention Type",
-      "description": "Intervention Type — Multi-label list of intervention types from the merged vocabulary: inoculation, prebunking_warning, lateral_reading, credibility_labels, media_literacy_tips, fact_checking_training, openmindedness_intervention, debunking_and_rebuttals, community_correction, accuracy_prompts, friction, social_norms, platform_exposure_reduction, other. Multi-type experiments are allowed (e.g. [\"inoculation\", \"friction\"]). The former intervention_module field was removed on 2026-09-17; the module-specific coding fields are now implied by these types. — A list-valued field: mark a passage that supports the listed values - one code per intervention the experiment delivers; a multi-type experiment is allowed. When the paper separates the components, keep the `Interventions[]` arms explicit and bind every DV to its arm with `Intervention_ID`. Suggested values: inoculation, prebunking_warning, lateral_reading, credibility_labels, media_literacy_tips, fact_checking_training, openmindedness_intervention, debunking_and_rebuttals, community_correction, accuracy_prompts, friction, social_norms, platform_exposure_reduction, other. Any other value is accepted.",
+      "description": "Intervention Type — The intervention families this experiment delivers (choose all; multi-type experiments are allowed).\ninoculation - Inoculation: preemptive warning plus refutation builds resistance\nprebunking_warning - Prebunking / warning: a brief warning shown before or beside content\nlateral_reading - Lateral reading: leave the page, check the source elsewhere\ncredibility_labels - Source-credibility labels: trust badges or ratings on sources\nmedia_literacy_tips - Media-literacy tips: short tips for spotting false content\nfact_checking_training - Fact-checking training: a taught fact-checking workflow\nopenmindedness_intervention - Open-mindedness training: actively open-minded thinking, consider-the-opposite\ndebunking_and_rebuttals - Debunking / rebuttal: a correction shown after exposure\ncommunity_correction - Community correction: peer or community notes and flags\naccuracy_prompts - Accuracy prompt: a nudge to think about accuracy\nfriction - Friction: an extra step or pause before sharing\nsocial_norms - Social norms: descriptive or injunctive norm messages\nplatform_exposure_reduction - Platform exposure reduction: downranking, removal or deplatforming\nother - Other: say what in Intervention Type Detail — A list-valued field: mark a passage that supports the listed values - one code per intervention the experiment delivers; a multi-type experiment is allowed. When the paper separates the components, keep the `Interventions[]` arms explicit and bind every DV to its arm with `Intervention_ID`.",
       "x-role": "intervention_type"
      },
      "Intervention_Type_Detail": {
@@ -694,7 +694,7 @@
        "null"
       ],
       "title": "Intervention Type Detail",
-      "description": "Intervention Type Detail — REQUIRED when Intervention_Type includes \"other\"; specify the combined/specific approach. Otherwise null. — REQUIRED when Intervention_Type includes 'other': write the combined or specific approach the paper used. Otherwise leave it empty.",
+      "description": "Intervention Type Detail — REQUIRED when Intervention_Type includes \"other\"; specify the combined/specific approach. Otherwise null. — REQUIRED when Intervention_Type includes 'other': write the combined or specific approach the paper used. Otherwise leave it empty. Code only if Intervention_Type is contains other.",
       "x-role": "intervention_detail"
      },
      "Intervention_Topic": {
@@ -730,7 +730,7 @@
        null
       ],
       "title": "Modality",
-      "description": "Modality — 1=Text, 2=Video, 3=Game/Gamified, 4=Mixed, 5=Other (specify in detail/notes), 6=Personal training. — 1 = text, 2 = video, 3 = game/gamified, 4 = mixed, 5 = other (say which in the notes), 6 = personal training. Mark the method-section sentence that describes the delivery channel.",
+      "description": "Modality — How the intervention is delivered.\n1 - Text: reading material\n2 - Video: video clip or lecture\n3 - Game/Gamified: game or interactive module\n4 - Mixed: more than one modality\n5 - Other (specify in detail/notes): say which\n6 - Personal training: in-person training session — 1 = text, 2 = video, 3 = game/gamified, 4 = mixed, 5 = other (say which in the notes), 6 = personal training. Mark the method-section sentence that describes the delivery channel.",
       "x-role": "modality"
      },
      "Exposure_Schedule": {
@@ -745,7 +745,7 @@
        null
       ],
       "title": "Exposure Schedule",
-      "description": "Exposure Schedule — 1=Single massed session, 2=Spaced (multiple continuous sessions), 3=Boosted (delayed follow-up session). — 1 = a single massed session, 2 = spaced over several continuous sessions, 3 = boosted (a delayed follow-up session). Mark the procedure-section sentence that describes the schedule.",
+      "description": "Exposure Schedule — How exposure to the intervention is scheduled.\n1 - Single massed session: once, in one block\n2 - Spaced (multiple continuous sessions): repeated over days\n3 - Boosted (delayed follow-up session): an extra later session — 1 = a single massed session, 2 = spaced over several continuous sessions, 3 = boosted (a delayed follow-up session). Mark the procedure-section sentence that describes the schedule.",
       "x-role": "exposure_schedule"
      },
      "Pedagogy_Type": {
@@ -760,7 +760,7 @@
        null
       ],
       "title": "Pedagogy Type",
-      "description": "Pedagogy Type — 1=Direct Instruction, 2=Guided Inquiry, 3=Co-created/Collaborative. — 1 = direct instruction, 2 = guided inquiry, 3 = co-created/collaborative. Mark the procedure sentence that describes how the material was taught.",
+      "description": "Pedagogy Type — Teaching approach of the intervention.\n1 - Direct Instruction: learners are told how to evaluate\n2 - Guided Inquiry: guided discovery with prompts\n3 - Co-created/Collaborative: learners produce the answers together — 1 = direct instruction, 2 = guided inquiry, 3 = co-created/collaborative. Mark the procedure sentence that describes how the material was taught.",
       "x-role": "pedagogy_type"
      },
      "Instructor_Type": {
@@ -778,7 +778,7 @@
        null
       ],
       "title": "Instructor Type",
-      "description": "Instructor Type — 1=Researcher, 2=Teacher, 3=Peer, 4=Computer, 5=Anthropomorphic Agent, 6=Other. — 1 = researcher, 2 = teacher, 3 = peer, 4 = computer, 5 = anthropomorphic agent, 6 = other. Mark the sentence that names who delivered the intervention.",
+      "description": "Instructor Type — Who delivers the intervention.\n1 - Researcher: a study team member\n2 - Teacher: a school or university teacher\n3 - Peer: a fellow student or participant\n4 - Computer: software delivers it\n5 - Anthropomorphic Agent: a character, robot or AI persona\n6 - Other: say who — 1 = researcher, 2 = teacher, 3 = peer, 4 = computer, 5 = anthropomorphic agent, 6 = other. Mark the sentence that names who delivered the intervention.",
       "x-role": "instructor_type"
      },
      "Feedback_Mechanics": {
@@ -794,7 +794,7 @@
        null
       ],
       "title": "Feedback Mechanics",
-      "description": "Feedback Mechanics — 0=None, 1=Knowledge of Results (correct/incorrect), 2=Elaborated (explanation), 3=Forced Mastery. — 0 = none, 1 = knowledge of results (correct/incorrect), 2 = elaborated (an explanation), 3 = forced mastery. Mark the procedure sentence that describes the feedback given during the intervention.",
+      "description": "Feedback Mechanics — Does practice give feedback?\n0 - None: no feedback\n1 - Knowledge of Results (correct/incorrect): right/wrong only\n2 - Elaborated (explanation): why the answer is right\n3 - Forced Mastery: repeat until a criterion is met — 0 = none, 1 = knowledge of results (correct/incorrect), 2 = elaborated (an explanation), 3 = forced mastery. Mark the procedure sentence that describes the feedback given during the intervention.",
       "x-role": "feedback_mechanics"
      },
      "Attention_Cues": {
@@ -807,7 +807,7 @@
        "type": "string"
       },
       "title": "Attention Cues",
-      "description": "Attention Cues — Array of applicable strings: [\"Visual Signaling/Highlighting\", \"Explicit Ignore Instructions\", \"Physiological/Emotional Focus\"]. — A list-valued field: mark a passage that supports the listed values - every cue the intervention used to hold attention: visual signalling/highlighting, explicit ignore instructions, physiological/emotional focus. Suggested values: Visual Signaling/Highlighting, Explicit Ignore Instructions, Physiological/Emotional Focus. Any other value is accepted.",
+      "description": "Attention Cues — Cues that hold attention to the message (choose all).\nVisual Signaling/Highlighting: content marked up or highlighted\nExplicit Ignore Instructions: told to ignore the distractor\nPhysiological/Emotional Focus: bodily or emotional engagement cues — A list-valued field: mark a passage that supports the listed values - every cue the intervention used to hold attention: visual signalling/highlighting, explicit ignore instructions, physiological/emotional focus. Suggested values: Visual Signaling/Highlighting, Explicit Ignore Instructions, Physiological/Emotional Focus. Any other value is accepted.",
       "x-role": "attention_cues"
      },
      "Affective_Design": {
@@ -822,7 +822,7 @@
        null
       ],
       "title": "Affective Design",
-      "description": "Affective Design — 0=Neutral, 1=Intentional Negative Trigger, 2=Humor/Positive Reinforcement. — 0 = neutral, 1 = intentional negative trigger, 2 = humour/positive reinforcement. Mark the sentence that describes the affective framing of the intervention.",
+      "description": "Affective Design — Emotional design of the material.\n0 - Neutral: no emotional framing\n1 - Intentional Negative Trigger: fear or threat deliberately evoked\n2 - Humor/Positive Reinforcement: humor or warmth — 0 = neutral, 1 = intentional negative trigger, 2 = humour/positive reinforcement. Mark the sentence that describes the affective framing of the intervention.",
       "x-role": "affective_design"
      },
      "Media_Support": {
@@ -835,7 +835,7 @@
        "type": "string"
       },
       "title": "Media Support",
-      "description": "Media Support — Array of applicable strings: [\"Model teaching\", \"Visual aids\"]. — A list-valued field: mark a passage that supports the listed values - the media supports the intervention used, e.g. ['Model teaching', 'Visual aids']. Suggested values: Visual aids, Video, Audio, Text, Interactive/gamified, Model teaching, Physical materials, Other. Any other value is accepted.",
+      "description": "Media Support — Media that carry the intervention (choose all).\nVisual aids: charts or infographics\nVideo: moving footage\nAudio: sound only\nText: written material\nInteractive/gamified: clickable or game-like\nModel teaching: demonstration by a model\nPhysical materials: handouts or posters\nOther: say which — A list-valued field: mark a passage that supports the listed values - the media supports the intervention used, e.g. ['Model teaching', 'Visual aids']. Suggested values: Visual aids, Video, Audio, Text, Interactive/gamified, Model teaching, Physical materials, Other. Any other value is accepted.",
       "x-role": "media_support"
      },
      "Comm_Strategies": {
@@ -848,7 +848,7 @@
        "type": "string"
       },
       "title": "Communication Strategies",
-      "description": "Communication Strategies — Array of applicable strings: [\"Interview techniques\", \"Sketching/narrative\", \"Verbal labelling\"]. — A list-valued field: mark a passage that supports the listed values - the communication strategies used, e.g. ['Interview techniques', 'Sketching/narrative', 'Verbal labelling']. Suggested values: Sketching/narrative, Verbal labelling, Interview techniques, Group discussion, Debate, Other. Any other value is accepted.",
+      "description": "Communication Strategies — How the intervention communicates (choose all).\nSketching/narrative: drawn or story-based retelling\nVerbal labelling: naming the techniques aloud\nInterview techniques: question-and-answer practice\nGroup discussion: shared deliberation\nDebate: structured pro versus con\nOther: say which — A list-valued field: mark a passage that supports the listed values - the communication strategies used, e.g. ['Interview techniques', 'Sketching/narrative', 'Verbal labelling']. Suggested values: Sketching/narrative, Verbal labelling, Interview techniques, Group discussion, Debate, Other. Any other value is accepted.",
       "x-role": "comm_strategies"
      },
      "ICAP_Role": {
@@ -864,7 +864,7 @@
        null
       ],
       "title": "ICAP Role",
-      "description": "ICAP Role — 1=Passive, 2=Active, 3=Constructive, 4=Interactive. — 1 = passive, 2 = active, 3 = constructive, 4 = interactive. Mark the sentence that describes how far the intervention made the learner engage with the material.",
+      "description": "ICAP Role — Learner engagement mode (ICAP).\n1 - Passive: receives only\n2 - Active: does something with the material\n3 - Constructive: generates new content\n4 - Interactive: co-creates with others — 1 = passive, 2 = active, 3 = constructive, 4 = interactive. Mark the sentence that describes how far the intervention made the learner engage with the material.",
       "x-role": "icap_role"
      },
      "Social_Context": {
@@ -879,7 +879,7 @@
        null
       ],
       "title": "Social Context",
-      "description": "Social Context — 1=Individual, 2=Prosocial, 3=Competitive. — 1 = individual, 2 = prosocial, 3 = competitive. Mark the sentence that describes whether the intervention was done alone, in a prosocial setting or in a competitive one.",
+      "description": "Social Context — Social setting of the intervention.\n1 - Individual: done alone\n2 - Prosocial: cooperative\n3 - Competitive: contest framing — 1 = individual, 2 = prosocial, 3 = competitive. Mark the sentence that describes whether the intervention was done alone, in a prosocial setting or in a competitive one.",
       "x-role": "social_context"
      },
      "Retrieval_Practice": {
@@ -893,7 +893,7 @@
        null
       ],
       "title": "Retrieval Practice",
-      "description": "Retrieval Practice — 0=Absent, 1=Present. — 0 = absent, 1 = present. Mark the procedure sentence that shows whether the intervention made learners retrieve the material (e.g. practice tests, recall prompts).",
+      "description": "Retrieval Practice — Do learners retrieve the material from memory?\n0 - Absent: no retrieval\n1 - Present: recall is practised — 0 = absent, 1 = present. Mark the procedure sentence that shows whether the intervention made learners retrieve the material (e.g. practice tests, recall prompts).",
       "x-role": "retrieval_practice"
      },
      "Contrasting_Cases": {
@@ -907,7 +907,7 @@
        null
       ],
       "title": "Contrasting Cases",
-      "description": "Contrasting Cases — 0=No, 1=Yes (manipulative vs. neutral examples). — 0 = no, 1 = yes - the intervention contrasted manipulative with neutral examples. Mark the passage that shows the contrast.",
+      "description": "Contrasting Cases — Are manipulative and neutral examples contrasted?\n0 - No: no contrast\n1 - Yes (manipulative vs. neutral examples): the two kinds are shown side by side — 0 = no, 1 = yes - the intervention contrasted manipulative with neutral examples. Mark the passage that shows the contrast.",
       "x-role": "contrasting_cases"
      },
      "Concept_Labeling": {
@@ -921,7 +921,7 @@
        null
       ],
       "title": "Concept Labeling",
-      "description": "Concept Labeling — 0=Implicit, 1=Explicit. — 0 = implicit, 1 = explicit. Mark the passage that shows whether the intervention named the concept explicitly.",
+      "description": "Concept Labeling — Is the manipulation concept named?\n0 - Implicit: techniques not named\n1 - Explicit: the concept is labelled — 0 = implicit, 1 = explicit. Mark the passage that shows whether the intervention named the concept explicitly.",
       "x-role": "concept_labeling"
      },
      "Interleaving": {
@@ -935,7 +935,7 @@
        null
       ],
       "title": "Interleaving",
-      "description": "Interleaving — 0=Blocked, 1=Interleaved. — 0 = blocked, 1 = interleaved. Mark the passage that shows whether the material or the practice was mixed or blocked.",
+      "description": "Interleaving — Is practice mixed or blocked?\n0 - Blocked: one type at a time\n1 - Interleaved: types mixed together — 0 = blocked, 1 = interleaved. Mark the passage that shows whether the material or the practice was mixed or blocked.",
       "x-role": "interleaving"
      },
      "Practice_Strategy": {
@@ -948,7 +948,7 @@
        "type": "string"
       },
       "title": "Practice Strategy",
-      "description": "Practice Strategy — Array of applicable strings: [\"Recall tests\", \"Easy-to-hard sequencing\"]. — A list-valued field: mark a passage that supports the listed values - the practice strategies used, e.g. ['Recall tests', 'Easy-to-hard sequencing']. Suggested values: Recall tests, Easy-to-hard sequencing, Classification/sorting, Compare-and-contrast, Self-explanation/reflection, Guided practice, Feedback-based practice, Media production, Other. Any other value is accepted.",
+      "description": "Practice Strategy — Practice formats used (choose all).\nRecall tests: retrieval quizzes\nEasy-to-hard sequencing: difficulty ramps up\nClassification/sorting: sorting items into types\nCompare-and-contrast: side-by-side comparison\nSelf-explanation/reflection: explain your own answer\nGuided practice: scaffolded exercises\nFeedback-based practice: practice driven by feedback\nMedia production: making media oneself\nOther: say which — A list-valued field: mark a passage that supports the listed values - the practice strategies used, e.g. ['Recall tests', 'Easy-to-hard sequencing']. Suggested values: Recall tests, Easy-to-hard sequencing, Classification/sorting, Compare-and-contrast, Self-explanation/reflection, Guided practice, Feedback-based practice, Media production, Other. Any other value is accepted.",
       "x-role": "practice_strategy"
      },
      "Self_Efficacy": {
@@ -962,7 +962,7 @@
        null
       ],
       "title": "Self-Efficacy Support",
-      "description": "Self-Efficacy Support — 0=No, 1=Yes (explicit support/indicators). — 0 = no, 1 = yes - the intervention explicitly supported self-efficacy (e.g. mastery feedback, efficacy statements). Mark the passage that shows it.",
+      "description": "Self-Efficacy Support — Is learner confidence explicitly supported?\n0 - No: no support\n1 - Yes (explicit support/indicators): mastery feedback or efficacy prompts — 0 = no, 1 = yes - the intervention explicitly supported self-efficacy (e.g. mastery feedback, efficacy statements). Mark the passage that shows it.",
       "x-role": "self_efficacy"
      },
      "Synthetic": {
@@ -977,7 +977,7 @@
        null
       ],
       "title": "Synthetic Stimuli",
-      "description": "Synthetic Stimuli — 1=Synthetic, 2=Real, 3=Mixed. — 1 = synthetic stimuli, 2 = real stimuli, 3 = mixed. Mark the method sentence that says how the stimuli were made.",
+      "description": "Synthetic Stimuli — Are the stimuli fabricated for the study?\n1 - Synthetic: made up for the study\n2 - Real: real published content\n3 - Mixed: both kinds — 1 = synthetic stimuli, 2 = real stimuli, 3 = mixed. Mark the method sentence that says how the stimuli were made.",
       "x-role": "synthetic"
      },
      "Stimuli": {
@@ -998,7 +998,7 @@
        null
       ],
       "title": "Stimuli Type",
-      "description": "Stimuli Type — 1=Headlines, 2=Claims, 3=Source, 4=Headline+Claim, 5=Claim+Source, 6=Headline+Source, 7=Video, 8=Images, 9=Other. — 1 = headlines, 2 = claims, 3 = source, 4 = headline+claim, 5 = claim+source, 6 = headline+source, 7 = video, 8 = images, 9 = other. Mark the stimuli-section sentence (or the table heading) that names the material.",
+      "description": "Stimuli Type — What the stimuli are.\n1 - Headlines: headline-style posts\n2 - Claims: standalone claims\n3 - Source: source information alone\n4 - Headline+Claim: both\n5 - Claim+Source: both\n6 - Headline+Source: both\n7 - Video: video stimuli\n8 - Images: picture stimuli\n9 - Other: say which — 1 = headlines, 2 = claims, 3 = source, 4 = headline+claim, 5 = claim+source, 6 = headline+source, 7 = video, 8 = images, 9 = other. Mark the stimuli-section sentence (or the table heading) that names the material.",
       "x-role": "stimuli"
      },
      "Stimuli_Topic": {
@@ -1031,14 +1031,15 @@
         "C2",
         "C3",
         "C4",
-        "insufficient reporting",
-        "fulltext irretrievable",
-        "duplicate of an included study"
+        "irretrievable",
+        "no_contrast",
+        "duplicate",
+        "domain_mismatch"
        ],
        "type": "string"
       },
-      "title": "Full-text exclusion criterion (C1-C4)",
-      "description": "Full-text exclusion criterion (C1-C4) — Leave EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria: C1 = No misinformation intervention; C2 = No control/comparison group; C3 = Not English; C4 = Not a primary experimental study. A study that fails a criterion is STILL fully coded, harmonized and reproduced as normal. — Leave it EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria and only those: C1 = no misinformation intervention, C2 = no control/comparison group, C3 = not English, C4 = not a primary experimental study. If the study meets C1-C4 but reports no eligible intervention-vs-control contrast (e.g. every arm is treated), leave the field empty and explain the design fact in Rationale_Notes - never write a label such as 'insufficient reporting' here. A failed criterion never excuses a thin coding: still code every experiment and every DV normally.",
+      "title": "Full-text exclusion criterion",
+      "description": "Full-text exclusion criterion — Leave EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria - the eight full-text exclusion criteria: C1 = No misinformation intervention; C2 = No control/comparison group; C3 = Not English; C4 = Not a primary experimental study (an observational study with no experimental intervention is C4); irretrievable = full text not obtainable; no_contrast = no eligible contrast reported; duplicate = non-independent report of an included study; domain_mismatch = outcome/intervention outside misinformation susceptibility. A study that fails a criterion is STILL fully coded, harmonized and reproduced as normal. — Leave it EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria and only those: C1 = no misinformation intervention, C2 = no control/comparison group, C3 = not English, C4 = not a primary experimental study. If the study meets C1-C4 but reports no eligible intervention-vs-control contrast (e.g. every arm is treated), leave the field empty and explain the design fact in Rationale_Notes - never write a label such as 'insufficient reporting' here. A failed criterion never excuses a thin coding: still code every experiment and every DV normally.",
       "x-role": "fulltext_exclusion_criterion"
      },
      "Corresponding_Author_Name": {
@@ -1089,7 +1090,7 @@
        null
       ],
       "title": "Inoculation Target",
-      "description": "Inoculation Target — 1=Fact-based, 2=Technique-based, 3=Logic-based. — 1 = fact-based, 2 = technique-based, 3 = logic-based. Mark the sentence that describes what the inoculation taught."
+      "description": "Inoculation Target — What the inoculation teaches resistance to.\n1 - Fact-based: defends specific facts\n2 - Technique-based: exposes manipulation techniques\n3 - Logic-based: teaches the general logic of manipulation — 1 = fact-based, 2 = technique-based, 3 = logic-based. Mark the sentence that describes what the inoculation taught."
      },
      "Threat_Warning": {
       "type": [
@@ -1103,7 +1104,7 @@
        null
       ],
       "title": "Threat Warning",
-      "description": "Threat Warning — 0=Absent, 1=Implicit, 2=Explicit forewarning. — 0 = absent, 1 = implicit, 2 = explicit forewarning. Mark the sentence that shows whether a threat was signalled."
+      "description": "Threat Warning — Does the message forewarn a threat (a manipulation risk)?\n0 - Absent: no threat\n1 - Implicit: subtly raised\n2 - Explicit forewarning: openly stated up front — 0 = absent, 1 = implicit, 2 = explicit forewarning. Mark the sentence that shows whether a threat was signalled."
      },
      "Manipulation_Strategy": {
       "type": [
@@ -1129,7 +1130,7 @@
        null
       ],
       "title": "Active vs Passive",
-      "description": "Active vs Passive — 1=Passive inoculation (text reading, video viewing), 2=Active inoculation (gamified interactive roleplay), 3=Mixed. — 1 = passive inoculation (reading a text, watching a video), 2 = active (gamified, interactive role-play), 3 = mixed. Mark the procedure-section sentence."
+      "description": "Active vs Passive — How the inoculation is experienced.\n1 - Passive inoculation (text reading, video viewing): read or watch only\n2 - Active inoculation (gamified interactive roleplay): play a role\n3 - Mixed: both — 1 = passive inoculation (reading a text, watching a video), 2 = active (gamified, interactive role-play), 3 = mixed. Mark the procedure-section sentence."
      },
      "Perspective_Taking": {
       "type": [
@@ -1144,7 +1145,7 @@
        null
       ],
       "title": "Perspective Taking",
-      "description": "Perspective Taking — 0=None/neutral, 1=Defender perspective, 2=Misinformation creator/evil perspective (e.g. Bad News game), 3=Both. — 0 = none/neutral, 1 = defender perspective, 2 = misinformation-creator/evil perspective (e.g. the Bad News game), 3 = both."
+      "description": "Perspective Taking — Whose perspective the learner takes.\n0 - None/neutral: no role\n1 - Defender perspective: the reader protecting themselves\n2 - Misinformation creator/evil perspective (e.g. Bad News game): play the manipulator\n3 - Both: both perspectives — 0 = none/neutral, 1 = defender perspective, 2 = misinformation-creator/evil perspective (e.g. the Bad News game), 3 = both."
      },
      "Technique_Count": {
       "type": [
@@ -1161,10 +1162,27 @@
        "string"
       ],
       "items": {
+       "enum": [
+        "emotional_manipulation",
+        "fake_experts",
+        "conspiracy",
+        "polarization",
+        "amplification",
+        "trolling",
+        "naturalistic_fallacy",
+        "ad_hominem",
+        "false_dichotomy",
+        "coherence_break",
+        "discrediting",
+        "scapegoating",
+        "false_balance",
+        "conjunction_fallacy",
+        "impersonation"
+       ],
        "type": "string"
       },
       "title": "Standardized Technique Taxonomy",
-      "description": "Standardized Technique Taxonomy — Standardized controlled names: [\"emotional_manipulation\", \"fake_experts\", \"conspiracy\", \"polarization\", \"amplification\", \"trolling\", \"naturalistic_fallacy\", \"ad_hominem\", \"false_dichotomy\", \"coherence_break\", \"discrediting\", \"scapegoating\", \"false_balance\"]. — A list-valued field: mark a passage that supports the listed values - one standardized name per technique the inoculation refuted, e.g. ['emotional_manipulation', 'fake_experts']. Suggested values: emotional_manipulation, fake_experts, conspiracy, polarization, amplification, trolling, naturalistic_fallacy, ad_hominem, false_dichotomy, coherence_break, discrediting, scapegoating, false_balance, conjunction_fallacy, impersonation. Any other value is accepted."
+      "description": "Standardized Technique Taxonomy — Standardised technique names (choose all).\nemotional_manipulation - Emotional manipulation: plays on feelings\nfake_experts - Fake experts: false authority invoked\nconspiracy - Conspiracy: hidden-motive narrative\npolarization - Polarization: us-versus-them framing\namplification - Amplification: reach inflated (bots, brigading)\ntrolling - Trolling: provocation for disruption\nnaturalistic_fallacy - Naturalistic fallacy: 'natural means good' reasoning\nad_hominem - Ad hominem: attacks the source, not the claim\nfalse_dichotomy - False dichotomy: only two options offered\ncoherence_break - Coherence break: internal inconsistency exploited\ndiscrediting - Discrediting: undermines credible sources\nscapegoating - Scapegoating: blames one group\nfalse_balance - False balance: fringe equals mainstream\nconjunction_fallacy - Conjunction fallacy: plausible detail misleads\nimpersonation - Impersonation: pretends to be another outlet or person — A list-valued field: mark a passage that supports the listed values - one standardized name per technique the inoculation refuted, e.g. ['emotional_manipulation', 'fake_experts']."
      },
      "Forewarning_Explicitness": {
       "type": [
@@ -1178,7 +1196,7 @@
        null
       ],
       "title": "Forewarning Explicitness",
-      "description": "Forewarning Explicitness — 0=Absent, 1=Implicit, 2=Explicit. — 0 = absent, 1 = implicit, 2 = explicit. Mark the sentence that shows how explicitly the threat was forewarned."
+      "description": "Forewarning Explicitness — How explicit the forewarning is.\n0 - Absent: none\n1 - Implicit: hinted\n2 - Explicit: stated plainly — 0 = absent, 1 = implicit, 2 = explicit. Mark the sentence that shows how explicitly the threat was forewarned."
      },
      "Refutation_Present": {
       "type": [
@@ -1191,7 +1209,7 @@
        null
       ],
       "title": "Refutation Present",
-      "description": "Refutation Present — 1=Explicit refutation included, 0=Threat forewarning only, null=Unclear. — 1 = an explicit refutation was included, 0 = threat forewarning only, null = unclear. Mark the sentence that shows the refutation."
+      "description": "Refutation Present — Does the inoculation include a refutation?\n0 - Threat forewarning only: a warning, no refutation\n1 - Explicit refutation included: the falsehood is countered — 1 = an explicit refutation was included, 0 = threat forewarning only, null = unclear. Mark the sentence that shows the refutation."
      },
      "Immunizing_Message_Length_Words": {
       "type": [
@@ -1212,7 +1230,7 @@
        null
       ],
       "title": "Booster Session Administered",
-      "description": "Booster Session Administered — 0=No booster, 1=Booster administered at follow-up. — 0 = no booster, 1 = a booster was administered at follow-up. Mark the procedure-section sentence that names the booster session."
+      "description": "Booster Session Administered — Was a booster given later?\n0 - No booster\n1 - Booster administered at follow-up — 0 = no booster, 1 = a booster was administered at follow-up. Mark the procedure-section sentence that names the booster session."
      },
      "Booster_Content": {
       "type": [
@@ -1220,7 +1238,7 @@
        "null"
       ],
       "title": "Booster Content",
-      "description": "Booster Content — Description of any delayed booster session content, or null. — A free-text field: describe the content of the delayed booster session. Leave it empty when there was no booster - never invent a value."
+      "description": "Booster Content — Description of any delayed booster session content, or null. — A free-text field: describe the content of the delayed booster session. Leave it empty when there was no booster - never invent a value. Code only if Booster_Session_Administered is equals 1."
      },
      "Longevity_Test_Delay_Days": {
       "type": [
@@ -1240,7 +1258,7 @@
        "type": "string"
       },
       "title": "Strategy Taught",
-      "description": "Strategy Taught — List of verification heuristics taught: [\"lateral_reading\", \"reverse_image_search\", \"click_restraint\", \"wikipedia_source_tracking\", \"original_context_tracing\", \"source_credibility_check\", \"fact_checking_site_use\", \"CRAAP_checklist\"]. — A list-valued field: mark a passage that supports the listed values - the verification heuristics taught, e.g. ['lateral_reading', 'click_restraint']."
+      "description": "Strategy Taught — Verification heuristics taught (choose all).\nlateral_reading - Lateral reading: open new tabs, check the source elsewhere\nreverse_image_search - Reverse image search: look the image up\nclick_restraint - Click restraint: skim results before clicking\nwikipedia_source_tracking - Wikipedia source tracking: follow the citations\noriginal_context_tracing - Original context tracing: find the original post\nsource_credibility_check - Source credibility check: judge the outlet\nfact_checking_site_use - Fact-checking site use: check a fact-checking site\nCRAAP_checklist - CRAAP checklist: currency, relevance, authority, accuracy, purpose — A list-valued field: mark a passage that supports the listed values - the verification heuristics taught, e.g. ['lateral_reading', 'click_restraint']."
      },
      "Educational_Format": {
       "type": [
@@ -1258,7 +1276,7 @@
        null
       ],
       "title": "Format of Instruction",
-      "description": "Format of Instruction — 1=Classroom curriculum/course modules (teacher modeling and guided practice), 2=Short standalone instructional video, 3=Gamified interactive learning module, 4=Prompt/pop-up nudge during browsing, 5=Written guidelines/cheatsheet, 6=Self-guided web platform, 7=Other. — 1 = classroom curriculum/course module, 2 = short standalone instructional video, 3 = gamified interactive module, 4 = prompt/pop-up nudge, 5 = written guidelines/cheatsheet, 6 = self-guided web platform, 7 = other."
+      "description": "Format of Instruction — Format of the instruction.\n1 - Classroom curriculum/course modules (teacher modeling and guided practice)\n2 - Short standalone instructional video\n3 - Gamified interactive learning module\n4 - Prompt/pop-up nudge during browsing\n5 - Written guidelines/cheatsheet\n6 - Self-guided web platform\n7 - Other: say which — 1 = classroom curriculum/course module, 2 = short standalone instructional video, 3 = gamified interactive module, 4 = prompt/pop-up nudge, 5 = written guidelines/cheatsheet, 6 = self-guided web platform, 7 = other."
      },
      "Instructional_Duration_Minutes": {
       "type": [
@@ -1283,7 +1301,7 @@
        null
       ],
       "title": "Assessment Paradigm",
-      "description": "Assessment Paradigm — 1=Technique-adoption paradigm (authentic web evaluation with screen recording/digital trace), 2=Controlled website credibility judgment task, 3=Self-reported verification-strategy usage, 4=Knowledge/skill assessment quiz. — 1 = technique-adoption paradigm (authentic web evaluation with screen recording or digital trace), 2 = controlled website-credibility judgment task, 3 = self-reported verification-strategy usage, 4 = knowledge/skill assessment quiz."
+      "description": "Assessment Paradigm — How learning is assessed.\n1 - Technique-adoption paradigm (authentic web evaluation with screen recording/digital trace)\n2 - Controlled website credibility judgment task\n3 - Self-reported verification-strategy usage\n4 - Knowledge/skill assessment quiz — 1 = technique-adoption paradigm (authentic web evaluation with screen recording or digital trace), 2 = controlled website-credibility judgment task, 3 = self-reported verification-strategy usage, 4 = knowledge/skill assessment quiz."
      },
      "Tracked_Behavioral_Indicators": {
       "type": [
@@ -1295,7 +1313,7 @@
        "type": "string"
       },
       "title": "Tracked Web Navigation Behaviors",
-      "description": "Tracked Web Navigation Behaviors — List of tracked metrics: [\"opened_new_tabs\", \"search_engine_queries\", \"time_on_source_domain\", \"external_credibility_references\"]. — A list-valued field: mark a passage that supports the listed values - the tracked metrics, e.g. ['opened_new_tabs', 'time_on_source_domain']."
+      "description": "Tracked Web Navigation Behaviors — Tracked web navigation metrics (choose all).\nopened_new_tabs - Opened new tabs: tab opens while evaluating\nsearch_engine_queries - Search engine queries: searches issued\ntime_on_source_domain - Time on source domain: dwell time per domain\nexternal_credibility_references - External credibility references: credibility sources opened — A list-valued field: mark a passage that supports the listed values - the tracked metrics, e.g. ['opened_new_tabs', 'time_on_source_domain']."
      },
      "Target_Audience_Level": {
       "type": [
@@ -1311,7 +1329,7 @@
        null
       ],
       "title": "Target Population",
-      "description": "Target Population — 1=Middle/high-school students, 2=College/university students, 3=General adult public, 4=Older adults, 5=Professionals (e.g. teachers, journalists). — 1 = middle/high-school students, 2 = college/university students, 3 = general adult public, 4 = older adults, 5 = professionals (teachers, journalists)."
+      "description": "Target Population — Who the training targets.\n1 - Middle/high-school students\n2 - College/university students\n3 - General adult public\n4 - Older adults\n5 - Professionals (e.g. teachers, journalists) — 1 = middle/high-school students, 2 = college/university students, 3 = general adult public, 4 = older adults, 5 = professionals (teachers, journalists)."
      },
      "Intervention_Source_Concept": {
       "type": [
@@ -1325,7 +1343,7 @@
        null
       ],
       "title": "Source Concept",
-      "description": "Source Concept — 1=Sourcing, 2=Lateral Reading, 3=Both/Mixed. Sourcing = leaving the text to assess author/publisher credibility via third-party sources. — 1 = sourcing, 2 = lateral reading, 3 = both/mixed. Sourcing = leaving the text to assess the author/publisher via third-party sources; lateral reading = reading what other sources say about the source."
+      "description": "Source Concept — Which source-evaluation concept is taught.\n1 - Sourcing: judge the source at hand\n2 - Lateral Reading: leave the page, check the source elsewhere\n3 - Both/Mixed: both concepts — 1 = sourcing, 2 = lateral reading, 3 = both/mixed. Sourcing = leaving the text to assess the author/publisher via third-party sources; lateral reading = reading what other sources say about the source."
      },
      "Search_Task": {
       "type": [
@@ -1345,7 +1363,7 @@
        "type": "string"
       },
       "title": "Training Strategies",
-      "description": "Training Strategies — Array: [\"Explicit strategy instruction\", \"Modeling/demonstration\", \"Scaffolded practice\", \"Feedback\", \"Group discussion\"]. — A list-valued field: mark a passage that supports the listed values - the training strategies used, e.g. ['Explicit strategy instruction', 'Modeling/demonstration']."
+      "description": "Training Strategies — Training strategies used (choose all).\nExplicit strategy instruction: the strategy is taught directly\nModeling/demonstration: shown an example\nScaffolded practice: guided exercises\nFeedback: answers get a response\nGroup discussion: talked through together — A list-valued field: mark a passage that supports the listed values - the training strategies used, e.g. ['Explicit strategy instruction', 'Modeling/demonstration']."
      },
      "Human_Trainer": {
       "type": [
@@ -1361,7 +1379,7 @@
        null
       ],
       "title": "Human Trainer",
-      "description": "Human Trainer — 1=Researcher, 2=Teacher, 3=Peer, 4=Computer/AI, 5=Other. — 1 = researcher, 2 = teacher, 3 = peer, 4 = computer/AI, 5 = other. Mark the sentence that names who delivered the training."
+      "description": "Human Trainer — Who delivers the training.\n1 - Researcher\n2 - Teacher\n3 - Peer\n4 - Computer/AI\n5 - Other: say who — 1 = researcher, 2 = teacher, 3 = peer, 4 = computer/AI, 5 = other. Mark the sentence that names who delivered the training."
      },
      "Tips_Content_Checklist": {
       "type": [
@@ -1373,7 +1391,7 @@
        "type": "string"
       },
       "title": "Specific Tips Included",
-      "description": "Specific Tips Included — Subset of tips: [\"be_skeptical_of_headlines\", \"inspect_the_url\", \"investigate_the_source\", \"watch_for_unusual_formatting\", \"check_the_photos_images\", \"inspect_dates\", \"check_evidence_and_references\", \"cross_check_other_reports\", \"check_if_satire\", \"consider_the_source\", \"look_for_expert_consensus\"]. — A list-valued field: mark a passage that supports the listed values - the tips actually delivered, e.g. ['be_skeptical_of_headlines', 'inspect_the_url']."
+      "description": "Specific Tips Included — The tips actually delivered (choose all).\nbe_skeptical_of_headlines - Be skeptical of headlines\ninspect_the_url - Inspect the URL\ninvestigate_the_source - Investigate the source\nwatch_for_unusual_formatting - Watch for unusual formatting\ncheck_the_photos_images - Check the photos/images\ninspect_dates - Inspect dates\ncheck_evidence_and_references - Check evidence and references\ncross_check_other_reports - Cross-check other reports\ncheck_if_satire - Check if it is satire\nconsider_the_source - Consider the source\nlook_for_expert_consensus - Look for expert consensus — A list-valued field: mark a passage that supports the listed values - the tips actually delivered, e.g. ['be_skeptical_of_headlines', 'inspect_the_url']."
      },
      "Delivery_Channel": {
       "type": [
@@ -1390,7 +1408,7 @@
        null
       ],
       "title": "Delivery Channel",
-      "description": "Delivery Channel — 1=Static graphic/infographic embedded in feed/survey, 2=Platform advertisement/sponsored post (e.g. Meta tips campaign), 3=Text message/ WhatsApp micro-course, 4=Print pamphlet/flyer, 5=Short video clip, 6=Other. — 1 = static graphic/infographic embedded in a feed or survey, 2 = platform advertisement/sponsored post, 3 = text message or WhatsApp micro-course, 4 = print pamphlet/flyer, 5 = short video clip, 6 = other."
+      "description": "Delivery Channel — How the tips reach the user.\n1 - Static graphic/infographic embedded in feed/survey\n2 - Platform advertisement/sponsored post (e.g. Meta tips campaign)\n3 - Text message/ WhatsApp micro-course\n4 - Print pamphlet/flyer\n5 - Short video clip\n6 - Other: say which — 1 = static graphic/infographic embedded in a feed or survey, 2 = platform advertisement/sponsored post, 3 = text message or WhatsApp micro-course, 4 = print pamphlet/flyer, 5 = short video clip, 6 = other."
      },
      "Exposure_Frequency": {
       "type": [
@@ -1404,7 +1422,7 @@
        null
       ],
       "title": "Delivery Schedule",
-      "description": "Delivery Schedule — 1=Single one-off exposure, 2=Multi-day repeated micro-lessons (e.g. 5-day SMS), 3=Always-accessible sidebar/guide. — 1 = a single one-off exposure, 2 = multi-day repeated micro-lessons, 3 = an always-accessible sidebar/guide."
+      "description": "Delivery Schedule — Delivery schedule of the tips.\n1 - Single one-off exposure: seen once\n2 - Multi-day repeated micro-lessons (e.g. 5-day SMS)\n3 - Always-accessible sidebar/guide — 1 = a single one-off exposure, 2 = multi-day repeated micro-lessons, 3 = an always-accessible sidebar/guide."
      },
      "Geographic_Setting": {
       "type": [
@@ -1419,7 +1437,7 @@
        null
       ],
       "title": "Geographic / Economic Context",
-      "description": "Geographic / Economic Context — 1=Global North, 2=Global South, 3=Cross-national, 4=Other/unclear. — 1 = Global North, 2 = Global South, 3 = cross-national, 4 = other/unclear."
+      "description": "Geographic / Economic Context — Economic context of the deployment.\n1 - Global North\n2 - Global South\n3 - Cross-national: both\n4 - Other/unclear — 1 = Global North, 2 = Global South, 3 = cross-national, 4 = other/unclear."
      },
      "Target_Sample_Literacy": {
       "type": [
@@ -1433,7 +1451,7 @@
        null
       ],
       "title": "Target Sample Demographics",
-      "description": "Target Sample Demographics — 1=General urban/internet users, 2=Rural / lower education and digital literacy population, 3=Mixed. — 1 = general urban/internet users, 2 = rural or lower-education and lower-digital-literacy population, 3 = mixed."
+      "description": "Target Sample Demographics — Who the tips target.\n1 - General urban/internet users\n2 - Rural / lower education and digital literacy population\n3 - Mixed — 1 = general urban/internet users, 2 = rural or lower-education and lower-digital-literacy population, 3 = mixed."
      },
      "Discernment_vs_General_Skepticism": {
       "type": [
@@ -1447,7 +1465,7 @@
        null
       ],
       "title": "Evaluated Discernment Effect",
-      "description": "Evaluated Discernment Effect — 1=Selective discernment increased (lower belief/sharing of false, preserved belief of true), 2=General skepticism induced (decreased belief in both true and false), 3=No significant effect. — 1 = selective discernment increased (belief/sharing of false fell, belief of true preserved), 2 = general scepticism induced (belief in both true and false fell), 3 = no significant effect. Code it from the reported pattern, not from the authors' label."
+      "description": "Evaluated Discernment Effect — What the tips achieved.\n1 - Selective discernment increased (lower belief/sharing of false, preserved belief of true)\n2 - General skepticism induced (decreased belief in both true and false)\n3 - No significant effect — 1 = selective discernment increased (belief/sharing of false fell, belief of true preserved), 2 = general scepticism induced (belief in both true and false fell), 3 = no significant effect. Code it from the reported pattern, not from the authors' label."
      },
      "Tip_Topic_Specific": {
       "type": [
@@ -1460,7 +1478,7 @@
        null
       ],
       "title": "Topic-Specific vs General",
-      "description": "Topic-Specific vs General — 1=Generic/topic-agnostic tips, 0=Topic-specific tips, null=Unclear. — 1 = generic/topic-agnostic tips, 0 = topic-specific tips, null = unclear."
+      "description": "Topic-Specific vs General — Are the tips generic or topic-specific?\n0 - Topic-specific tips: tied to one topic\n1 - Generic/topic-agnostic tips: apply anywhere — 1 = generic/topic-agnostic tips, 0 = topic-specific tips, null = unclear."
      },
      "Fact_Check_Strategy": {
       "type": [
@@ -1472,7 +1490,7 @@
        "type": "string"
       },
       "title": "Strategy Taught",
-      "description": "Strategy Taught — Subset: [\"claim_decomposition\", \"search_operator_use\", \"fact_checking_website_use\", \"reverse_image_search\", \"original_context_tracing\", \"SIFT\", \"evidence_tracing\", \"expert_consensus_lookup\"]. — A list-valued field: mark a passage that supports the listed values - the fact-checking strategies taught, e.g. ['claim_decomposition', 'SIFT']."
+      "description": "Strategy Taught — Fact-checking strategies taught (choose all).\nclaim_decomposition - Claim decomposition: break the claim into parts\nsearch_operator_use - Search operator use: advanced search syntax\nfact_checking_website_use - Fact-checking website use: consult a fact-checking site\nreverse_image_search - Reverse image search: look the image up\noriginal_context_tracing - Original context tracing: find the original post\nSIFT - SIFT: stop, investigate, find, trace\nevidence_tracing - Evidence tracing: follow the evidence\nexpert_consensus_lookup - Expert consensus lookup: check what experts say — A list-valued field: mark a passage that supports the listed values - the fact-checking strategies taught, e.g. ['claim_decomposition', 'SIFT']."
      },
      "Training_Focus": {
       "type": [
@@ -1487,7 +1505,7 @@
        null
       ],
       "title": "Training Focus",
-      "description": "Training Focus — 1=Claim/fact verification, 2=Source verification, 3=Both claim and source, 4=Other. — 1 = claim/fact verification, 2 = source verification, 3 = both claim and source, 4 = other."
+      "description": "Training Focus — What the verification targets.\n1 - Claim/fact verification: the content itself\n2 - Source verification: who published it\n3 - Both claim and source\n4 - Other: say which — 1 = claim/fact verification, 2 = source verification, 3 = both claim and source, 4 = other."
      },
      "Training_Format": {
       "type": [
@@ -1504,7 +1522,7 @@
        null
       ],
       "title": "Training Format",
-      "description": "Training Format — 1=Direct instruction, 2=Modeling/demonstration, 3=Scaffolded practice with feedback, 4=Gamified practice, 5=Self-directed materials, 6=Mixed. — 1 = direct instruction, 2 = modeling/demonstration, 3 = scaffolded practice with feedback, 4 = gamified practice, 5 = self-directed materials, 6 = mixed."
+      "description": "Training Format — How the training is taught.\n1 - Direct instruction: the workflow is told\n2 - Modeling/demonstration: an example is shown\n3 - Scaffolded practice with feedback: guided practice\n4 - Gamified practice: game-like drills\n5 - Self-directed materials: work alone\n6 - Mixed — 1 = direct instruction, 2 = modeling/demonstration, 3 = scaffolded practice with feedback, 4 = gamified practice, 5 = self-directed materials, 6 = mixed."
      },
      "Transfer_Task": {
       "type": [
@@ -1525,7 +1543,7 @@
        null
       ],
       "title": "Feedback Provided",
-      "description": "Feedback Provided — 1=Yes (corrective/elaborated feedback during practice), 0=No, null=Unclear. — 1 = corrective/elaborated feedback was given during practice, 0 = no, null = unclear. Mark the procedure-section sentence that shows the feedback."
+      "description": "Feedback Provided — Is feedback given during practice?\n0 - No\n1 - Yes (corrective/elaborated feedback during practice) — 1 = corrective/elaborated feedback was given during practice, 0 = no, null = unclear. Mark the procedure-section sentence that shows the feedback."
      },
      "Mechanism": {
       "type": [
@@ -1543,7 +1561,7 @@
        null
       ],
       "title": "Mechanism",
-      "description": "Mechanism — 1=Actively open-minded thinking (AOT) training, 2=Consider-the-opposite/ counterargument generation, 3=Perspective-taking induction, 4=Intellectual-humility training, 5=Values affirmation, 6=Reflection/ metacognitive prompt, 7=Other. — 1 = actively open-minded thinking (AOT) training, 2 = consider-the-opposite/counterargument generation, 3 = perspective-taking induction, 4 = intellectual-humility training, 5 = values affirmation, 6 = reflection/metacognitive prompt, 7 = other."
+      "description": "Mechanism — The open-mindedness mechanism used.\n1 - Actively open-minded thinking (AOT) training\n2 - Consider-the-opposite/ counterargument generation\n3 - Perspective-taking induction\n4 - Intellectual-humility training\n5 - Values affirmation\n6 - Reflection/ metacognitive prompt\n7 - Other: say which — 1 = actively open-minded thinking (AOT) training, 2 = consider-the-opposite/counterargument generation, 3 = perspective-taking induction, 4 = intellectual-humility training, 5 = values affirmation, 6 = reflection/metacognitive prompt, 7 = other."
      },
      "Target_Response": {
       "type": [
@@ -1559,7 +1577,7 @@
        null
       ],
       "title": "Target Response",
-      "description": "Target Response — 1=Belief updating/receptivity to correction, 2=Myside bias reduction, 3=Sharing behaviour, 4=Openness attitudes, 5=Multiple. — 1 = belief updating/receptivity to correction, 2 = myside-bias reduction, 3 = sharing behaviour, 4 = openness attitudes, 5 = multiple."
+      "description": "Target Response — What the intervention tries to move.\n1 - Belief updating/receptivity to correction\n2 - Myside bias reduction\n3 - Sharing behaviour\n4 - Openness attitudes\n5 - Multiple — 1 = belief updating/receptivity to correction, 2 = myside-bias reduction, 3 = sharing behaviour, 4 = openness attitudes, 5 = multiple."
      },
      "Session_Structure": {
       "type": [
@@ -1574,7 +1592,7 @@
        null
       ],
       "title": "Session Structure",
-      "description": "Session Structure — 1=Single brief exercise, 2=Multi-session training, 3=Integrated into curriculum, 4=Booster session. — 1 = a single brief exercise, 2 = multi-session training, 3 = integrated into the curriculum, 4 = a booster session."
+      "description": "Session Structure — How the training is structured.\n1 - Single brief exercise\n2 - Multi-session training\n3 - Integrated into curriculum\n4 - Booster session — 1 = a single brief exercise, 2 = multi-session training, 3 = integrated into the curriculum, 4 = a booster session."
      },
      "Delivered_Via": {
       "type": [
@@ -1591,7 +1609,7 @@
        null
       ],
       "title": "Delivered Via",
-      "description": "Delivered Via — 1=Text exercise, 2=Video, 3=Interactive dialogue, 4=Group discussion, 5=Task/quiz, 6=Mixed. — 1 = text exercise, 2 = video, 3 = interactive dialogue, 4 = group discussion, 5 = task/quiz, 6 = mixed."
+      "description": "Delivered Via — Delivery medium.\n1 - Text exercise\n2 - Video\n3 - Interactive dialogue\n4 - Group discussion\n5 - Task/quiz\n6 - Mixed — 1 = text exercise, 2 = video, 3 = interactive dialogue, 4 = group discussion, 5 = task/quiz, 6 = mixed."
      },
      "Outcome_Measures": {
       "type": [
@@ -1617,7 +1635,7 @@
        null
       ],
       "title": "Refutation Strategy Type",
-      "description": "Refutation Strategy Type — 1=Topic rebuttal / factual debunking (correcting facts directly), 2=Technique rebuttal (exposing rhetorical tactics/fallacies), 3=Combined topic and technique rebuttal. — 1 = topic rebuttal (the facts corrected directly), 2 = technique rebuttal (rhetorical tactics exposed), 3 = combined topic and technique rebuttal."
+      "description": "Refutation Strategy Type — What the rebuttal attacks.\n1 - Topic rebuttal / factual debunking (correcting facts directly)\n2 - Technique rebuttal (exposing rhetorical tactics/fallacies)\n3 - Combined topic and technique rebuttal — 1 = topic rebuttal (the facts corrected directly), 2 = technique rebuttal (rhetorical tactics exposed), 3 = combined topic and technique rebuttal."
      },
      "Correction_Structure_Steps": {
       "type": [
@@ -1629,7 +1647,7 @@
        "type": "string"
       },
       "title": "Four-Step Structure Compliance",
-      "description": "Four-Step Structure Compliance — Subset of the 4 debunking steps present: [\"fact_first_statement\", \"salience_warning_pre_exposure\", \"misinformation_specification_and_flaw_explanation\", \"alternative_causal_explanation\"]. — A list-valued field: mark a passage that supports the listed values - the debunking steps that are present, e.g. ['fact_first_statement', 'alternative_causal_explanation']."
+      "description": "Four-Step Structure Compliance — Which of the four debunking steps are present (choose all).\nfact_first_statement - Fact lead: state the truth first\nsalience_warning_pre_exposure - Warning before the misconception is repeated\nmisinformation_specification_and_flaw_explanation - Name the falsehood and explain its flaw\nalternative_causal_explanation - Give an alternative explanation — A list-valued field: mark a passage that supports the listed values - the debunking steps that are present, e.g. ['fact_first_statement', 'alternative_causal_explanation']."
      },
      "Alternative_Causal_Explanation_Present": {
       "type": [
@@ -1642,7 +1660,7 @@
        null
       ],
       "title": "Alternative Causal Explanation Present",
-      "description": "Alternative Causal Explanation Present — 1=Explicit alternative causal model provided, 0=Simple retraction/negation only, null=Unclear. — 1 = an explicit alternative causal model was provided, 0 = a simple retraction/negation only, null = unclear."
+      "description": "Alternative Causal Explanation Present — Does the correction explain what really happened?\n0 - Simple retraction/negation only: 'that is false' alone\n1 - Explicit alternative causal model provided — 1 = an explicit alternative causal model was provided, 0 = a simple retraction/negation only, null = unclear."
      },
      "Narrative_Format": {
       "type": [
@@ -1656,7 +1674,7 @@
        null
       ],
       "title": "Correction Format",
-      "description": "Correction Format — 1=Narrative correction (story/case-based), 2=Non-narrative correction (factual/list-based), 3=Visual/infographic. — 1 = narrative (story/case-based) correction, 2 = non-narrative (factual/list-based), 3 = visual/infographic."
+      "description": "Correction Format — Form of the correction.\n1 - Narrative correction (story/case-based)\n2 - Non-narrative correction (factual/list-based)\n3 - Visual/infographic — 1 = narrative (story/case-based) correction, 2 = non-narrative (factual/list-based), 3 = visual/infographic."
      },
      "Correction_Source": {
       "type": [
@@ -1674,7 +1692,7 @@
        null
       ],
       "title": "Source of Debunking",
-      "description": "Source of Debunking — 1=Professional independent fact-checker, 2=Government/public-health institution, 3=Peer/social correction (user comment), 4=Algorithmic/ platform system message, 5=Anonymous/unattributed source, 6=Trusted messenger (e.g. local health worker), 7=Other. — 1 = professional independent fact-checker, 2 = government/public-health institution, 3 = peer/social correction, 4 = algorithmic/platform system message, 5 = anonymous/unattributed source, 6 = trusted messenger, 7 = other. Mark the sentence that names who delivered the correction."
+      "description": "Source of Debunking — Who delivers the debunk.\n1 - Professional independent fact-checker\n2 - Government/public-health institution\n3 - Peer/social correction (user comment)\n4 - Algorithmic/ platform system message\n5 - Anonymous/unattributed source\n6 - Trusted messenger (e.g. local health worker)\n7 - Other: say who — 1 = professional independent fact-checker, 2 = government/public-health institution, 3 = peer/social correction, 4 = algorithmic/platform system message, 5 = anonymous/unattributed source, 6 = trusted messenger, 7 = other. Mark the sentence that names who delivered the correction."
      },
      "Timing_Relative_to_Misinformation": {
       "type": [
@@ -1688,7 +1706,7 @@
        null
       ],
       "title": "Timing of Correction",
-      "description": "Timing of Correction — 1=Immediate correction (same exposure instance), 2=Delayed correction (subsequent session/turn), 3=Pre-exposure rebuttal. — 1 = immediate correction (the same exposure instance), 2 = delayed correction (a later session or turn), 3 = pre-exposure rebuttal."
+      "description": "Timing of Correction — When the correction arrives.\n1 - Immediate correction (same exposure instance)\n2 - Delayed correction (subsequent session/turn)\n3 - Pre-exposure rebuttal: before the misinformation — 1 = immediate correction (the same exposure instance), 2 = delayed correction (a later session or turn), 3 = pre-exposure rebuttal."
      },
      "Misinformation_Continued_Influence_Assessed": {
       "type": [
@@ -1701,7 +1719,7 @@
        null
       ],
       "title": "Continued Influence Effect (CIE) Measured",
-      "description": "Continued Influence Effect (CIE) Measured — 1=Yes (open-ended inferential reasoning/scenario comprehension), 0=No (isolated item belief/accuracy rating only). — 1 = yes - the design assessed continued influence with open-ended inferential reasoning or scenario comprehension, 0 = no - only an isolated belief or accuracy item was measured."
+      "description": "Continued Influence Effect (CIE) Measured — Is the continued influence effect measured?\n0 - No (isolated item belief/accuracy rating only)\n1 - Yes (open-ended inferential reasoning/scenario comprehension) — 1 = yes - the design assessed continued influence with open-ended inferential reasoning or scenario comprehension, 0 = no - only an isolated belief or accuracy item was measured."
      },
      "Repeated_Correction": {
       "type": [
@@ -1714,7 +1732,7 @@
        null
       ],
       "title": "Repeated Correction",
-      "description": "Repeated Correction — 1=Yes (same correction delivered more than once), 0=No, null=Unclear. — 1 = the same correction was delivered more than once, 0 = no, null = unclear."
+      "description": "Repeated Correction — Is the correction repeated?\n0 - No\n1 - Yes (same correction delivered more than once) — 1 = the same correction was delivered more than once, 0 = no, null = unclear."
      },
      "Threat_to_Worldview": {
       "type": [
@@ -1727,7 +1745,7 @@
        null
       ],
       "title": "Identities/Worldviews Threat",
-      "description": "Identities/Worldviews Threat — 1=Yes (correction challenges a salient identity/worldview), 0=No, null=Unclear. — 1 = the correction challenges a salient identity or worldview, 0 = no, null = unclear."
+      "description": "Identities/Worldviews Threat — Does the correction threaten an identity?\n0 - No\n1 - Yes (correction challenges a salient identity/worldview) — 1 = the correction challenges a salient identity or worldview, 0 = no, null = unclear."
      },
      "Crowd_Mechanism": {
       "type": [
@@ -1744,7 +1762,7 @@
        null
       ],
       "title": "Crowd Mechanism",
-      "description": "Crowd Mechanism — 1=Community notes/context annotations, 2=Peer comment correction, 3=Collective intelligence/judgment platform, 4=Crowd flagging/reporting, 5=Collective evaluation task, 6=Other. — 1 = community notes/context annotations, 2 = peer comment correction, 3 = collective intelligence/judgment platform, 4 = crowd flagging/reporting, 5 = collective evaluation task, 6 = other."
+      "description": "Crowd Mechanism — How the crowd corrects.\n1 - Community notes/context annotations\n2 - Peer comment correction\n3 - Collective intelligence/judgment platform\n4 - Crowd flagging/reporting\n5 - Collective evaluation task\n6 - Other: say which — 1 = community notes/context annotations, 2 = peer comment correction, 3 = collective intelligence/judgment platform, 4 = crowd flagging/reporting, 5 = collective evaluation task, 6 = other."
      },
      "Visibility": {
       "type": [
@@ -1758,7 +1776,7 @@
        null
       ],
       "title": "Correction Visibility",
-      "description": "Correction Visibility — 1=Visible to all users, 2=Visible only to a subgroup, 3=Collapsed/behind a click, null=Unclear. — 1 = visible to all users, 2 = visible only to a subgroup, 3 = collapsed/behind a click, null = unclear."
+      "description": "Correction Visibility — Who can see the correction.\n1 - Visible to all users\n2 - Visible only to a subgroup\n3 - Collapsed/behind a click — 1 = visible to all users, 2 = visible only to a subgroup, 3 = collapsed/behind a click, null = unclear."
      },
      "Primary_Outcome": {
       "type": [
@@ -1774,7 +1792,7 @@
        null
       ],
       "title": "Primary Outcome",
-      "description": "Primary Outcome — 1=Belief accuracy, 2=Sharing/engagement, 3=Correction adoption, 4=Discernment, 5=Multiple. — 1 = belief accuracy, 2 = sharing/engagement, 3 = correction adoption, 4 = discernment, 5 = multiple."
+      "description": "Primary Outcome — The community platform's primary outcome.\n1 - Belief accuracy\n2 - Sharing/engagement\n3 - Correction adoption\n4 - Discernment\n5 - Multiple — 1 = belief accuracy, 2 = sharing/engagement, 3 = correction adoption, 4 = discernment, 5 = multiple."
      },
      "Rating_System": {
       "type": [
@@ -1791,7 +1809,7 @@
        null
       ],
       "title": "Credibility System",
-      "description": "Credibility System — 1=Continuous journalistic index (e.g. NewsGuard 0-100), 2=Categorical/ color-coded badge (green trustworthy/red untrustworthy), 3=Binary trust seal/warning shield, 4=Crowdsourced trust metric, 5=The Trust Project transparency indicators, 6=Other. — 1 = continuous journalistic index (e.g. NewsGuard 0-100), 2 = categorical/colour-coded badge, 3 = binary trust seal or warning shield, 4 = crowdsourced trust metric, 5 = The Trust Project transparency indicators, 6 = other."
+      "description": "Credibility System — The credibility rating shown.\n1 - Continuous journalistic index (e.g. NewsGuard 0-100)\n2 - Categorical/ color-coded badge (green trustworthy/red untrustworthy)\n3 - Binary trust seal/warning shield\n4 - Crowdsourced trust metric\n5 - The Trust Project transparency indicators\n6 - Other: say which — 1 = continuous journalistic index (e.g. NewsGuard 0-100), 2 = categorical/colour-coded badge, 3 = binary trust seal or warning shield, 4 = crowdsourced trust metric, 5 = The Trust Project transparency indicators, 6 = other."
      },
      "Unit_of_Evaluation": {
       "type": [
@@ -1805,7 +1823,7 @@
        null
       ],
       "title": "Evaluated Unit",
-      "description": "Evaluated Unit — 1=Domain/news-outlet level, 2=Specific publication channel/page, 3=Individual author/journalist. — 1 = domain/news-outlet level, 2 = a specific publication channel or page, 3 = individual author/journalist."
+      "description": "Evaluated Unit — What the rating evaluates.\n1 - Domain/news-outlet level\n2 - Specific publication channel/page\n3 - Individual author/journalist — 1 = domain/news-outlet level, 2 = a specific publication channel or page, 3 = individual author/journalist."
      },
      "Interface_Integration_Method": {
       "type": [
@@ -1821,7 +1839,7 @@
        null
       ],
       "title": "Interface Integration Method",
-      "description": "Interface Integration Method — 1=Browser extension/add-on in natural browsing, 2=In-feed badge beside the headline, 3=Search-engine results page snippet label, 4=Survey experimental card overlay, 5=Other. — 1 = browser extension/add-on in natural browsing, 2 = in-feed badge beside the headline, 3 = search-engine results snippet label, 4 = survey experimental card overlay, 5 = other."
+      "description": "Interface Integration Method — Where the label appears.\n1 - Browser extension/add-on in natural browsing\n2 - In-feed badge beside the headline\n3 - Search-engine results page snippet label\n4 - Survey experimental card overlay\n5 - Other: say where — 1 = browser extension/add-on in natural browsing, 2 = in-feed badge beside the headline, 3 = search-engine results snippet label, 4 = survey experimental card overlay, 5 = other."
      },
      "Metric_Transparency_Degree": {
       "type": [
@@ -1834,7 +1852,7 @@
        null
       ],
       "title": "Information Detail Provided",
-      "description": "Information Detail Provided — 1=Simple badge/score only, 2=Expandable nutrition label with specific criteria (transparency, corrections, ownership). — 1 = a simple badge/score only, 2 = an expandable label with specific criteria (transparency, corrections, ownership)."
+      "description": "Information Detail Provided — How much the rating explains.\n1 - Simple badge/score only: no criteria shown\n2 - Expandable nutrition label with specific criteria (transparency, corrections, ownership) — 1 = a simple badge/score only, 2 = an expandable label with specific criteria (transparency, corrections, ownership)."
      },
      "Information_Diet_Quality_Assessed": {
       "type": [
@@ -1847,7 +1865,7 @@
        null
       ],
       "title": "Information Diet Quality Assessed",
-      "description": "Information Diet Quality Assessed — 1=Yes (tracked domain visits/exposure quality via digital trace), 0=No (isolated headline evaluation only). — 1 = yes - the design tracked domain visits or exposure quality via a digital trace, 0 = no - an isolated headline evaluation only."
+      "description": "Information Diet Quality Assessed — Is the quality of the information diet tracked?\n0 - No (isolated headline evaluation only)\n1 - Yes (tracked domain visits/exposure quality via digital trace) — 1 = yes - the design tracked domain visits or exposure quality via a digital trace, 0 = no - an isolated headline evaluation only."
      },
      "Label_Provider": {
       "type": [
@@ -1863,7 +1881,7 @@
        null
       ],
       "title": "Label Provider",
-      "description": "Label Provider — 1=Independent rating org (NewsGuard/Trust Project), 2=Platform, 3=Researchers, 4=Crowd, 5=Other. — 1 = an independent rating organisation (NewsGuard/Trust Project), 2 = a platform, 3 = the researchers, 4 = a crowd, 5 = other."
+      "description": "Label Provider — Who produces the label.\n1 - Independent rating org (NewsGuard/Trust Project)\n2 - Platform\n3 - Researchers\n4 - Crowd\n5 - Other: say who — 1 = an independent rating organisation (NewsGuard/Trust Project), 2 = a platform, 3 = the researchers, 4 = a crowd, 5 = other."
      },
      "Label_Type": {
       "type": [
@@ -1877,7 +1895,7 @@
        null
       ],
       "title": "Label Type",
-      "description": "Label Type — 1=General warning label (content may be disputed/inaccurate), 2=Specific fact-checking label (fact-checker attribution + rating), 3=Contextual information label (background without rating). — 1 = general warning label, 2 = specific fact-checking label (fact-checker attribution plus a rating), 3 = contextual information label without a rating."
+      "description": "Label Type — The label attached to content.\n1 - General warning label (content may be disputed/inaccurate)\n2 - Specific fact-checking label (fact-checker attribution + rating)\n3 - Contextual information label (background without rating) — 1 = general warning label, 2 = specific fact-checking label (fact-checker attribution plus a rating), 3 = contextual information label without a rating."
      },
      "Rating_Granularity": {
       "type": [
@@ -1891,7 +1909,7 @@
        null
       ],
       "title": "Veracity Rating Granularity",
-      "description": "Veracity Rating Granularity — 1=Binary (\"False\"/\"Disputed\"), 2=Graded/multi-level (e.g. False, Partly False, Altered, Missing Context), 3=Numeric scale. — 1 = binary ('False'/'Disputed'), 2 = graded/multi-level (e.g. False, Partly False, Altered, Missing Context), 3 = a numeric scale."
+      "description": "Veracity Rating Granularity — How fine the veracity rating is.\n1 - Binary ('False'/'Disputed')\n2 - Graded/multi-level (e.g. False, Partly False, Altered, Missing Context)\n3 - Numeric scale — 1 = binary ('False'/'Disputed'), 2 = graded/multi-level (e.g. False, Partly False, Altered, Missing Context), 3 = a numeric scale."
      },
      "Display_Timing_and_Salience": {
       "type": [
@@ -1905,7 +1923,7 @@
        null
       ],
       "title": "Display Mode",
-      "description": "Display Mode — 1=In-line tag below/above headline, 2=Interstitial warning/obscuring overlay (click-through), 3=Post-interaction warning (after share click). — 1 = an in-line tag below/above the headline, 2 = an interstitial warning or obscuring overlay, 3 = a post-interaction warning after the share click."
+      "description": "Display Mode — How the label is shown.\n1 - In-line tag below/above headline\n2 - Interstitial warning/obscuring overlay (click-through)\n3 - Post-interaction warning (after share click) — 1 = an in-line tag below/above the headline, 2 = an interstitial warning or obscuring overlay, 3 = a post-interaction warning after the share click."
      },
      "Fact_Checker_Identity_Visible": {
       "type": [
@@ -1919,7 +1937,7 @@
        null
       ],
       "title": "Fact-Checking Source Disclosed",
-      "description": "Fact-Checking Source Disclosed — 1=Named independent fact-checker (PolitiFact, Snopes), 2=Platform message (\"Independent fact-checkers\"), 3=Unspecified source. — 1 = a named independent fact-checker, 2 = a platform message ('Independent fact-checkers'), 3 = an unspecified source."
+      "description": "Fact-Checking Source Disclosed — Is the fact-checker named?\n1 - Named independent fact-checker (PolitiFact, Snopes)\n2 - Platform message ('Independent fact-checkers')\n3 - Unspecified source — 1 = a named independent fact-checker, 2 = a platform message ('Independent fact-checkers'), 3 = an unspecified source."
      },
      "Implied_Truth_Effect_Tested": {
       "type": [
@@ -1932,7 +1950,7 @@
        null
       ],
       "title": "Implied Truth Effect Tested",
-      "description": "Implied Truth Effect Tested — 1=Yes (tested whether unlabelled false headlines gained spurious accuracy), 0=No (only labelled vs control). — 1 = yes - the design tested whether unlabelled false headlines gained spurious accuracy, 0 = no - only labelled vs control."
+      "description": "Implied Truth Effect Tested — Is the implied-truth effect tested?\n0 - No (only labelled vs control)\n1 - Yes (tested whether unlabelled false headlines gained spurious accuracy) — 1 = yes - the design tested whether unlabelled false headlines gained spurious accuracy, 0 = no - only labelled vs control."
      },
      "Primary_Outcome_Variable": {
       "type": [
@@ -1947,7 +1965,7 @@
        null
       ],
       "title": "Primary Evaluated Outcome",
-      "description": "Primary Evaluated Outcome — 1=Accuracy/veracity judgments, 2=Sharing intentions/click-to-share, 3=Belief in underlying claim, 4=Both accuracy and sharing. — 1 = accuracy/veracity judgments, 2 = sharing intentions / click-to-share, 3 = belief in the underlying claim, 4 = both accuracy and sharing."
+      "description": "Primary Evaluated Outcome — What the label study measures.\n1 - Accuracy/veracity judgments\n2 - Sharing intentions/click-to-share\n3 - Belief in underlying claim\n4 - Both accuracy and sharing — 1 = accuracy/veracity judgments, 2 = sharing intentions / click-to-share, 3 = belief in the underlying claim, 4 = both accuracy and sharing."
      },
      "Audience": {
       "type": [
@@ -1962,7 +1980,7 @@
        null
       ],
       "title": "Label Audience",
-      "description": "Label Audience — 1=General users, 2=Targeted at sharers, 3=Targeted at consumers, 4=Both. — 1 = general users, 2 = targeted at sharers, 3 = targeted at consumers, 4 = both."
+      "description": "Label Audience — Who the label targets.\n1 - General users\n2 - Targeted at sharers\n3 - Targeted at consumers\n4 - Both — 1 = general users, 2 = targeted at sharers, 3 = targeted at consumers, 4 = both."
      },
      "Prompt_Mechanism": {
       "type": [
@@ -1978,7 +1996,7 @@
        null
       ],
       "title": "Prompt Mechanism",
-      "description": "Prompt Mechanism — 1=Direct headline accuracy evaluation (rate veracity of a single neutral/unrelated headline), 2=Explicit prime/reminder (text prompt reminding user accuracy matters), 3=Educational video/multimedia prime on the value of accurate information, 4=Passive accuracy salience banner/header, 5=Other prompt format. — 1 = direct headline accuracy evaluation, 2 = an explicit prime/reminder, 3 = an educational video/multimedia prime, 4 = a passive accuracy-salience banner/header, 5 = other prompt format."
+      "description": "Prompt Mechanism — How accuracy is prompted.\n1 - Direct headline accuracy evaluation (rate veracity of a single neutral/unrelated headline)\n2 - Explicit prime/reminder (text prompt reminding user accuracy matters)\n3 - Educational video/multimedia prime on the value of accurate information\n4 - Passive accuracy salience banner/header\n5 - Other prompt format: say which — 1 = direct headline accuracy evaluation, 2 = an explicit prime/reminder, 3 = an educational video/multimedia prime, 4 = a passive accuracy-salience banner/header, 5 = other prompt format."
      },
      "Evaluation_Item_Veracity": {
       "type": [
@@ -1993,7 +2011,7 @@
        null
       ],
       "title": "Veracity of Prompt Item",
-      "description": "Veracity of Prompt Item — 1=True, 2=False, 3=Neutral/non-political, 4=Both true and false shown, null=Not applicable. — 1 = true, 2 = false, 3 = neutral/non-political, 4 = both true and false shown, null = not applicable."
+      "description": "Veracity of Prompt Item — Veracity of the prompt item.\n1 - True\n2 - False\n3 - Neutral/non-political\n4 - Both true and false shown — 1 = true, 2 = false, 3 = neutral/non-political, 4 = both true and false shown, null = not applicable."
      },
      "Evaluation_Item_Political_Concordance": {
       "type": [
@@ -2007,7 +2025,7 @@
        null
       ],
       "title": "Political Concordance of Prompt Headline",
-      "description": "Political Concordance of Prompt Headline — 1=Politically concordant, 2=Politically discordant, 3=Politically neutral/apolitical, null=Not applicable. — 1 = politically concordant, 2 = politically discordant, 3 = politically neutral/apolitical, null = not applicable."
+      "description": "Political Concordance of Prompt Headline — Political slant of the prompt headline.\n1 - Politically concordant: matches the reader\n2 - Politically discordant: opposes the reader\n3 - Politically neutral/apolitical — 1 = politically concordant, 2 = politically discordant, 3 = politically neutral/apolitical, null = not applicable."
      },
      "Prompt_Timing": {
       "type": [
@@ -2021,7 +2039,7 @@
        null
       ],
       "title": "Timing of Prompt",
-      "description": "Timing of Prompt — 1=Prior to feed browsing task, 2=In-line during feed browsing (periodically), 3=At immediate point of sharing decision. — 1 = before the feed-browsing task, 2 = in-line during feed browsing, 3 = at the immediate point of the sharing decision."
+      "description": "Timing of Prompt — When the prompt appears.\n1 - Prior to feed browsing task\n2 - In-line during feed browsing (periodically)\n3 - At immediate point of sharing decision — 1 = before the feed-browsing task, 2 = in-line during feed browsing, 3 = at the immediate point of the sharing decision."
      },
      "Delivery_Context": {
       "type": [
@@ -2035,7 +2053,7 @@
        null
       ],
       "title": "Delivery Context",
-      "description": "Delivery Context — 1=Survey/lab simulation (headline-discernment paradigm), 2=Social media platform direct message (field experiment, e.g. Twitter DM), 3=Platform public feed/interstitial. — 1 = a survey/lab simulation (headline-discernment paradigm), 2 = a social-media platform direct message (field experiment), 3 = a platform public feed or interstitial."
+      "description": "Delivery Context — Where the prompt is delivered.\n1 - Survey/lab simulation (headline-discernment paradigm)\n2 - Social media platform direct message (field experiment, e.g. Twitter DM)\n3 - Platform public feed/interstitial — 1 = a survey/lab simulation (headline-discernment paradigm), 2 = a social-media platform direct message (field experiment), 3 = a platform public feed or interstitial."
      },
      "Number_of_Prompts": {
       "type": [
@@ -2070,7 +2088,7 @@
        null
       ],
       "title": "Primary Discernment Metric",
-      "description": "Primary Discernment Metric — 1=Sharing discernment (Sharing True minus Sharing False), 2=Accuracy discernment (Belief True minus Belief False), 3=Raw false-sharing reduction only, 4=Quality score of shared domains (digital trace data). — 1 = sharing discernment (sharing true minus sharing false), 2 = accuracy discernment (belief true minus belief false), 3 = raw false-sharing reduction only, 4 = quality score of the shared domains (digital-trace data)."
+      "description": "Primary Discernment Metric — The headline discernment measure.\n1 - Sharing discernment (Sharing True minus Sharing False)\n2 - Accuracy discernment (Belief True minus Belief False)\n3 - Raw false-sharing reduction only\n4 - Quality score of shared domains (digital trace data) — 1 = sharing discernment (sharing true minus sharing false), 2 = accuracy discernment (belief true minus belief false), 3 = raw false-sharing reduction only, 4 = quality score of the shared domains (digital-trace data)."
      },
      "Friction_Mechanism": {
       "type": [
@@ -2087,7 +2105,7 @@
        null
       ],
       "title": "Friction Mechanism",
-      "description": "Friction Mechanism — 1=Read-before-sharing prompt (open/read article link), 2=Pause-and-think reflection prompt, 3=Second-step confirmation modal (extra click), 4=Cognitive justification requirement (write why true/false), 5=Time delay constraint (mandatory wait timer), 6=Other. — 1 = read-before-sharing prompt, 2 = pause-and-think reflection prompt, 3 = second-step confirmation modal, 4 = cognitive justification requirement, 5 = time delay constraint, 6 = other."
+      "description": "Friction Mechanism — The friction added.\n1 - Read-before-sharing prompt (open/read article link)\n2 - Pause-and-think reflection prompt\n3 - Second-step confirmation modal (extra click)\n4 - Cognitive justification requirement (write why true/false)\n5 - Time delay constraint (mandatory wait timer)\n6 - Other: say which — 1 = read-before-sharing prompt, 2 = pause-and-think reflection prompt, 3 = second-step confirmation modal, 4 = cognitive justification requirement, 5 = time delay constraint, 6 = other."
      },
      "Friction_Modality": {
       "type": [
@@ -2101,7 +2119,7 @@
        null
       ],
       "title": "Modal Interface Type",
-      "description": "Modal Interface Type — 1=Non-blocking warning/banner, 2=Blocking pop-up modal requiring user input, 3=Hard delay timer. — 1 = non-blocking warning/banner, 2 = a blocking pop-up modal requiring user input, 3 = a hard delay timer."
+      "description": "Modal Interface Type — How blocking the friction is.\n1 - Non-blocking warning/banner\n2 - Blocking pop-up modal requiring user input\n3 - Hard delay timer — 1 = non-blocking warning/banner, 2 = a blocking pop-up modal requiring user input, 3 = a hard delay timer."
      },
      "Target_Action": {
       "type": [
@@ -2116,7 +2134,7 @@
        null
       ],
       "title": "Action Subject to Friction",
-      "description": "Action Subject to Friction — 1=Share/Retweet action, 2=Post creation/submission, 3=External link navigation, 4=Like/Upvote. — 1 = share/retweet action, 2 = post creation/submission, 3 = external link navigation, 4 = like/upvote."
+      "description": "Action Subject to Friction — Which action is slowed.\n1 - Share/Retweet action\n2 - Post creation/submission\n3 - External link navigation\n4 - Like/Upvote — 1 = share/retweet action, 2 = post creation/submission, 3 = external link navigation, 4 = like/upvote."
      },
      "Content_Targeting_Rule": {
       "type": [
@@ -2130,7 +2148,7 @@
        null
       ],
       "title": "Targeting Rule for Friction Trigger",
-      "description": "Targeting Rule for Friction Trigger — 1=Universal friction (all links/shares), 2=Unopened-link trigger only, 3=Suspect/flagged content trigger only. — 1 = universal friction (all links/shares), 2 = an unopened-link trigger only, 3 = a suspect/flagged-content trigger only."
+      "description": "Targeting Rule for Friction Trigger — Which content triggers the friction.\n1 - Universal friction (all links/shares)\n2 - Unopened-link trigger only\n3 - Suspect/flagged content trigger only — 1 = universal friction (all links/shares), 2 = an unopened-link trigger only, 3 = a suspect/flagged-content trigger only."
      },
      "Primary_Behavioral_Outcome": {
       "type": [
@@ -2145,7 +2163,7 @@
        null
       ],
       "title": "Primary Outcome Metric",
-      "description": "Primary Outcome Metric — 1=Sharing intention (self-report), 2=Observed platform sharing (digital trace), 3=Link click-through/reading rate, 4=Sharing discernment (true vs. false sharing-rate delta). — 1 = sharing intention (self-report), 2 = observed platform sharing (digital trace), 3 = link click-through/reading rate, 4 = sharing discernment (the true vs false sharing-rate delta)."
+      "description": "Primary Outcome Metric — What the friction study measures.\n1 - Sharing intention (self-report)\n2 - Observed platform sharing (digital trace)\n3 - Link click-through/reading rate\n4 - Sharing discernment (true vs. false sharing-rate delta) — 1 = sharing intention (self-report), 2 = observed platform sharing (digital trace), 3 = link click-through/reading rate, 4 = sharing discernment (the true vs false sharing-rate delta)."
      },
      "Friction_Disclosed": {
       "type": [
@@ -2158,7 +2176,7 @@
        null
       ],
       "title": "Friction Disclosed to User",
-      "description": "Friction Disclosed to User — 1=Yes (rationale shown), 0=No (silent friction), null=Unclear. — 1 = yes - the rationale was shown, 0 = silent friction, null = unclear."
+      "description": "Friction Disclosed to User — Is the friction explained to the user?\n0 - No (silent friction)\n1 - Yes (rationale shown) — 1 = yes - the rationale was shown, 0 = silent friction, null = unclear."
      },
      "Norm_Type": {
       "type": [
@@ -2173,7 +2191,7 @@
        null
       ],
       "title": "Social Norm Type",
-      "description": "Social Norm Type — 1=Descriptive norm (what most people do), 2=Injunctive norm (what is approved/disapproved), 3=Dynamic norm (trending change in peer behaviour), 4=Combined descriptive and injunctive. — 1 = descriptive norm (what most people do), 2 = injunctive norm (what is approved/disapproved), 3 = dynamic norm (a trending change in peer behaviour), 4 = combined descriptive and injunctive."
+      "description": "Social Norm Type — The norm conveyed.\n1 - Descriptive norm (what most people do)\n2 - Injunctive norm (what is approved/disapproved)\n3 - Dynamic norm (trending change in peer behaviour)\n4 - Combined descriptive and injunctive — 1 = descriptive norm (what most people do), 2 = injunctive norm (what is approved/disapproved), 3 = dynamic norm (a trending change in peer behaviour), 4 = combined descriptive and injunctive."
      },
      "Norm_Framing": {
       "type": [
@@ -2186,7 +2204,7 @@
        null
       ],
       "title": "Normative Framing",
-      "description": "Normative Framing — 1=Positive/truth-promoting framing, 2=Negative/misinformation-discouraging framing. — 1 = positive/truth-promoting framing, 2 = negative/misinformation-discouraging framing."
+      "description": "Normative Framing — Valence of the norm message.\n1 - Positive/truth-promoting framing\n2 - Negative/misinformation-discouraging framing — 1 = positive/truth-promoting framing, 2 = negative/misinformation-discouraging framing."
      },
      "Reference_Group": {
       "type": [
@@ -2202,7 +2220,7 @@
        null
       ],
       "title": "Reference Group Specified",
-      "description": "Reference Group Specified — 1=Broad platform peer group, 2=National/fellow-citizen group, 3=Ideological/in-group peers, 4=Unspecified/generic social consensus, 5=Local community. — 1 = a broad platform peer group, 2 = a national/fellow-citizen group, 3 = ideological in-group peers, 4 = unspecified/generic social consensus, 5 = a local community."
+      "description": "Reference Group Specified — The group the norm references.\n1 - Broad platform peer group\n2 - National/fellow-citizen group\n3 - Ideological/in-group peers\n4 - Unspecified/generic social consensus\n5 - Local community — 1 = a broad platform peer group, 2 = a national/fellow-citizen group, 3 = ideological in-group peers, 4 = unspecified/generic social consensus, 5 = a local community."
      },
      "Delivery_Format": {
       "type": [
@@ -2217,7 +2235,7 @@
        null
       ],
       "title": "Presentation Format",
-      "description": "Presentation Format — 1=Statistical normative statement/banner, 2=Simulated social counter/ upvote ratio, 3=Peer comment feedback prompt, 4=Interactive norm elicitation task. — 1 = a statistical normative statement/banner, 2 = a simulated social counter or upvote ratio, 3 = a peer comment feedback prompt, 4 = an interactive norm elicitation task."
+      "description": "Presentation Format — How the norm is shown.\n1 - Statistical normative statement/banner\n2 - Simulated social counter/ upvote ratio\n3 - Peer comment feedback prompt\n4 - Interactive norm elicitation task — 1 = a statistical normative statement/banner, 2 = a simulated social counter or upvote ratio, 3 = a peer comment feedback prompt, 4 = an interactive norm elicitation task."
      },
      "Primary_Target_Variable": {
       "type": [
@@ -2232,7 +2250,7 @@
        null
       ],
       "title": "Primary Behavioral / Cognitive Outcome",
-      "description": "Primary Behavioral / Cognitive Outcome — 1=Sharing intentions, 2=Belief in misinformation, 3=Flagging/reporting suspicious content, 4=Discernment score. — 1 = sharing intentions, 2 = belief in misinformation, 3 = flagging/reporting suspicious content, 4 = a discernment score."
+      "description": "Primary Behavioral / Cognitive Outcome — The outcome the norm moves.\n1 - Sharing intentions\n2 - Belief in misinformation\n3 - Flagging/reporting suspicious content\n4 - Discernment score — 1 = sharing intentions, 2 = belief in misinformation, 3 = flagging/reporting suspicious content, 4 = a discernment score."
      },
      "Ingroup_Congruence": {
       "type": [
@@ -2246,7 +2264,7 @@
        null
       ],
       "title": "In-group Congruence of Norm Source",
-      "description": "In-group Congruence of Norm Source — 1=Ideological in-group source, 2=Out-group/general source, 3=Not applicable, null=Unclear. — 1 = an ideological in-group source, 2 = an out-group/general source, 3 = not applicable, null = unclear."
+      "description": "In-group Congruence of Norm Source — Is the norm source in-group?\n1 - Ideological in-group source\n2 - Out-group/general source\n3 - Not applicable — 1 = an ideological in-group source, 2 = an out-group/general source, 3 = not applicable, null = unclear."
      },
      "Exposure_Mechanism": {
       "type": [
@@ -2263,7 +2281,7 @@
        null
       ],
       "title": "Exposure Mechanism",
-      "description": "Exposure Mechanism — 1=Downranking/demotion in feed or search, 2=Removal/deletion of content, 3=Deplatforming/account removal, 4=Reduced distribution/reach, 5=Warning interruption before exposure, 6=Other. — 1 = downranking/demotion in feed or search, 2 = removal/deletion of content, 3 = deplatforming/account removal, 4 = reduced distribution/reach, 5 = a warning interruption before exposure, 6 = other."
+      "description": "Exposure Mechanism — How exposure is reduced.\n1 - Downranking/demotion in feed or search\n2 - Removal/deletion of content\n3 - Deplatforming/account removal\n4 - Reduced distribution/reach\n5 - Warning interruption before exposure\n6 - Other: say which — 1 = downranking/demotion in feed or search, 2 = removal/deletion of content, 3 = deplatforming/account removal, 4 = reduced distribution/reach, 5 = a warning interruption before exposure, 6 = other."
      },
      "Platform": {
       "type": [
@@ -2287,7 +2305,7 @@
        null
       ],
       "title": "Targeting Rule",
-      "description": "Targeting Rule — 1=Untrustworthy sources/domains, 2=False content items, 3=Engagement/reach threshold, 4=Universal exposure limit, 5=Other. — 1 = untrustworthy sources/domains, 2 = false content items, 3 = an engagement/reach threshold, 4 = a universal exposure limit, 5 = other."
+      "description": "Targeting Rule — What gets targeted.\n1 - Untrustworthy sources/domains\n2 - False content items\n3 - Engagement/reach threshold\n4 - Universal exposure limit\n5 - Other: say which — 1 = untrustworthy sources/domains, 2 = false content items, 3 = an engagement/reach threshold, 4 = a universal exposure limit, 5 = other."
      },
      "Assignment_Level": {
       "type": [
@@ -2303,7 +2321,7 @@
        null
       ],
       "title": "Assignment Level",
-      "description": "Assignment Level — 1=User-level randomization, 2=Cluster/geography randomization, 3=Platform-wide policy, 4=Natural experiment, 5=Other. — 1 = user-level randomization, 2 = cluster/geography randomization, 3 = a platform-wide policy, 4 = a natural experiment, 5 = other."
+      "description": "Assignment Level — How the reduction is assigned.\n1 - User-level randomization\n2 - Cluster/geography randomization\n3 - Platform-wide policy\n4 - Natural experiment\n5 - Other: say which — 1 = user-level randomization, 2 = cluster/geography randomization, 3 = a platform-wide policy, 4 = a natural experiment, 5 = other."
      },
      "Content_Harm_Level": {
       "type": [
@@ -2318,7 +2336,7 @@
        null
       ],
       "title": "Content Harm Level",
-      "description": "Content Harm Level — 1=Low-quality/untrustworthy, 2=False/misleading, 3=Harmful, 4=Mixed, null=Unclear. — 1 = low-quality/untrustworthy, 2 = false/misleading, 3 = harmful, 4 = mixed, null = unclear."
+      "description": "Content Harm Level — How harmful the targeted content is.\n1 - Low-quality/untrustworthy\n2 - False/misleading\n3 - Harmful\n4 - Mixed — 1 = low-quality/untrustworthy, 2 = false/misleading, 3 = harmful, 4 = mixed, null = unclear."
      },
      "Theory_Basis": {
       "type": [
@@ -2341,7 +2359,7 @@
        null
       ],
       "title": "Intervention Delivery",
-      "description": "Intervention Delivery — 1=Direct Instruction, 2=Interactive/Practice, 3=Game-based, 4=Other. — 1 = direct instruction, 2 = interactive/practice, 3 = game-based, 4 = other."
+      "description": "Intervention Delivery — How the intervention is taught.\n1 - Direct Instruction: told how\n2 - Interactive/Practice: learner practises\n3 - Game-based: learner plays\n4 - Other: say which — 1 = direct instruction, 2 = interactive/practice, 3 = game-based, 4 = other."
      },
      "Message_Timing": {
       "type": [
@@ -2356,7 +2374,7 @@
        null
       ],
       "title": "Message Timing",
-      "description": "Message Timing — 1=Pre-exposure/prebunking, 2=Concurrent, 3=Post-exposure/debunking, 4=Mixed. — 1 = pre-exposure/prebunking, 2 = concurrent, 3 = post-exposure/debunking, 4 = mixed."
+      "description": "Message Timing — When the message meets the misinformation.\n1 - Pre-exposure/prebunking: before it\n2 - Concurrent: at the same time\n3 - Post-exposure/debunking: after it\n4 - Mixed — 1 = pre-exposure/prebunking, 2 = concurrent, 3 = post-exposure/debunking, 4 = mixed."
      },
      "Correction_Scope": {
       "type": [
@@ -2371,7 +2389,7 @@
        null
       ],
       "title": "Correction Scope",
-      "description": "Correction Scope — 1=Specific claim, 2=Technique/generalizable, 3=General/abstract, 4=Other. — 1 = a specific claim, 2 = technique/generalizable, 3 = general/abstract, 4 = other."
+      "description": "Correction Scope — What the correction covers.\n1 - Specific claim: one claim\n2 - Technique/generalizable: a technique\n3 - General/abstract: the general problem\n4 - Other: say which — 1 = a specific claim, 2 = technique/generalizable, 3 = general/abstract, 4 = other."
      },
      "Intervention_Components": {
       "type": [
@@ -2383,7 +2401,7 @@
        "type": "string"
       },
       "title": "Intervention Components",
-      "description": "Intervention Components — Array of applicable strings: [\"Correction\", \"Warning\", \"Skills training\", \"Feedback\", \"Nudge\", \"Platform downranking/exposure reduction\", \"Community messaging\"]. — A list-valued field: mark a passage that supports the listed values - the components the intervention combined, e.g. ['Correction', 'Warning', 'Skills training']. Suggested values: Corrective information, Threat/forewarning, Refutation, Technique exposure, Narrative/storytelling, Discussion/interaction, Emotion induction/regulation, Source salience, Instruction, Nudge, Feedback, Community messaging, Platform/exposure reduction, Other. Any other value is accepted."
+      "description": "Intervention Components — Components the intervention combines (choose all).\nCorrective information: the facts put right\nThreat/forewarning: warned up front\nRefutation: the falsehood countered\nTechnique exposure: manipulation tactics shown\nNarrative/storytelling: told as a story\nDiscussion/interaction: talked through\nEmotion induction/regulation: feelings steered\nSource salience: who said it, made clear\nInstruction: explicit teaching\nNudge: a small prompt\nFeedback: a response to answers\nCommunity messaging: peer-delivered message\nPlatform/exposure reduction: reach cut\nOther: say which — A list-valued field: mark a passage that supports the listed values - the components the intervention combined, e.g. ['Correction', 'Warning', 'Skills training']. Suggested values: Corrective information, Threat/forewarning, Refutation, Technique exposure, Narrative/storytelling, Discussion/interaction, Emotion induction/regulation, Source salience, Instruction, Nudge, Feedback, Community messaging, Platform/exposure reduction, Other. Any other value is accepted."
      },
      "Source_Eval_Strategy": {
       "type": [
@@ -2406,7 +2424,7 @@
        null
       ],
       "title": "Assessment Format",
-      "description": "Assessment Format — 1=Quantitative rating scales, 2=Multiple-choice/forced-choice, 3=Open response/qualitative, 4=Mixed. — 1 = quantitative rating scales, 2 = multiple-choice/forced-choice, 3 = open response/qualitative, 4 = mixed."
+      "description": "Assessment Format — How source evaluation is measured.\n1 - Quantitative rating scales\n2 - Multiple-choice/forced-choice\n3 - Open response/qualitative\n4 - Mixed — 1 = quantitative rating scales, 2 = multiple-choice/forced-choice, 3 = open response/qualitative, 4 = mixed."
      },
      "DV_Metrics": {
       "type": [
@@ -2468,7 +2486,7 @@
        "type": "string"
       },
       "title": "DV Domains",
-      "description": "DV Domains — Controlled multi-label list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other.  The former levels echo_chamber, information_overload, social_norms, behavioral_choice and general_transfer were merged into \"other\" on 2026-09-17; confidence and affect were merged into \"other\", engagement_behavior into \"sharing_intention\", and belief_accuracy into \"credibility\" on 2026-09-19. — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain. Suggested values: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Any other value is accepted.",
+      "description": "DV Domains — The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
       "x-role": "dv_domain"
      },
      "score_types": {
@@ -2488,22 +2506,22 @@
         "signal_detection_auc",
         "signal_detection_d_prime",
         "signal_detection_c",
+        "signal_detection_other",
         "dichotomous_accuracy",
         "continuous_accuracy",
         "proportion",
         "proportion_difference",
         "behavioral_choice",
-        "other",
         "count",
         "single_item",
         "behavioral_intention",
         "change_score",
-        "signal_detection_other"
+        "other"
        ],
        "type": "string"
       },
       "title": "Score Types",
-      "description": "Score Types — Controlled multi-label list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score, signal_detection_other. — Controlled list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. Use separate_true / separate_false when the paper reports a score per stimulus veracity, and discernment_difference when the DV is the difference between them. The veracity component decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse. Suggested values: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score, signal_detection_other. Any other value is accepted.",
+      "description": "Score Types — How the score is computed (choose all).\nseparate_true - Separate true: true items scored alone\nseparate_false - Separate false: false items scored alone\nseparate_manipulative - Separate manipulative: manipulative items scored alone\nseparate_nonmanipulative - Separate non-manipulative: clean items scored alone\ndiscernment_difference - Discernment difference: true minus false\ncomposite - Composite: items pooled into one score\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As — Controlled list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. Use separate_true / separate_false when the paper reports a score per stimulus veracity, and discernment_difference when the DV is the difference between them. The veracity component decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse.",
       "x-role": "score_types"
      },
      "discernment_defined_as": {
@@ -2526,7 +2544,7 @@
        null
       ],
       "title": "DV Polarity",
-      "description": "DV Polarity — 1=higher score is better/protective, 0=higher score is worse, null=not applicable. — 1 = higher is better/protective, 0 = higher is worse, null = not applicable. Derive it per DV, never assume it: more discernment, more credibility for TRUE news, LESS sharing of FALSE news and more analytic processing are better (1). A rating where higher means more belief in or sharing of false information is 0. The polarity depends on the domain and on the stimulus veracity, so read dv_domain and score_types before answering.",
+      "description": "DV Polarity — Direction of a good score (per DV, never assumed).\n1 - higher score is better/protective: more discernment or accuracy\n0 - higher score is worse: more misinformation belief or sharing\n(empty = not applicable) — 1 = higher is better/protective, 0 = higher is worse, null = not applicable. Derive it per DV, never assume it: more discernment, more credibility for TRUE news, LESS sharing of FALSE news and more analytic processing are better (1). A rating where higher means more belief in or sharing of false information is 0. The polarity depends on the domain and on the stimulus veracity, so read dv_domain and score_types before answering.",
       "x-role": "polarity"
      },
      "scale_type": {
@@ -2545,7 +2563,7 @@
        null
       ],
       "title": "Scale Type",
-      "description": "Scale Type — 1=Limited Likert, 2=Slider/continuous, 3=Proportion/percentage, 4=Count, 5=Signal-detection index, 6=Dichotomous, 7=Other. — 1 = limited Likert, 2 = slider/continuous, 3 = proportion/percentage, 4 = count, 5 = signal-detection index, 6 = dichotomous, 7 = other.",
+      "description": "Scale Type — The response scale's form.\n1 - Limited Likert: fixed points (e.g. 1-7)\n2 - Slider/continuous: any value in a range\n3 - Proportion/percentage: 0-100 share\n4 - Count: a number of instances\n5 - Signal-detection index: d', AUC or c\n6 - Dichotomous: two values\n7 - Other: say which — 1 = limited Likert, 2 = slider/continuous, 3 = proportion/percentage, 4 = count, 5 = signal-detection index, 6 = dichotomous, 7 = other.",
       "x-role": "scale_type"
      },
      "scale_points": {
@@ -2554,7 +2572,7 @@
        "null"
       ],
       "title": "Scale Points",
-      "description": "Scale Points — Number of response scale points, if applicable. — The number of response-scale points the DV used (e.g. 7 for a 7-point Likert). Null when the DV is not a scale.",
+      "description": "Scale Points — Number of response scale points, if applicable. — The number of response-scale points the DV used (e.g. 7 for a 7-point Likert). Null when the DV is not a scale. Code only if scale_type is not_empty.",
       "x-role": "scale_points"
      },
      "scale_min": {
@@ -2563,7 +2581,7 @@
        "null"
       ],
       "title": "Scale Min",
-      "description": "Scale Min — Minimum possible score/value. — The minimum possible score or value of the DV.",
+      "description": "Scale Min — Minimum possible score/value. — The minimum possible score or value of the DV. Code only if scale_type is not_empty.",
       "x-role": "scale_min"
      },
      "scale_max": {
@@ -2572,7 +2590,7 @@
        "null"
       ],
       "title": "Scale Max",
-      "description": "Scale Max — Maximum possible score/value. — The maximum possible score or value of the DV.",
+      "description": "Scale Max — Maximum possible score/value. — The maximum possible score or value of the DV. Code only if scale_type is not_empty.",
       "x-role": "scale_max"
      },
      "comparison_label": {
@@ -2624,7 +2642,7 @@
        null
       ],
       "title": "Contrast Type",
-      "description": "Contrast Type — 1=Primary treatment vs no-treatment control, 2=Treatment vs active/placebo control, 3=Dose-response, 4=Within-person, 5=Factorial main effect, 6=Simple effect, 7=Other, 8=Misinformation vs no misinformation, 9=Informative message vs control, 10=Factorial interaction, 11=Omnibus model term, 12=Moderator main effect, 13=Non-intervention factor. — 1 = primary treatment vs no-treatment control, 2 = treatment vs active/placebo control, 3 = dose-response, 4 = within-person, 5 = factorial main effect, 6 = simple effect, 7 = other, 8 = misinformation vs no misinformation, 9 = informative message vs control, 10 = factorial interaction, 11 = omnibus model term (never eligible), 12 = moderator main effect, 13 = non-intervention factor.",
+      "description": "Contrast Type — Which two cells this contrast compares.\n1 - Primary treatment vs no-treatment control\n2 - Treatment vs active/placebo control\n3 - Dose-response: different doses compared\n4 - Within-person: the same people, pre vs post\n5 - Factorial main effect: one factor's average\n6 - Simple effect: one cell of a factorial\n7 - Other: describe it\n8 - Misinformation vs no misinformation\n9 - Informative message vs control\n10 - Factorial interaction: factors jointly\n11 - Omnibus model term: a whole-model test - never the eligible primary effect\n12 - Moderator main effect: a moderator's average\n13 - Non-intervention factor: a factor that is not the intervention, 8=Misinformation vs no misinformation, 9=Informative message vs control, 10=Factorial interaction, 11=Omnibus model term, 12=Moderator main effect, 13=Non-intervention factor. — 1 = primary treatment vs no-treatment control, 2 = treatment vs active/placebo control, 3 = dose-response, 4 = within-person, 5 = factorial main effect, 6 = simple effect, 7 = other, 8 = misinformation vs no misinformation, 9 = informative message vs control, 10 = factorial interaction, 11 = omnibus model term (never eligible), 12 = moderator main effect, 13 = non-intervention factor.",
       "x-role": "contrast_type"
      },
      "eligible_primary": {
@@ -2638,7 +2656,7 @@
        null
       ],
       "title": "Eligible Primary",
-      "description": "Eligible Primary — 1=eligible primary meta-analytic contrast (intervention vs no-inoculation control), 0=not primary, null=unclear. — 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible.",
+      "description": "Eligible Primary — Is this the contrast the meta-analysis pools?\n1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention\n0 - not primary: any other contrast — 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible.",
       "x-role": "eligible_primary"
      },
      "timepoint_1": {
@@ -2673,7 +2691,7 @@
        null
       ],
       "title": "Posttest Type",
-      "description": "Posttest Type — 1=Immediate, 2=Delayed, 3=Both, 4=Cross-sectional, 5=Other. — 1 = immediate, 2 = delayed, 3 = both, 4 = cross-sectional, 5 = other.",
+      "description": "Posttest Type — When the outcome is measured.\n1 - Immediate: right after the intervention\n2 - Delayed: at a follow-up\n3 - Both: immediate and delayed\n4 - Cross-sectional: one shot, no post\n5 - Other: say which — 1 = immediate, 2 = delayed, 3 = both, 4 = cross-sectional, 5 = other.",
       "x-role": "posttest_type"
      },
      "delay_weeks": {
@@ -2682,7 +2700,7 @@
        "null"
       ],
       "title": "Delay (weeks)",
-      "description": "Delay (weeks) — Numeric delay in weeks; null if only immediate effects are reported. — The numeric delay in weeks between the intervention and the measured outcome; null if only immediate effects are reported.",
+      "description": "Delay (weeks) — Numeric delay in weeks; null if only immediate effects are reported. — The numeric delay in weeks between the intervention and the measured outcome; null if only immediate effects are reported. Code only if posttest_type is not_equals 1.",
       "x-role": "delay_weeks"
      },
      "n1i_pre": {
@@ -3002,7 +3020,7 @@
        null
       ],
       "title": "p Censored",
-      "description": "p Censored — 1=reported as an inequality (e.g. p<.001), 0=exact value. — 1 = the p-value was reported as an inequality (e.g. p < .001), 0 = an exact value.",
+      "description": "p Censored — Is the p-value an inequality?\n0 - exact value\n1 - reported as an inequality (e.g. p<.001) — 1 = the p-value was reported as an inequality (e.g. p < .001), 0 = an exact value.",
       "x-role": "p_censored"
      },
      "eta2_p": {
@@ -3162,7 +3180,7 @@
        null
       ],
       "title": "Effect Size Type Reported",
-      "description": "Effect Size Type Reported — Which effect size the paper reported - d, g, eta2p, beta, odds_ratio, r, none. — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
+      "description": "Effect Size Type Reported — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
       "x-role": "effect_type_reported"
      },
      "effect_favors": {
