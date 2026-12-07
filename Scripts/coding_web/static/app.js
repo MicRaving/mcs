@@ -1802,6 +1802,47 @@
     $$("#form details.section").forEach(paintProgress);
   }
 
+  /* ---------------------------------------------------------- from the record
+     What the paper already told us is a short read-only list, not six inputs.
+     A value that is empty, or differs from the paper's screening metadata,
+     stays an ordinary field. */
+  const RECORD_FIELDS = ["Study_ID", "Authors", "Year", "Title", "DOI", "Publication"];
+  const PAPER_META = { Title: "name", Authors: "authors", Year: "year" };
+  const recordEditing = new WeakSet();   // records whose "Edit" link was used
+
+  function plainMeta(v) {
+    return String(v == null ? "" : v).replace(/\s+/g, " ").replace(/\.$/, "").trim().toLowerCase();
+  }
+
+  function matchesRecord(def, obj) {
+    if (!RECORD_FIELDS.includes(def.name) || isEmptyVal(obj[def.name])) return false;
+    const paper = state.byKey[state.key] || {};
+    const known = paper[PAPER_META[def.name]];
+    return known === undefined || known === null || known === ""
+      || plainMeta(known) === plainMeta(obj[def.name]);
+  }
+
+  function recordStrip(rec, fields) {
+    const box = el("div", "rec-strip");
+    const head = el("div", "rec-strip-head");
+    head.appendChild(el("span", null, "From the record"));
+    const edit = el("button", "linkish", "Edit");
+    edit.type = "button";
+    edit.addEventListener("click", () => { recordEditing.add(rec); renderForm(); });
+    head.appendChild(edit);
+    box.appendChild(head);
+    fields.forEach((f) => {
+      const row = el("div", "rec-item");
+      row.dataset.recField = f.name;
+      row.appendChild(el("span", "rec-k", f.label || f.name));
+      const v = rec[f.name];
+      const opt = (f.options || []).find((o) => String(o.value) === String(v));
+      row.appendChild(el("span", "rec-v", opt ? opt.label : String(v)));
+      box.appendChild(row);
+    });
+    return box;
+  }
+
   function renderForm() {
     const form = $("#form");
     const scroller = $(".pane.mid .pane-body");
@@ -1864,7 +1905,13 @@
       const { sec, body } = makeSection(g, g);
       forceSection(sec, q);
       setProgress(sec, fieldProgress(fields, current, q));
+      let known = [];
+      if (!q && !view.inter && !state.coderMode && !recordEditing.has(rec)) {
+        known = fields.filter((f) => matchesRecord(f, rec));
+        if (known.length) body.appendChild(recordStrip(rec, known));
+      }
       fields.forEach((f) => {
+        if (known.includes(f)) return;
         const def = view.inter && f.name === "Intervention_Type" ? interventionTypeField(f) : f;
         appendFieldRow(body, def, view.obj, fieldOpts(f));
       });
@@ -3529,6 +3576,11 @@
       if (!b) return;
       const lab = row.querySelector(":scope > .field-label");
       (lab || row).appendChild(b);
+    });
+    // the read-only "From the record" lines
+    $$("#form .rec-item[data-rec-field]").forEach((row) => {
+      const b = badge(row, row.dataset.recField, fieldLabelOf(row, row.dataset.recField));
+      if (b) row.appendChild(b);
     });
     // DV metric cells: left of the input
     $$("#form .dv-grid-input[data-field]").forEach((inp) => {
