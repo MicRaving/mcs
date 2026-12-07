@@ -888,7 +888,7 @@ def _csv_data_rows(path):
         return hit[1]
     n = -1
     try:
-        with open(path, encoding="utf-8-sig", newline="", errors="replace") as fh:
+        with CSVIO.open_text(path, newline="", errors="replace") as fh:
             for _row in csv.reader(fh):
                 n += 1
     except OSError:
@@ -972,7 +972,8 @@ def _dataset_preview(key, folder, var, uniform, artifact):
     any prepared CSV, then the harmonized wide table, then the raw source.
     Returns ``None`` when nothing is readable — the UI degrades gracefully."""
     cands = []
-    csvs = _dataset_paths(folder, glob.escape(key) + " - prepared*.csv")
+    csvs = [c for c in _dataset_paths(folder, glob.escape(key) + " - prepared*.csv")
+            if not is_route_copy(os.path.basename(c))]
     if artifact:
         preferred = os.path.join(folder, f"{key} - prepared {artifact}.csv")
         if os.path.isfile(S.ensure_local(preferred)):
@@ -981,7 +982,7 @@ def _dataset_preview(key, folder, var, uniform, artifact):
         if all(c != p for p, _ in cands):
             cands.append((c, "prepared"))
     harm = CSVIO.resolve(os.path.join(folder, f"{key} - harmonized.csv"))
-    if os.path.isfile(harm):
+    if os.path.isfile(S.ensure_local(harm)):
         cands.append((harm, "harmonized"))
     srcs = _rawvar_sources(folder, key)
     for ext_key, kind in (("csv", "csv"), ("sav", "sav"), ("dta", "dta"),
@@ -994,7 +995,7 @@ def _dataset_preview(key, folder, var, uniform, artifact):
         path = S.ensure_local(path)
         low = path.lower()
         try:
-            if low.endswith(".csv"):
+            if low.endswith((".csv", ".csv.gz")):
                 got = _preview_csv(path, kind, var, uniform)
             elif low.endswith((".sav", ".dta")):
                 got = _preview_spss(path, kind, var, uniform)
@@ -1009,6 +1010,23 @@ def _dataset_preview(key, folder, var, uniform, artifact):
     return None
 
 
+#: another coding route's twin ("<Key> - conditions - SB.csv"): reliability
+#: evidence, never this study's data
+_ROUTE_COPY = re.compile(r" - (SB|MM|DS)(?=[ .]|$)")
+#: our own metadata sidecars: tables ABOUT the data, not participant data
+_NOT_DATA = (" - variables", " - harmonized_variables", " - exclusions", " - conditions",
+             " - dv_direction", " - variable_assignments", " - repro_results",
+             " - retrieved_dvs", " - codebook")
+
+
+def is_route_copy(name):
+    return bool(_ROUTE_COPY.search(name or ""))
+
+
+def _is_data_file(base):
+    return not is_route_copy(base) and not any(t in base for t in _NOT_DATA)
+
+
 def _rawvar_sources(folder, key):
     out = {"csv": [], "sav": [], "dta": [], "rds": [], "xlsx": []}
     if S.online and S.store is not None:
@@ -1019,6 +1037,8 @@ def _rawvar_sources(folder, key):
     for e in entries:
         base = e["name"]
         low = base.lower()
+        if not _is_data_file(base):
+            continue
         if low.endswith(".csv"):
             out["csv"].append(base)
         elif low.endswith(".sav"):
@@ -1123,7 +1143,8 @@ def api_rawvar(key):
     names = [n for n in (var, uniform) if n]
     series = None
     # 1) prepared CSVs (prefer the requested artifact)
-    csvs = _dataset_paths(folder, glob.escape(key) + " - prepared*.csv")
+    csvs = [c for c in _dataset_paths(folder, glob.escape(key) + " - prepared*.csv")
+            if not is_route_copy(os.path.basename(c))]
     ordered = []
     if artifact:
         for c in csvs:
@@ -1395,6 +1416,15 @@ def _validate_rows(key, folder, va, rows, targets):
         label = r["original_variable"]
         role = r["role"].lower()
         is_na = role in va.NA_ROLES
+        if va.is_study_scope(r["item_scope"]):
+            # a decision about the whole study: it labels no variable
+            if r["item_scope"].startswith("S3:"):
+                spec = va._parse_kv(r["evidence"])
+                code = str(spec.get("code", "")).strip()
+                arm = str(spec.get("role", "")).strip().lower()
+                if not code or arm not in va.ARM_ROLES + (va.NOT_AN_ARM,):
+                    errors.append(f"group {code or '?'}: {arm!r} is not an arm role")
+            continue
         if va._is_split_row(r):
             if not _safe_member(folder, r["source_file"]):
                 errors.append(f"{label}: split source file {r['source_file']!r} is not a "
@@ -1429,8 +1459,9 @@ def _validate_rows(key, folder, va, rows, targets):
                             f"assignment is applied to {first} only")
         if not hits:
             if not (uv and role and not is_na):
-                warnings.append(f"{label}: no sidecar row uses this raw column and the row "
-                                "names no uniform_variable + role, so the dataset is unchanged")
+                warnings.append(f"{label}: no variable of the pooled data comes from this "
+                                "column and the answer gives it no name and kind, so the "
+                                "data is unchanged")
             continue
         cur = side[hits[0]]
         if r["status"] == "confirmed":
@@ -1503,6 +1534,35 @@ def _settle_backups(key, backups):
     return archived
 
 
+_FIELD_SLOT = {"dv_domain": "S5", "veracity": "S6", "timepoint": "S7", "dv_polarity": "S8"}
+
+
+def _keep_earlier_labels(key, folder, va, rows):
+    """``write_rows`` REPLACES the row of a raw key, so a second answer for the
+    same column (timing today, direction tomorrow) would drop the first from the
+    assignment file.  Carry the earlier labels of the same status over."""
+    saved = va.load(key, folder)
+    if saved.empty:
+        return rows
+    for row in rows:
+        if va.is_study_scope(row["item_scope"]) or va._is_split_row(row):
+            continue
+        same = [r for _, r in saved.iterrows()
+                if va._key_of_row(r) == va._key_of_row(row) and r["status"] == row["status"]
+                and not va._is_split_row(r)]
+        for old in same:
+            for f in va.LABEL_FIELDS:
+                if not row[f] and old[f]:
+                    row[f] = old[f]
+            if old["slot_fix"].startswith("na:"):
+                # a slot that now has a label is no longer "not applicable"
+                limit = row["slot_fix"][3:].split(",") if row["slot_fix"].startswith("na:") else []
+                limit += [s for s in old["slot_fix"][3:].split(",")
+                          if s not in limit and not any(row[f] for f, c in _FIELD_SLOT.items() if c == s)]
+                row["slot_fix"] = "na:" + ",".join(limit) if limit else ""
+    return rows
+
+
 def _write_and_apply(key, folder, va, out_rows, do_apply):
     """Upsert the rows, then (optionally) apply the file to the harmonized products.
 
@@ -1510,7 +1570,7 @@ def _write_and_apply(key, folder, va, out_rows, do_apply):
     step.  Serialised by ``_ASSIGN_LOCK``."""
     with _ASSIGN_LOCK, _assignment_env(va):
         try:
-            n_total = va.write_rows(key, folder, out_rows)
+            n_total = va.write_rows(key, folder, _keep_earlier_labels(key, folder, va, out_rows))
         except Exception as e:  # noqa: BLE001
             return None, [], [], f"write_rows failed: {e!r}"
         from routes_coverage import invalidate_study  # noqa: PLC0415  (circular at import)
@@ -1524,6 +1584,88 @@ def _write_and_apply(key, folder, va, out_rows, do_apply):
         except Exception as e:  # noqa: BLE001
             return n_total, [], _settle_backups(key, backups), f"apply_files failed: {e!r}"
         return n_total, records, _settle_backups(key, backups), None
+
+
+_UNDO_SUFFIXES = (" - variable_assignments.csv", " - harmonized_variables.csv",
+                  " - harmonized.csv", " - conditions.csv")
+_UNDO_TOKEN = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")
+
+
+def _undo_dir(key, token):
+    return os.path.join(S.ROOT, "archive", "_codingstudio_assign_undo", key, token)
+
+
+def _snapshot(key, folder, coder):
+    """Copy every file a save may write, so the save can be undone."""
+    import shutil
+    token = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + os.urandom(3).hex()
+    udir = _undo_dir(key, token)
+    os.makedirs(udir, exist_ok=True)
+    paths = [CSVIO.resolve(os.path.join(folder, key + s)) for s in _UNDO_SUFFIXES]
+    paths.append(_draft_path(key, coder))
+    files = []
+    for i, path in enumerate(paths):
+        backup = None
+        if os.path.isfile(path):
+            backup = f"{i}-{os.path.basename(path)}"
+            shutil.copy2(path, os.path.join(udir, backup))
+        files.append({"path": os.path.relpath(path, S.ROOT), "backup": backup,
+                      "before": _file_stamp(path)})
+    return token, files
+
+
+def _seal_snapshot(key, token, files, coder):
+    """Record the state right after the save; drop files the save left alone."""
+    udir = _undo_dir(key, token)
+    changed = []
+    for f in files:
+        after = _file_stamp(os.path.join(S.ROOT, f["path"]))
+        if after != f["before"]:
+            changed.append({"path": f["path"], "backup": f["backup"],
+                            "after": list(after) if after else None})
+        elif f["backup"]:
+            os.remove(os.path.join(udir, f["backup"]))
+    write_json_atomic(os.path.join(udir, "manifest.json"),
+                      {"key": key, "coder": coder, "files": changed})
+    return token if changed else None
+
+
+@bp.post("/api/assignments/<path:key>/undo")
+def api_assignments_undo(key):
+    """Put back the files exactly as they were before one save.
+
+    Refused when any of them changed afterwards (a harmonizer run, another
+    save): restoring would then throw that newer work away."""
+    import shutil
+    if not _known_study(key):
+        return jsonify({"ok": False, "error": "unknown study key"}), 404
+    payload = request.get_json(force=True, silent=True) or {}
+    token = str(payload.get("token") or "")
+    udir = _undo_dir(key, token)
+    manifest = _read_draft(os.path.join(udir, "manifest.json")) if _UNDO_TOKEN.match(token) else None
+    if not manifest:
+        return jsonify({"ok": False, "error": "nothing to undo for this save"}), 404
+    with _ASSIGN_LOCK:
+        for f in manifest["files"]:
+            now = _file_stamp(os.path.join(S.ROOT, f["path"]))
+            if (list(now) if now else None) != f["after"]:
+                return jsonify({"ok": False, "error": "The files changed after this save, "
+                                "so nothing was undone."}), 409
+        for f in manifest["files"]:
+            path = os.path.join(S.ROOT, f["path"])
+            if f["backup"]:
+                shutil.copyfile(os.path.join(udir, f["backup"]), path)
+            elif os.path.isfile(path):
+                shutil.move(path, os.path.join(udir, "removed-" + os.path.basename(path)))
+        os.replace(os.path.join(udir, "manifest.json"), os.path.join(udir, "manifest.used.json"))
+    va = _import_assignments()
+    with _assignment_env(va):
+        va._append_jsonl([{"event": "undo", "key": key, "token": token,
+                           "coder": str(payload.get("coder") or ""),
+                           "ts": datetime.now().timestamp()}])
+    from routes_coverage import invalidate_study  # noqa: PLC0415  (circular at import)
+    invalidate_study(key)
+    return jsonify({"ok": True, "restored": len(manifest["files"])})
 
 
 def _action_rows(records):
@@ -1572,8 +1714,7 @@ def api_assignments_save(key):
     """Save coder assignments **directly into the canonical dataset file**.
 
     Accepts ``{"assignments": [...], "coder"?: str, "apply_to_dataset"?: bool}``.
-    The coder name is OPTIONAL — a blank name is recorded under the neutral
-    label ``coder``.  A row may carry ``target_uniform`` (the sidecar variable
+    The coder name is REQUIRED — every label records who decided it.  A row may carry ``target_uniform`` (the sidecar variable
     the coder selected; not stored) so a raw column shared by several variables
     is refused instead of labelling the wrong one.  Rows are validated first
     (``_validate_rows``): any error rejects the whole save, warnings are returned.
@@ -1589,7 +1730,12 @@ def api_assignments_save(key):
     if not _known_study(key):
         return jsonify({"ok": False, "error": "unknown study key"}), 404
     payload = request.get_json(force=True, silent=True) or {}
-    coder = safe_token(str(payload.get("coder") or "").strip() or "coder")
+    name = str(payload.get("coder") or "").strip()
+    if not name.strip(" ."):
+        return jsonify({"ok": False, "need_coder": True,
+                        "error": "Enter your coder name before saving: every label "
+                                 "records who decided it."}), 400
+    coder = safe_token(name)
     incoming = payload.get("assignments")
     do_apply = payload.get("apply_to_dataset")
     do_apply = True if do_apply is None else bool(do_apply)
@@ -1621,11 +1767,13 @@ def api_assignments_save(key):
 
     stamp = datetime.now().isoformat(timespec="seconds")
     out_rows = _assignment_rows(va, clean, coder, stamp)
+    token, snapshot = _snapshot(key, folder, coder)
     n_total, records, archived, error = _write_and_apply(key, folder, va, out_rows, do_apply)
     if error:
         body = {"ok": False, "error": error, "backup": archived}
         if n_total is not None:
             body["rows_written"] = n_total
+            body["undo_token"] = _seal_snapshot(key, token, snapshot, coder)
         return jsonify(body), 500
 
     # keep the per-coder draft copy in sync (audit trail / back-compat).
@@ -1651,10 +1799,12 @@ def api_assignments_save(key):
         draft_error = repr(e)
 
     actions = _action_rows(records)
-    return jsonify({"ok": True, "coder": coder, "count": len(clean), "total": merged_total,
+    return jsonify({"ok": True, "undo_token": _seal_snapshot(key, token, snapshot, coder),
+                    "coder": coder, "count": len(clean), "total": merged_total,
                     "rows_written": n_total, "applied_to_dataset": do_apply,
                     "changes": sum(1 for a in actions
-                                   if a["action"] in ("fill", "override", "add_row", "split")),
+                                   if a["action"] in ("fill", "override", "add_row", "split",
+                                                      "conditions")),
                     "conflicts": sum(1 for a in actions if a["action"] == "conflict"),
                     "records": actions, "warnings": warnings, "backup": archived,
                     "path": f"{key} - variable_assignments.csv",
