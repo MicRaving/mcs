@@ -434,15 +434,14 @@
   }
 
   // ---------------------------------------------------------------- render
-  // Bayes-factor evidence labels (Jeffreys / Lee & Wagenmakers).
-  function bfLabel(bf) {
-    if (bf === null || bf === undefined || !isFinite(bf)) return "not estimated";
-    if (bf >= 100) return "extreme evidence";
-    if (bf >= 30) return "very strong";
-    if (bf >= 10) return "strong";
-    if (bf >= 3) return "moderate";
-    if (bf > 1) return "anecdotal";
-    return "favours the null";
+  // Bayes-factor evidence labels (Jeffreys / Lee & Wagenmakers).  ``yes`` is what a
+  // factor above 1 supports, ``no`` what a factor below 1 supports.
+  function bfEvidence(bf, yes, no) {
+    if (bf === null) return "not estimated";
+    const strength = bf >= 1 ? bf : 1 / bf;
+    const label = strength >= 100 ? "extreme" : strength >= 30 ? "very strong"
+      : strength >= 10 ? "strong" : strength >= 3 ? "moderate" : "anecdotal";
+    return `${label} evidence for ${bf >= 1 ? yes : no}`;
   }
 
   function bfFmt(v) {
@@ -470,13 +469,6 @@
     const capped = n !== null && (!isFinite(n) || n >= 1e6 || n <= 1 / 1e6);
     return { display: bfFmt(rawValue), log10: (n !== null && isFinite(n) && n > 0) ? Math.log10(n) : null,
              capped, note: capped ? "raw Bayes factor is numerically extreme" : "" };
-  }
-
-  function bfSub(present, rawValue) {
-    const bits = [];
-    bits.push(present.capped ? "effectively certain" : bfLabel(num(rawValue)));
-    if (present.log10 !== null) bits.push(`log\u2081\u2080 BF = ${present.log10.toFixed(1)}`);
-    return bits.join(" \u00b7 ");
   }
 
   const unitName = () => state.layer === "sdt" ? "Δd′" : "g";
@@ -558,10 +550,11 @@
     if (state.model === "bayes") {
       if (bayes?.pooled) {
         const bp = bayes.pooled;
-        const bfCard = (label, present, raw, explain, sub = "") => {
+        const bfCard = (label, present, raw, explain, yes, no) => {
           const short = String(present.display).replace(/\s*\(effectively certain[^)]*\)/, "");
-          return kpi(label, esc(short), sub + esc(bfSub(present, raw)), "",
-            [explain, present.note].filter(Boolean).join(" "));
+          const log = present.log10 !== null ? ` Log\u2081\u2080 BF = ${present.log10.toFixed(1)}.` : "";
+          return kpi(label, esc(short), esc(bfEvidence(num(raw), yes, no)), "",
+            [explain + log, present.note].filter(Boolean).join(" "));
         };
         cards.push(
           kpi("P(effect > 0)", fmt(bp.p_gt0, 3), "posterior", bp.p_gt0 >= 0.95 ? "" : "warn",
@@ -569,9 +562,9 @@
           kpi("τ (posterior)", fmt(bp.tau, 3), `95% CrI ${ci(bp.tau_lo, bp.tau_hi, 3)}`, "",
             "Between-contrast standard deviation of the true effects."),
           bfCard("BF₁₀ (effect)", bfPresent(bp.bf10_present, bp.bf10), bp.bf10,
-            "Evidence for a non-zero pooled effect."),
+            "Evidence for a non-zero pooled effect.", "an effect", "no effect"),
           bfCard("BF₀₁ (τ = 0)", bfPresent(bp.bf01_tau0_present, bp.bf01_tau0), bp.bf01_tau0,
-            "Evidence that there is no heterogeneity."));
+            "Above 1 the data favour no heterogeneity.", "no heterogeneity", "heterogeneity"));
         const bb = bayes.bias;
         if (bb) {
           cards.push(
@@ -766,7 +759,8 @@
     const bSubCols = ["label", "k", "n_studies", "est", "lo", "hi", "tau", "p_gt0"];
     const bDomCols = ["dv_domain", "k", "n_studies", "est", "lo", "hi", "tau", "p_gt0"];
     const post = { labels: { est: "Posterior mean", lo: "95% CrI low", hi: "95% CrI high",
-                             tau: "τ", p_gt0: "P(effect > 0)" } };
+                             tau: "τ", p_gt0: "P(effect > 0)", bf10: "BF₁₀",
+                             bf01_tau0: "BF₀₁ (τ = 0)" } };
     const fnote = filtered
       ? `<p class="an-note">Subgroup: <b>${esc(filterLabel())}</b>. The estimates are restricted to it; the ` +
         `publication-bias, data-availability and exclusion tables cover all studies.</p>`
@@ -812,7 +806,7 @@
   function filterLabel() {
     const sel = $("#an-filter");
     if (!sel || !sel.selectedOptions || !sel.selectedOptions.length) return "";
-    return sel.selectedOptions[0].textContent.trim();
+    return sel.selectedOptions[0].textContent.trim().replace(/\s*\(\d+\)$/, "");
   }
 
   let filterLoaded = false;
@@ -873,7 +867,7 @@
       loo.columns, loo.rows));
     blocks.push(summaryBlock("Specification inventory", inv.columns, (inv.rows || []).slice(0, 40)));
     if (exc && exc.rows && exc.rows.length) {
-      blocks.push(summaryBlock("Excluded by the quality guard", exc.columns, exc.rows));
+      blocks.push(summaryBlock("Pre→post contrasts excluded by the quality guard", exc.columns, exc.rows));
       blocks.push(note(exc.note ? "Quality-guard criterion: " + esc(exc.note) : ""));
     }
     if (aud && aud.rows && aud.rows.length) {
@@ -1709,7 +1703,7 @@
 
   function updateHint() {
     const busy = state.runActive;
-    setProgress(busy ? "Recomputing — log on the right" : "", busy);
+    setProgress(busy ? "Recomputing…" : "", busy);
   }
 
   // ---------------------------------------------------------------- wiring

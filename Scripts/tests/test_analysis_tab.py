@@ -166,3 +166,8 @@ def test_subgroup_rows_carry_multilevel_and_rve(client, monkeypatch):
     assert len(rows) == 1
     for field in ("est", "three_est", "three_lo", "rve_est", "rve_hi"):
         assert rows[0][field] is not None
+
+
+def test_a_zero_bayes_factor_is_not_shown_as_missing():
+    shown = AL.bf_presentation(0.0)
+    assert shown["display"] == "< 1/1,000,000" and shown["capped"] is True

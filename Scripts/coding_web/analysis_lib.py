@@ -3049,7 +3049,12 @@ def bf_presentation(bf, prior_note=""):
                        "the normal-normal Savage\u2013Dickey BF underflowed the "
                        "posterior density at zero (numeric overflow)"])))
         return out
-    if b <= 0:
+    if b < 0:
+        return out
+    if b == 0:
+        # a posterior density that underflows to zero, e.g. BF01 for tau = 0
+        out.update(display="< 1/1,000,000", capped=True, note=" | ".join(filter(None, [
+            prior_note, "the posterior density at the tested value is numerically zero"])))
         return out
     out["log10"] = math.log10(b)
     if b >= BF_PRESENT_CAP:
