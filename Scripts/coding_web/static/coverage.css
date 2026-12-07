@@ -111,6 +111,8 @@ button.cv-pool:hover { border-color: var(--accent); }
 }
 .cv-row:last-child { border-bottom: 0; }
 .cv-row:hover { background: var(--panel-2); }
+.cv-row[tabindex] { cursor: pointer; }
+.cv-row[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cv-row.cv-headrow {
   position: sticky; top: -18px; z-index: 2; min-height: 32px; content-visibility: visible;
   background: var(--panel-2); border-bottom: 1px solid var(--line-2);
@@ -130,6 +132,7 @@ button.cv-pool:hover { border-color: var(--accent); }
 .cv-flags { display: flex; gap: 5px; flex-wrap: wrap; }
 .cv-open { text-align: right; }
 .cv-openbtn { font-size: 12px; padding: 4px 12px; white-space: nowrap; }
+.cv-openbtn.done { color: var(--ok); }
 
 .cv-headrow .cv-num { font: inherit; }
 .cv-readiness:empty, .cv-audit:empty { display: none; }

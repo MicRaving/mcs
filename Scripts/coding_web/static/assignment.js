@@ -201,7 +201,7 @@
      of the open questions stand in the way. */
   function progressSentence(pend) {
     const pools = state.data.pools || {};
-    const list = [["sdt", "signal-detection"], ["did", "pre-post"]];
+    const list = [["sdt", "signal detection"], ["did", "pre-post"]];
     const n = pend.length;
     const unsaved = stagedCount();
     const head = (n ? `<b>${n} open ${n === 1 ? "question" : "questions"}.</b> ` : "<b>No open questions.</b> ") +
@@ -300,11 +300,32 @@
   const options = (list, labels) => list.map((v) =>
     `<option value="${esc(v)}">${esc(labels ? labels(v) : v)}</option>`).join("");
 
+  /* Up to this many fixed answers are shown as buttons, more as a list. */
+  const MAX_CHOICES = 4;
+
   function selectAnswerHtml(card) {
     const field = SLOT_FIELD[card.slot] || "";
-    return `<div class="gw-answer"><label for="gw-select">${esc(FIELD_LABEL[field] || field)}</label>` +
+    const label = esc(FIELD_LABEL[field] || field);
+    const opts = card.answer.options || [];
+    if (opts.length <= MAX_CHOICES) {
+      return `<div class="gw-answer"><span class="gw-answer-l" id="gw-choice-label">${label}</span>` +
+        `<div class="gw-choices" role="group" aria-labelledby="gw-choice-label">` +
+        opts.map((v) => `<button type="button" class="chip" data-choice="${esc(v)}" aria-pressed="false">${esc(words(v))}</button>`).join("") +
+        `</div></div>`;
+    }
+    return `<div class="gw-answer"><label for="gw-select">${label}</label>` +
       `<select class="select" id="gw-select"><option value="">Choose…</option>` +
-      options(card.answer.options || [], words) + `</select></div>`;
+      options(opts, words) + `</select></div>`;
+  }
+
+  function choose(value) {
+    state.host.querySelectorAll("[data-choice]").forEach((c) => {
+      const on = c.dataset.choice === value;
+      c.classList.toggle("active", on);
+      c.setAttribute("aria-pressed", String(on));
+      if (on) c.focus();
+    });
+    state.touched = true;
   }
 
   function columnAnswerHtml(card) {
@@ -423,7 +444,7 @@
       quoteHtml(card) + suggestionsHtml(card) +
       (ANSWER_HTML[card.kind] || noteAnswerHtml)(card) +
       `<div class="gw-actions">` +
-      `<button type="button" class="btn primary" id="gw-confirm">Confirm <kbd>Enter</kbd></button>` +
+      `<button type="button" class="btn" id="gw-confirm">Confirm <kbd>Enter</kbd></button>` +
       (card.kind === "raw" ? "" : `<button type="button" class="btn ghost" id="gw-na">Not applicable <kbd>N</kbd></button>`) +
       `<button type="button" class="btn ghost" id="gw-skip">Skip</button>` +
       (splittable ? `<button type="button" class="btn ghost" id="gw-split" title="Turn one mixed column into a true-side and a false-side column">Split true/false…</button>` : "") +
@@ -431,7 +452,7 @@
       `<div class="gw-naform" id="gw-naform" hidden>` +
       `<label for="gw-na-reason" id="gw-na-label">Why does this not apply? (one line)</label>` +
       `<input class="input" id="gw-na-reason" autocomplete="off">` +
-      `<div class="gw-naform-actions"><button type="button" class="btn primary" id="gw-na-go">Record “not applicable”</button>` +
+      `<div class="gw-naform-actions"><button type="button" class="btn" id="gw-na-go">Record “not applicable”</button>` +
       `<button type="button" class="btn ghost" id="gw-na-cancel">Cancel</button></div></div>` +
       (splittable ? `<div class="gw-splitform" id="gw-splitform" hidden><div class="gw-split-grid">` +
         `<label>Participant column<input class="input" id="split-pid" value="pid"></label>` +
@@ -463,7 +484,7 @@
       parts.push(`<div class="gw-done-note">` +
         (stagedCount() ? "Every question has an answer. Press Save to write them."
           : "This study has no open questions.") +
-        `<br><button type="button" class="btn primary" id="gw-next-study">Next study →</button></div>`);
+        `<br><button type="button" class="btn" id="gw-next-study">Next study →</button></div>`);
     }
     const prev = (state.data.answered || []).slice(0, 40);
     if (prev.length) {
@@ -494,7 +515,7 @@
     };
     const ex = (pools.excl || {}).state;
     return `<div class="gw-pane-h">Pools</div><div class="gw-pools">` +
-      pool("sdt", "signal-detection") + pool("did", "pre-post") +
+      pool("sdt", "signal detection") + pool("did", "pre-post") +
       `<span class="cv-pool ${ex === "applied" ? "done" : (ex === "none" ? "na" : "open")}">` +
       `${ex === "applied" ? "✓ drop rules" : (ex === "none" ? "no checks to drop" : "○ drop rules")}</span></div>` +
       (items.length ? `<div class="gw-pane-h">The ten essential slots</div><div class="gw-checklist">` +
@@ -701,7 +722,8 @@
   /* {rows, summary} from the card's inputs, or a string saying what is missing. */
   function collectAnswer(card) {
     if (card.kind === "select") {
-      const value = val("#gw-select");
+      const chip = state.host.querySelector("[data-choice].active");
+      const value = chip ? chip.dataset.choice : val("#gw-select");
       if (!value) return "Choose an answer first.";
       const row = baseRow(card);
       row[SLOT_FIELD[card.slot]] = value;
@@ -1093,6 +1115,8 @@
     if (!b) return;
     if (CLICKS[b.id]) { CLICKS[b.id](); return; }
     if (b.dataset.unstage) { unstage(b.dataset.unstage); return; }
+    if (b.dataset.choice) { choose(b.dataset.choice); return; }
+    if (b.dataset.use && state.host.querySelector("[data-choice]")) { choose(b.dataset.use); return; }
     if (b.dataset.use) {
       const el = state.host.querySelector("#gw-select, #gw-answer-input");
       if (el) {
@@ -1138,7 +1162,9 @@
     const tag = t.tagName;
     const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
     if (e.key === "Enter") {
-      if (tag === "BUTTON" || tag === "SUMMARY" || tag === "A" || (tag === "TEXTAREA" && e.shiftKey)) return;
+      // on the chosen answer button Enter confirms; on any other button it presses it
+      const chosen = t.dataset.choice !== undefined && t.classList.contains("active");
+      if ((tag === "BUTTON" && !chosen) || tag === "SUMMARY" || tag === "A" || (tag === "TEXTAREA" && e.shiftKey)) return;
       e.preventDefault();
       if (t.id === "gw-na-reason") recordNa();
       else if (t.id && t.id.startsWith("split-")) addSplit();

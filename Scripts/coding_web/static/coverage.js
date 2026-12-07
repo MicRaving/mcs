@@ -24,8 +24,8 @@
   const FILTERS = [
     ["all", "With a dataset", "Studies whose public dataset is acquired and harmonized.",
       (s) => s.has_dataset],
-    ["blocks_sdt", "Not in signal-detection",
-      "Cannot enter the signal-detection (d′) pool yet: arm roles, a true/false pair or a 0–1 copy of an outcome is missing.",
+    ["blocks_sdt", "Not in signal detection",
+      "Cannot enter the signal detection (d′) pool yet: arm roles, a true/false pair or a 0–1 copy of an outcome is missing.",
       (s) => s.has_dataset && s.blocks_sdt === 1],
     ["blocks_did", "Not in pre-post",
       "Cannot enter the pre-post pool yet: the participant ID, the group column or a 0–1 copy of an outcome is missing.",
@@ -111,7 +111,7 @@
     const f = (state.data.funnel || {}).pools || {};
     host.innerHTML =
       `<span class="cv-head-main"><b>${esc(f.any ?? "–")}</b> of ${esc(f.datasets ?? "–")} datasets can enter a pool</span>` +
-      `<span title="The intervention-vs-control effect on discrimination (d′), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal-detection</span>` +
+      `<span title="The intervention-vs-control effect on discrimination (d′), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal detection</span>` +
       `<span title="The pretest-to-posttest effect, pooled across studies that measured twice."><b class="ok">${esc(f.did ?? "–")}</b> pre-post</span>` +
       `<span title="The data has author checks, but no rule says which rows to drop."><b class="open">${esc(f.exclusions_on ?? "–")}</b> without drop rules</span>` +
       `<span class="cv-grow"></span>` +
@@ -242,7 +242,7 @@
     const ex = excl.state === "applied" ? ["done", "✓ drop rules", "The authors' drop rules are in place."]
       : excl.state === "none" ? ["na", "no checks", "The data has no author checks: nothing to drop."]
         : ["open", "○ drop rules", "The data has author checks, but no rule says which rows to drop."];
-    return pool(pools.sdt || {}, "d′") + pool(pools.did || {}, "pre-post") + chip(ex[0], ex[1], ex[2], "S9");
+    return pool(pools.sdt || {}, "signal detection") + pool(pools.did || {}, "pre-post") + chip(ex[0], ex[1], ex[2], "S9");
   }
 
   function progressCell(s) {
@@ -271,30 +271,39 @@
       th("study", "Study", "cv-study", "Sort by study name") +
       th("open", "Open", "cv-num", "Sort by the number of open questions") +
       th("progress", "Slots answered", "cv-prog", "Sort by how many of the ten essential slots are answered") +
-      `<span class="cv-flags" title="d′ = signal-detection pool, pre-post pool, and the authors' drop rules">Pools</span>` +
+      `<span class="cv-flags" title="The signal detection pool (d′), the pre-post pool, and the authors' drop rules">Pools</span>` +
       `<span class="cv-open"></span></div>`;
     host.innerHTML = head + rows.map((s) => {
       const key = esc(s.study_key);
       if (!s.has_dataset) {
-        return `<div class="cv-row nodata"><span class="cv-study"><button type="button" class="cv-link" data-paper="${key}">${key}</button></span>` +
+        return `<div class="cv-row nodata" tabindex="0" data-paper="${key}" aria-label="${key}: open in Coding">` +
+          `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-paper="${key}">${key}</button></span>` +
           `<span class="cv-num">–</span><span class="cv-prog cv-muted">no public dataset</span><span class="cv-flags"></span>` +
-          `<span class="cv-open"><button type="button" class="btn ghost cv-openbtn" data-paper="${key}">Open in Coding</button></span></div>`;
+          `<span class="cv-open"><button type="button" class="btn ghost cv-openbtn" tabindex="-1" data-paper="${key}">Open in Coding</button></span></div>`;
       }
-      return `<div class="cv-row">` +
-        `<span class="cv-study"><button type="button" class="cv-link" data-key="${key}" data-slot="${esc(s.first_open)}">${key}</button></span>` +
+      return `<div class="cv-row" tabindex="0" data-key="${key}" data-slot="${esc(s.first_open)}" ` +
+        `aria-label="${key}: ${s.open_count} open ${plural(s.open_count, "question", "questions")}. Press Enter to open.">` +
+        `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-key="${key}" data-slot="${esc(s.first_open)}">${key}</button></span>` +
         `<span class="cv-num${s.open_count ? " open" : ""}">${esc(s.open_count)}</span>` +
         `<span class="cv-prog">${progressCell(s)}</span>` +
         `<span class="cv-flags">${poolChips(s)}</span>` +
         `<span class="cv-open">` +
         (s.open_count
-          ? `<button type="button" class="btn primary cv-openbtn" data-key="${key}" data-slot="${esc(s.first_open)}">Answer</button>`
-          : `<button type="button" class="btn ghost cv-openbtn" data-key="${key}" data-slot="">✓ Done</button>`) +
+          ? `<button type="button" class="btn cv-openbtn" tabindex="-1" data-key="${key}" data-slot="${esc(s.first_open)}">Answer</button>`
+          : `<button type="button" class="btn ghost cv-openbtn done" tabindex="-1" data-key="${key}" data-slot="">✓ Done</button>`) +
         `</span></div>`;
     }).join("");
   }
 
+  function onTableKey(e) {
+    // only the row itself: its chips are buttons and handle their own keys
+    if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".cv-row[tabindex]")) return;
+    e.preventDefault();
+    e.target.click();
+  }
+
   function onTableClick(e) {
-    const b = e.target.closest("button");
+    const b = e.target.closest("button") || e.target.closest(".cv-row[tabindex]");
     if (!b) return;
     if (b.dataset.sort) {
       if (state.sort === b.dataset.sort) state.dir = -state.dir;
@@ -337,6 +346,7 @@
     state.started = true;
     if (window.CSAssign) window.CSAssign.mount($("#cv-assign-host"));
     $("#cv-table")?.addEventListener("click", onTableClick);
+    $("#cv-table")?.addEventListener("keydown", onTableKey);
     const search = $("#cv-search");
     if (search) {
       let t = null;

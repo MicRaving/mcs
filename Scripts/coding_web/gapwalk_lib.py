@@ -87,7 +87,7 @@ SLOT_QUESTIONS = {
         "question": "Which outcomes are about TRUE stories, which about FALSE ones?",
         "short": "True vs false",
         "hint": "Whether the stories the outcome is about are true or false. True and "
-                "false outcomes are what the signal-detection (d') pool is built from.",
+                "false outcomes are what the signal detection (d') pool is built from.",
     },
     "S6cell": {
         "question": "The true-vs-false pair used for discernment - which two columns?",
@@ -838,7 +838,7 @@ def pools_for(rec, open_rows):
     return {
         "sdt": {
             "joins": bool(rec is not None and not blocks_sdt),
-            "label": "Joins the signal-detection pool",
+            "label": "Joins the signal detection pool",
             "define": "The intervention-vs-control effect on discrimination: "
                       "d' = z(hit rate) - z(false-alarm rate), pooled across studies.",
             "missing": [] if (rec is None or not blocks_sdt) else
@@ -1081,7 +1081,7 @@ def _card(key, gap, side_by_uv, profile, dvs, wide_cols, open_rows):
         answer["na_label"] = "This study has no true/false split"
         answer["na_hint"] = ("Records \"not applicable\" for every unlabelled outcome and "
                              "for the pair. The study then stays out of the "
-                             "signal-detection pool.")
+                             "signal detection pool.")
     elif kind == "roles":
         column, values = condition_values(key, wide_cols)
         answer["column"] = column

@@ -460,7 +460,7 @@ def _pools_block(rec, opens):
     try:
         return pools_for(rec, opens)
     except Exception:  # noqa: BLE001  (never take the tab down)
-        return {"sdt": {"joins": None, "label": "Joins the signal-detection pool",
+        return {"sdt": {"joins": None, "label": "Joins the signal detection pool",
                         "define": "", "missing": []},
                 "did": {"joins": None, "label": "Joins the pre-post pool",
                         "define": "", "missing": []},
