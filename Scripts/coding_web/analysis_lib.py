@@ -2824,6 +2824,27 @@ def _newest_data_input_mtime():
     _NEWEST_INPUT_CACHE.update(at=now, mtime=newest)
     return newest
 
+def _build_info():
+    """What the saved tables are: when built, under which fully-within switch,
+    and whether a coding or dataset changed since."""
+    temp = os.path.join(S.ROOT, "temp")
+    pooled = os.path.join(temp, "pb_pooled.csv")
+    built_at = None
+    if os.path.isfile(pooled):
+        built_at = datetime.fromtimestamp(os.path.getmtime(pooled)).isoformat(timespec="minutes")
+    built_fw = None
+    try:
+        with open(os.path.join(temp, "meta_specs.csv.fullywithin"), encoding="utf-8") as fh:
+            built_fw = fh.read().strip() == "1"
+    except OSError:
+        pass
+    outs = glob.glob(os.path.join(temp, "pb_*.csv"))
+    latest = max((os.path.getmtime(p) for p in outs if os.path.isfile(p)), default=0.0)
+    newest = _newest_data_input_mtime()
+    return {"built_at": built_at, "built_fully_within": built_fw,
+            "data_newer": bool(latest and newest > latest)}
+
+
 def _tables_stale_flag():
     """True when the analysis tables are older than the newest data input.
 

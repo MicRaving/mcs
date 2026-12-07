@@ -462,11 +462,6 @@
     const tfK0 = num(pbr.tf_k0);
     const tfa = num(pbr.tf_adj_est);
     const i2 = num(row.dl_i2), tau2 = num(row.dl_tau2);
-    const stamp = (state.overview?.tables || []).find((t) => t.key === "publication_bias")?.modified;
-    const gen = state.overview?.xlsx
-      ? (stamp ? stamp.replace("T", " ") : "no tables yet")
-      : "no results file";
-    $("#an-gen").textContent = gen + (state.model === "bayes" ? " · Bayes" : "");
     const comp = {};
     ((sdtc && sdtc.rows) || []).forEach((r) => { comp[r.component] = r; });
     const compCard = (name, label) => comp[name]
@@ -1450,7 +1445,7 @@
     if (wait) wait.hidden = !(state.runActive || state.modFitting);
   }
 
-  function setRunning(on, kind) {
+  function setRunning(on) {
     state.runActive = !!on;
     const b = $("#an-full-top"); if (b) b.disabled = on;
     if (on) {
@@ -1458,6 +1453,7 @@
       $("#an-runlog-title").textContent = "Recomputing tables and figures…";
     }
     syncModWait();
+    updateFreshness();
   }
 
   // The top-bar hint doubles as the startup progress indicator: while the
@@ -1499,10 +1495,12 @@
         body: JSON.stringify({ kind, fully_within: state.fullyWithin }),
       });
       if (res && res.cached) {
+        toast("Already up to date", "ok", "Nothing changed since the last run.");
         await refresh();
         return;
       }
-      setRunning(true, kind);
+      if (res && res.ok === false) throw new Error(res.error || "the run did not start");
+      setRunning(true);
       setProgress("Recomputing prerequisite tables and figures…", true);
       $("#an-runlog-body").textContent = "starting…";
       state.polling = setInterval(pollRun, 1500);
@@ -1513,10 +1511,55 @@
     }
   }
 
-  // Analyze/Full regenerate the pipeline tables and figures.  Moderator models
-  // are refit automatically and are not part of this run.
-  function analyze(full = false) {
-    run(full ? "full" : "essential");
+  // Recompute is the only way a run starts: never on opening the tab, never on a
+  // changed setting.  It overwrites saved results, so it asks first.
+  async function askRecompute() {
+    if (state.runActive) return;
+    const within = state.fullyWithin ? " Fully-within studies will be included." : "";
+    const ok = await window.CS.confirmDialog("Recompute the analysis?",
+      "This rebuilds the effect tables, the pooled models, the publication-bias tests and the " +
+      "figures from the current codings and datasets, and replaces the saved results. " +
+      "It usually takes 15 minutes or more; you can keep working meanwhile." + within,
+      "Recompute");
+    if (ok) run("full");
+  }
+
+  // The pill says what is on screen: amber when the saved tables are older than
+  // the data or were built under a different fully-within setting.
+  function staleReasons() {
+    const s = state.overview || {};
+    const out = [];
+    if (!s.available) return out;
+    if (s.data_newer) out.push("Codings or datasets changed after the tables were computed.");
+    if (s.built_fully_within !== null && s.built_fully_within !== undefined &&
+        !!s.built_fully_within !== !!state.fullyWithin) {
+      out.push(s.built_fully_within
+        ? "The saved tables include fully-within studies; this view excludes them."
+        : "The saved tables were built without fully-within studies.");
+    }
+    return out;
+  }
+
+  function updateFreshness() {
+    const pill = $("#an-gen");
+    const s = state.overview;
+    if (!pill) return;
+    let text = "Checking\u2026", cls = "", title = "";
+    const reasons = staleReasons();
+    if (state.runActive) { text = "Recomputing\u2026"; cls = "accent"; }
+    else if (s && !s.available) { text = "No results yet"; cls = "warn"; }
+    else if (s && reasons.length) { text = "Out of date"; cls = "warn"; }
+    else if (s) { text = "Up to date"; cls = "ok"; }
+    if (s && s.built_at) title = "Tables computed " + s.built_at.replace("T", " ");
+    pill.textContent = text;
+    pill.className = "pill" + (cls ? " " + cls : "");
+    pill.title = [title].concat(reasons).filter(Boolean).join("\n");
+    const note = $("#an-stale-note");
+    if (note) {
+      note.hidden = !reasons.length || state.runActive;
+      note.textContent = reasons.length
+        ? reasons.join(" ") + " Press Recompute at the top to update." : "";
+    }
   }
 
   // ---------------------------------------------------------------- refresh
@@ -1559,17 +1602,8 @@
       state._inited = true;
     }
     applyOverviewFilters();
-    // Auto-recompute stale tables/effects once per input fingerprint and cache
-    // the result for next time (the backend skips scripts already computed).
-    if (state.overview.stale && state.overview.scripts_available && !state.runActive
-        && state.overview.stale_token
-        && state._autoRanToken !== state.overview.stale_token) {
-      state._autoRanToken = state.overview.stale_token;
-      setProgress("Recomputing prerequisite tables and figures…", true);
-      run("essential");
-    } else if (!state.runActive) {
-      clearProgress();
-    }
+    if (!state.runActive) clearProgress();
+    updateFreshness();
     loadFilterOptions();
     renderFigureList();
     renderEffectsFigure();
@@ -1586,7 +1620,7 @@
 
   function updateHint() {
     const s = state.overview || {};
-    const busy = !!s.specs_stale || state.runActive;
+    const busy = state.runActive;
     if (!s.available) {
       setProgress(busy ? "Recomputing prerequisite tables and figures…" : "", busy);
       return;
@@ -1674,10 +1708,10 @@
     const el = $("#apa-stale");
     if (!el) return;
     const s = state.overview || {};
-    if (s.specs_stale || s.stale) {
+    if (staleReasons().length) {
       el.hidden = false;
-      el.textContent = "⚠ The prerequisite tables are stale — run Analyze before exporting so the " +
-        "report embeds current numbers.";
+      el.textContent = "⚠ The saved tables are out of date — press Recompute first if the " +
+        "report should reflect the current data.";
     } else {
       el.hidden = true;
     }
@@ -1881,11 +1915,13 @@
       scheduleModeratorFit();
     });
     $("#an-fully-within")?.addEventListener("change", async (e) => {
-      // Toggling changes which contrasts the specs contain, so the tables must be
-      // rebuilt under the new switch (the in-process views also filter on it).
+      // Only changes what is shown; the saved tables are rebuilt on Recompute.
       state.fullyWithin = e.target.checked; state.sideFigure = null;
       syncControls();
-      run("essential");
+      updateFreshness();
+      await loadSummary();
+      refreshQuality();
+      scheduleModeratorFit();
     });
     $("#an-filter")?.addEventListener("change", async (e) => {
       const v = e.target.value;
@@ -1905,7 +1941,7 @@
       scheduleModeratorFit();
       updateHint();
     });
-    $("#an-full-top")?.addEventListener("click", () => analyze(true));
+    $("#an-full-top")?.addEventListener("click", askRecompute);
     $("#an-export").addEventListener("click", exportResults);
     $("#apa-preview")?.addEventListener("click", previewPrisma);
     $("#apa-download")?.addEventListener("click", downloadApa);
