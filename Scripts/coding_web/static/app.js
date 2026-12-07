@@ -45,7 +45,6 @@
     fieldSearch: "",
     openDv: new Set(),
     openSections: new Set(),
-    ftOpen: false,
     statChoice: {},
     missingsOnly: false,
     view: "pdf",
@@ -1961,8 +1960,10 @@
 
     const dvSec = dvSection(rec, q);
     if (dvSec) form.appendChild(dvSec);
+    const checkSec = checkSection(rec, q);
+    if (checkSec) form.appendChild(checkSec);
 
-    if (q && !form.querySelector(".field")) {
+    if (q && !form.querySelector(".field, #ft-block, .grp-table, .out-table, .res-table")) {
       const empty = el("div", "empty");
       empty.appendChild(icon("i-search", 28));
       empty.appendChild(el("b", null, "No variables match"));
@@ -2242,6 +2243,95 @@
     state.openDv = new Set();
     syncMissingOpen();
     renderForm();
+  }
+
+  /* ---------------------------------------------------------- check & notes
+     What is still missing, each line jumping to its place, then the full-text
+     decision. */
+  function jumpToField(rec, secId, name) {
+    let sec = revealSection(secId);
+    const find = () => sec && sec.querySelector(`.field[data-field="${name}"]`);
+    if (!find()) {
+      recordEditing.add(rec);
+      renderForm();
+      sec = revealSection(secId);
+    }
+    const row = find();
+    if (!row) return;
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    const ctl = row.querySelector(".control input, .control select, .control textarea, .control button");
+    if (ctl) ctl.focus({ preventScroll: true });
+  }
+
+  function checkItems(rec) {
+    const out = [];
+    const obj = selectedIntervention(rec) ? effectiveView(rec).obj : rec;
+    const required = (fields, secOf) => fields.forEach((f) => {
+      if (f.required && !fieldHiddenFor(f, obj) && isEmptyVal(obj[f.name])) {
+        out.push({
+          text: `${f.label || f.name} is empty`,
+          go: () => jumpToField(rec, secOf(f), f.name),
+        });
+      }
+    });
+    required(state.schema.common_fields, (f) => f.group);
+    recordModules(obj).forEach((m) => required((state.schema.modules[m] || {}).fields || [], () => "module"));
+    const rows = rec.DV_Metrics || [];
+    if (!rows.length) out.push({ text: "No results yet", go: () => revealSection("results") });
+    rows.forEach((dv, i) => {
+      const missing = rowMissing(dv);
+      if (!missing.length) return;
+      const about = textOf(dv.dv_name).trim()
+        || [dv.group1_label, dv.group2_label].filter(Boolean).join(" vs ");
+      out.push({
+        text: `Result ${i + 1}${about ? ` (${about})` : ""}: ${missing.join(", ")} missing`,
+        go: () => showResult(rec, i),
+      });
+    });
+    return out;
+  }
+
+  const CHECK_LIMIT = 40;
+
+  function checkSection(rec, q) {
+    if (q && !"check full text exclusion".includes(q)) return null;
+    const made = makeSection("check", "Check & notes");
+    made.sec.dataset.nativeTab = "1";
+    if (q) made.sec.open = true;
+    const badge = el("span", "pill danger");
+    badge.id = "ft-count-badge";
+    made.tools.appendChild(badge);
+    const list = el("ul", "check-list");
+    const block = el("div", "ft-block");
+    block.id = "ft-block";
+    made.body.append(list, block);
+    let painted = null;
+    setProgress(made.sec, () => {
+      const items = checkItems(rec);
+      const signature = items.map((x) => x.text).join("\n");
+      if (signature !== painted && !list.contains(document.activeElement)) {
+        painted = signature;
+        list.textContent = "";
+        if (!items.length) list.appendChild(el("li", "check-done", "Nothing required is missing."));
+        items.slice(0, CHECK_LIMIT).forEach((item) => {
+          const li = el("li");
+          li.appendChild(el("span", "status-dot warn"));
+          const b = el("button", "check-item", item.text);
+          b.type = "button";
+          b.addEventListener("click", item.go);
+          li.appendChild(b);
+          list.appendChild(li);
+        });
+        if (items.length > CHECK_LIMIT) {
+          list.appendChild(el("li", "derived-muted", `… and ${items.length - CHECK_LIMIT} more`));
+        }
+      }
+      return {
+        done: 0, total: 0, missing: items.length > 0,
+        text: items.length ? `${items.length} missing` : "all done",
+      };
+    });
+    return made.sec;
   }
 
   /* ---------------------------------------------------------- results section */
@@ -4763,27 +4853,33 @@
     b.classList.toggle("active", state.showExcluded);
   }
 
+  /* The coder's full-text decision, inside "Check & notes". */
   function renderFulltext() {
-    const form = $("#form");
-    if (!form) return;
-    let sec = $("#ft-section");
-    if (!state.key) { if (sec) sec.remove(); return; }
-    if (!sec) {
-      // Built as a normal collapsible schema section so it scrolls with the form
-      // instead of being a permanently visible bar.  Closed by default.
-      sec = el("details", "section ft-section");
-      sec.id = "ft-section";
-      sec.open = state.ftOpen === true;
-      const sum = el("summary");
-      const c = icon("i-caret", 14);
-      c.classList.add("caret");
-      sum.appendChild(c);
-      sum.appendChild(el("span", null, "Full-text exclusion"));
-      const badge = el("span", "count");
-      badge.id = "ft-count-badge";
-      sum.appendChild(badge);
-      const body = el("div", "group-body ft-body");
-
+    const mine = state.fulltext.mine || null;
+    const agreed = state.fulltext.agreed || null;
+    const excluded = !!(mine && mine.exclude);
+    const verdict = excluded ? "Full text excluded" : (agreed ? "Full text excluded (agreed)" : "");
+    // the decision sits at the end of the form, so an exclusion is also said up top
+    const top = $("#form .form-tools-note");
+    if (top) {
+      top.textContent = "";
+      if (verdict) {
+        const b = el("button", "linkish", verdict);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          const sec = revealSection("check");
+          if (sec) sec.scrollIntoView({ block: "start", behavior: "smooth" });
+        });
+        top.appendChild(b);
+      }
+    }
+    const badge = $("#ft-count-badge");
+    if (badge) badge.textContent = verdict;
+    const block = $("#ft-block");
+    if (!block || !state.key) return;
+    if (!block.firstChild) {
+      block.appendChild(el("h4", null, "Full-text exclusion"));
+      const body = el("div", "ft-body");
       const statusRow = el("div", "ft-status-row");
       const dot = el("span", "ft-dot");
       dot.id = "ft-dot";
@@ -4811,16 +4907,10 @@
       agree.id = "ft-agree";
 
       body.append(statusRow, reason, note, btn, agree);
-      sec.appendChild(sum);
-      sec.appendChild(body);
-      sec.addEventListener("toggle", () => { state.ftOpen = sec.open; });
-      form.insertBefore(sec, form.firstChild);
+      block.appendChild(body);
     }
-    const mine = state.fulltext.mine || null;
-    const agreed = state.fulltext.agreed || null;
-    const excluded = !!(mine && mine.exclude);
-    sec.classList.toggle("excluded", excluded);
-    sec.classList.toggle("agreed", !!agreed);
+    block.classList.toggle("excluded", excluded);
+    block.classList.toggle("agreed", !!agreed);
     const status = $("#ft-status");
     if (status) {
       status.textContent = excluded
@@ -4849,8 +4939,6 @@
         ? `Agreed by ${agreed.n_exclude} coders: ${agreed.criterion_label || agreed.criterion}`
         : (state.fulltext.agreeMin ? `Needs ${state.fulltext.agreeMin} coders to exclude` : "");
     }
-    const badge = $("#ft-count-badge");
-    if (badge) badge.textContent = excluded ? "excluded" : (agreed ? "agreed exclusion" : "not reviewed");
   }
 
   async function loadFulltext(key) {
@@ -5607,7 +5695,7 @@
       let keep = false;
       if (armFocus) {
         keep = sec.classList.contains("dv-section")
-          || ["Sample", "Intervention", "module", "groups", "outcomes"].includes(sec.dataset.sec);
+          || ["Sample", "Intervention", "module", "groups", "outcomes", "check"].includes(sec.dataset.sec);
       }
       sec.classList.toggle("arm-keep", keep);
     });

@@ -1239,24 +1239,23 @@ body.coder-mode .section.coder-open > summary { position: sticky; top: 0; z-inde
 .ft-chip svg { width: 12px; height: 12px; }
 .ft-chip .cnt { margin-left: 4px; font: 600 10px var(--mono); }
 
-/* full-text exclusion is a normal collapsible schema section now */
-.ft-section > summary .count { text-transform: none; letter-spacing: 0; }
-.ft-body {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding-top: 4px;
-}
+/* "Check & notes": what is missing, then the full-text decision */
+.check-list { list-style: none; margin: 4px 0 0; padding: 0 8px; }
+.check-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 12.5px; }
+.check-list .status-dot { flex: none; position: relative; top: -1px; }
+.check-item { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+.check-item:hover { color: var(--accent-ink); text-decoration: underline; }
+.check-done { color: var(--ok); font-weight: 600; }
+.ft-block { margin: 10px 8px 0; border-top: 1px solid var(--line); }
+.ft-block h4 { margin: 10px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+.ft-body { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ft-status-row { display: flex; align-items: center; gap: 6px; flex: none; }
 .ft-body .select { max-width: 340px; }
 .ft-body .input { flex: 1 1 200px; min-width: 140px; }
-.ft-section.excluded > summary { color: var(--danger); }
-.ft-section.agreed > summary { background: var(--danger-soft); }
-.ft-section.excluded .ft-dot { background: var(--danger); }
-.ft-section.excluded .ft-status { color: var(--danger); }
-.ft-section.excluded .ft-agree { color: var(--danger); }
-/* coder mode never selects it: keep its fields out of the Tab/1-9 flow and
-   show the body only when the coder opens the section by hand */
-body.coder-mode .ft-section > .group-body { display: none; }
-body.coder-mode .ft-section[open] > .group-body { display: flex; }
+.ft-block.excluded .ft-dot { background: var(--danger); }
+.ft-block.excluded .ft-status, .ft-block.excluded .ft-agree, .ft-block.agreed .ft-agree { color: var(--danger); }
+#ft-count-badge:empty { display: none; }
+.form-tools-note .linkish { color: var(--danger); }
 .paper-item .ft-badge {
   margin-left: 6px; font: 700 9px var(--mono); text-transform: uppercase;
   letter-spacing: .06em; color: var(--danger); border: 1px solid currentColor;
