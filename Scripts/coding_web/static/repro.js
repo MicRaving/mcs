@@ -121,7 +121,7 @@
     return (i ? n.toFixed(1) : n.toFixed(0)) + " " + u[i];
   }
   function fmtDuration(s) {
-    if (s < 90) return `${Math.max(1, Math.round(s))} seconds`;
+    if (s < 90) return plural(Math.max(1, Math.round(s)), "second");
     if (s < 5400) return `${Math.round(s / 60)} minutes`;
     return `${(s / 3600).toFixed(1)} hours`;
   }
@@ -349,8 +349,6 @@
         (n > 20 ? "; with this many studies it can take a long time." : ".");
     }
     const lines = [what, time, "You can cancel while it runs."];
-    if (keys && plan.extra.length)
-      lines.push(`Also included, because their names contain a selected one: ${plan.extra.join(", ")}.`);
     if (keys && plan.skipped.length)
       lines.push(`${plural(plan.skipped.length, "selected study has", "selected studies have")} nothing to run and will be skipped.`);
     return lines.join("\n\n");
@@ -371,9 +369,9 @@
           study: "Re-run this study?" }[kind],
         confirmText(kind, plan, keys), "Run");
       if (!ok) return;
+      // exact study keys: the runners run these and nothing else
       const payload = { kind };
-      if (kind === "study") payload.only = keys[0];
-      else if (keys) payload.keys = keys.filter((k) => !plan.skipped.includes(k));
+      if (keys) payload.keys = keys.filter((k) => !plan.skipped.includes(k));
       try {
         await postJSON("api/repro/run", payload);
       } catch (e) {

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+import os
 import time
 
 import pytest
@@ -75,7 +76,8 @@ def project(tmp_path):
         (root / name).mkdir(parents=True, exist_ok=True)
     for script in ("analysis/run_reproducers.py", "analysis/run_harmonizers.py",
                    "build_repro_dossier.py", "validate_repro_dossier.py"):
-        (root / "Scripts" / script).write_text("", encoding="utf-8")
+        # the tab only hands a selection to runners that know "--keys-file"
+        (root / "Scripts" / script).write_text('# "--keys-file"\n', encoding="utf-8")
     _study(root, KEY, _facts(), dvs=[
         _dv("Belief", 0.2, source_location="Table 2", source_quote="d = 0.2"),
         _dv("Belief", -0.1, label="c vs d"),
@@ -235,10 +237,18 @@ def test_an_edit_reports_the_plain_verdict_and_can_be_undone(client, project):
 # ------------------------------------------------------------------ runs (mocked)
 @pytest.fixture
 def commands(monkeypatch):
-    """Replace the subprocess layer: record what would run."""
+    """Replace the subprocess layer: record what would run, and the selection file."""
     seen = []
-    monkeypatch.setattr(R, "_run_step",
-                        lambda cmd, *a: seen.append(cmd[3:]) or (0, False))
+
+    def fake(cmd, *a):
+        args = cmd[3:]
+        picked = [open(x.split("=", 1)[1], encoding="utf-8").read().splitlines()
+                  for x in args if x.startswith("--keys-file=")]
+        seen.append({"script": os.path.basename(args[0]), "args": args[1:],
+                     "keys": picked[0] if picked else None})
+        return 0, False
+
+    monkeypatch.setattr(R, "_run_step", fake)
     monkeypatch.setattr(R, "_interpreter", lambda: ("python", ""))
     return seen
 
@@ -253,29 +263,53 @@ def _finish(client):
     raise AssertionError("the run did not finish")
 
 
-def test_the_preview_names_what_a_substring_filter_pulls_in(client, commands):
-    plan = client.post("/api/repro/run/plan",
-                       json={"kind": "reproducers", "keys": [KEY, NODATA]}).get_json()
-    assert plan["studies"] == [KEY, OTHER]
-    assert plan["extra"] == [OTHER]
-    assert plan["skipped"] == [NODATA]
-    assert plan["n_studies"] == 2 and plan["seconds"] == 6.5
-    every = client.post("/api/repro/run/plan", json={"kind": "harmonizers"}).get_json()
+def _plan(client, kind, **extra):
+    return client.post("/api/repro/run/plan", json=dict(extra, kind=kind))
+
+
+def test_the_preview_counts_exactly_the_selection(client, commands):
+    plan = _plan(client, "reproducers", keys=[KEY]).get_json()
+    assert plan["studies"] == [KEY] and plan["n_studies"] == 1    # not "Pennycook"
+    assert plan["seconds"] == 2.5 and plan["skipped"] == []
+    plan = _plan(client, "reproducers", keys=[KEY, NODATA]).get_json()
+    assert plan["studies"] == [KEY] and plan["skipped"] == [NODATA]
+    every = _plan(client, "harmonizers").get_json()
     assert every["n_studies"] == 2 and every["seconds"] is None
     assert commands == []                                # a preview runs nothing
 
 
-def test_a_selection_reaches_the_runners_exactly(client, commands):
-    assert client.post("/api/repro/run", json={
-        "kind": "reproducers", "keys": [KEY, OTHER]}).status_code == 200
+@pytest.mark.parametrize("kind, scripts", [
+    ("reproducers", ["run_reproducers.py"]),
+    ("harmonizers", ["run_harmonizers.py"]),
+    ("dossier", ["build_repro_dossier.py", "validate_repro_dossier.py"]),
+    ("study", ["run_reproducers.py", "build_repro_dossier.py", "validate_repro_dossier.py"]),
+])
+def test_a_selection_reaches_the_runners_as_exact_keys(client, commands, kind, scripts):
+    assert client.post("/api/repro/run",
+                       json={"kind": kind, "keys": [KEY]}).status_code == 200
     assert _finish(client)["ok"] is True
-    assert commands[-1][1:] == [f"--only={KEY},{OTHER}"]
-    del commands[:]
-    # run_harmonizers matches one substring: one step per study
-    assert client.post("/api/repro/run", json={
-        "kind": "harmonizers", "keys": [KEY, OTHER]}).status_code == 200
-    assert _finish(client)["ok"] is True
-    assert [c[1:] for c in commands] == [[f"--only={KEY}"], [f"--only={OTHER}"]]
+    assert [c["script"] for c in commands] == scripts
+    for c in commands:
+        if c["script"] != "validate_repro_dossier.py":
+            assert c["keys"] == [KEY]
+            assert not [a for a in c["args"] if a.startswith("--only")]
+
+
+def test_a_study_named_by_only_is_exact_too(client, commands):
+    assert client.post("/api/repro/run",
+                       json={"kind": "study", "only": KEY}).status_code == 200
+    _finish(client)
+    assert commands[0]["keys"] == [KEY]
+
+
+def test_an_old_runner_refuses_a_selection_instead_of_matching_substrings(client, project,
+                                                                          commands):
+    (project / "Scripts" / "analysis" / "run_reproducers.py").write_text(
+        'ap.add_argument("--only")\n', encoding="utf-8")
+    for path in ("/api/repro/run", "/api/repro/run/plan"):
+        resp = client.post(path, json={"kind": "reproducers", "keys": [KEY]})
+        assert resp.status_code == 400 and "too old" in resp.get_json()["error"]
+    assert commands == []
 
 
 @pytest.mark.parametrize("keys", [[], "Cook", ["Nobody (1999)"], ["..\\x"], ["a, b"]])

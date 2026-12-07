@@ -31,7 +31,7 @@ GET  /api/repro/dossier/log/<key>    the run log tail + its resolved path (taken
 POST /api/repro/dossier/edit      narrow coder write: source_location/source_quote,
                                   verdict override + reason, gap note -> the per-study
                                   results CSV + Results/repro_dossier_edits.jsonl
-POST /api/repro/run               {kind, keys? | only?}
+POST /api/repro/run               {kind, keys? | only?}  (keys = exact study keys)
 GET  /api/repro/run/status        streamed log + ok/finished flags
 """
 
@@ -967,6 +967,10 @@ def _repro_overview_row(key, harm_by_key, repro_by_key, ds, files=None,
     row = {"study_key": key}
     row.update(flags)
     row.update({
+        # what generate_repro_wrappers would write a missing script for
+        "can_generate": not flags["has_reproducer"] and any(
+            n in files for n in ("harmonizer.py", key + " - harmonized_variables.csv",
+                                 key + " - variables.csv")),
         "fully_within": bool(is_fully_within(records)) if records else False,
         # harmonization summary (workbook)
         "mapping_vars": _int(h.get("n_mapping_rows")),
@@ -1015,7 +1019,7 @@ def _repro_overview_row(key, harm_by_key, repro_by_key, ds, files=None,
 # overview cache: a row is rebuilt only when one of its input files changed
 # ---------------------------------------------------------------------------
 # a new app version rebuilds every row: the rules that shape a row may have changed
-OVERVIEW_VERSION = f"1:{APP_VERSION}"
+OVERVIEW_VERSION = f"2:{APP_VERSION}"
 _OV = {"root": None, "rows": {}}
 _ov_lock = threading.Lock()
 _ov_progress = {"building": False, "done": 0, "total": 0, "phase": ""}
@@ -1683,12 +1687,14 @@ def _generator_available():
     return False, ""
 
 
-def _run_generator_inprocess(mod, only, emit):
-    """Run the bundled generator in this (worker) thread; returns the exit code."""
+def _run_generator_inprocess(mod, only, emit, key=None):
+    """Run the bundled generator in this (worker) thread; returns the exit code.
+    ``key`` is one exact study, ``only`` a substring."""
     emit(f"$ generate_repro_wrappers --root {S.ROOT}"
-         + (f" --only {only}" if only else "") + "\n")
+         + (f" --key {key}" if key else (f" --only {only}" if only else "")) + "\n")
     try:
-        return mod.generate(S.ROOT, only=only or None, out=lambda line: emit(line + "\n"))
+        return mod.generate(S.ROOT, only=None if key else (only or None), key=key,
+                            out=lambda line: emit(line + "\n"))
     except Exception as e:  # noqa: BLE001 - report, never kill the server thread
         emit(f"! generator failed: {type(e).__name__}: {e}\n")
         return 1
@@ -1708,11 +1714,11 @@ def _runner(name):
     return p if os.path.isfile(p) else None
 
 
-def _run_plan(kind, only, keys=None):
+def _run_plan(kind, only, keys=None, keys_file=""):
     """``([(label, runner, argv-without-interpreter, soft)], error)``.
 
-    ``keys`` is an explicit selection; run_harmonizers takes one substring only,
-    so it gets one step per selected study.
+    ``keys`` is an exact selection, handed to the runners in ``keys_file``;
+    ``only`` is the command line's substring filter.
 
     ``soft`` steps (the dossier validator) may fail without failing the run;
     their exit code is reported as a warning.
@@ -1723,8 +1729,11 @@ def _run_plan(kind, only, keys=None):
             raise LookupError(f"missing runner: {'/'.join(_RUNNERS[runner])}")
         return (label, runner, [script] + list(extra), soft)
 
-    # "--only=<v>" so a filter that starts with "-" is not read as an option
-    flt = ["--only=" + only] if only else []
+    # "--opt=<v>" so a value that starts with "-" is not read as an option
+    if keys:
+        flt = ["--keys-file=" + keys_file]
+    else:
+        flt = ["--only=" + only] if only else []
     try:
         if kind == "generate":
             gen = _generator_script()
@@ -1732,14 +1741,14 @@ def _run_plan(kind, only, keys=None):
                 return None, ("the reproduction-script generator is not available "
                               "(Scripts/generate_repro_wrappers.py is missing)")
             args = [gen, "--root", S.ROOT]
+            if keys:
+                return [(f"generate wrapper: {k}", "generate", args + ["--key=" + k], False)
+                        for k in keys], None
             # The legacy temp/ copy predates --only; passing it would be an argparse error.
             if only and os.path.dirname(gen) != S.TEMP:
                 args += ["--only=" + only]
             return [("generate wrappers", "generate", args, False)], None
         if kind == "harmonizers":
-            if keys and len(keys) > 1:
-                return [step(f"run harmonizer: {k}", "harmonizers", ["--only=" + k])
-                        for k in keys], None
             return [step("run harmonizers", "harmonizers", flt)], None
         if kind == "reproducers":
             return [step("run reproducers", "reproducers", flt)], None
@@ -1753,6 +1762,43 @@ def _run_plan(kind, only, keys=None):
     except LookupError as e:
         return None, str(e)
     return None, "unknown run kind"
+
+
+def _exact_unsupported(kind):
+    """Why this project cannot run an exact selection of ``kind`` ("" = it can).
+
+    The tab runs the project's own Scripts/; an older copy only knows substring
+    filters, which would run studies nobody selected."""
+    if kind == "generate":
+        if _generator_module() is not None:
+            return ""
+        needed = [(_generator_script(), '"--key"')]
+    else:
+        names = {"harmonizers": ["harmonizers"], "reproducers": ["reproducers"],
+                 "dossier": ["dossier"], "study": ["reproducers", "dossier"]}[kind]
+        needed = [(_runner(n), '"--keys-file"') for n in names]
+    for path, option in needed:
+        if not path:
+            continue                    # a missing runner is reported by the plan
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                supported = option in fh.read()
+        except OSError:
+            supported = False
+        if not supported:
+            return (f"This project's {os.path.basename(path)} is too old to run selected "
+                    "studies only. Update the project's Scripts folder.")
+    return ""
+
+
+def _write_selection(keys, stamp):
+    folder = os.path.join(S.TEMP, "codingstudio_repro", "selections")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, stamp + ".txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join(k + "\n" for k in keys))
+    _prune(folder, RUN_LOG_KEEP)
+    return path
 
 
 def _child_env():
@@ -1955,7 +2001,7 @@ def _merge_csv(path, backup, sheets, matches):
     return n_kept
 
 
-def _settle_aggregates(backups, runner, only, emit):
+def _settle_aggregates(backups, runner, only, emit, keys=None):
     """After a step: restore an aggregate the runner left unreadable, and merge the
     untouched studies back into one a filtered run truncated."""
     notes = []
@@ -1971,11 +2017,12 @@ def _settle_aggregates(backups, runner, only, emit):
                 notes.append(f"{name}: unreadable and the restore failed ({e}); "
                              f"backup at {backup}")
             continue
-        if not only:
+        if not only and not keys:
             continue
         try:
             fn = _merge_xlsx if path.lower().endswith(".xlsx") else _merge_csv
-            n = fn(path, backup, sheets, _only_matcher(runner, only))
+            matches = set(keys).__contains__ if keys else _only_matcher(runner, only)
+            n = fn(path, backup, sheets, matches)
             notes.append(f"{name}: merged back {n} row(s) of the studies outside the filter")
         except Exception as e:  # noqa: BLE001
             try:
@@ -2097,8 +2144,8 @@ def _repro_steps(kind, only, stamp, emit, done, keys=None):
                 state.update(steps=["generate wrappers"], step="generate wrappers",
                              step_index=0)
             rc = 0
-            for one in (keys or [only]):
-                rc = _run_generator_inprocess(mod, one, emit) or rc
+            for one in (keys or [None]):
+                rc = _run_generator_inprocess(mod, only, emit, key=one) or rc
                 if _run_proc["cancel"]:
                     break
             emit(f"[exit {rc}]\n")
@@ -2114,7 +2161,16 @@ def _repro_steps(kind, only, stamp, emit, done, keys=None):
     if note:
         emit(note + "\n")
 
-    plan, err = _run_plan(kind, only, keys)
+    keys_file = ""
+    if keys and kind != "generate":
+        try:
+            keys_file = _write_selection(keys, stamp)
+        except OSError as e:
+            emit(f"! could not write the study selection: {e}\n")
+            done(False, str(e))
+            return
+        emit(f"selected {len(keys)} study(ies): " + "; ".join(keys) + "\n")
+    plan, err = _run_plan(kind, only, keys, keys_file)
     if err:
         emit("! " + err + "\n")
         done(False, err)
@@ -2146,12 +2202,13 @@ def _repro_steps(kind, only, stamp, emit, done, keys=None):
         emit(f"\n=== [{i + 1}/{len(plan)}] {label} ===\n$ {shown}\n")
         # what this step was restricted to (decides the merge of the summaries)
         step_only = next((a[len("--only="):] for a in args if a.startswith("--only=")), "")
+        step_keys = keys if any(a.startswith("--keys-file=") for a in args) else None
         backups = []
         try:
             backups = _backup_aggregates(runner, f"{stamp}-{i}")
         except OSError as e:
             emit(f"! could not back up the aggregate ({e})\n")
-            if only:
+            if only or keys:
                 # without the backup a filtered run would truncate the summary
                 done(False, f"backup failed: {e}")
                 return
@@ -2164,7 +2221,7 @@ def _repro_steps(kind, only, stamp, emit, done, keys=None):
             return
         emit(f"[exit {rc} after {time.time() - t0:.1f}s]\n")
         log(f"repro run kind={kind} step={label!r} only={only!r} rc={rc}")
-        notes = _settle_aggregates(backups, runner, step_only, emit)
+        notes = _settle_aggregates(backups, runner, step_only, emit, step_keys)
         with _repro_lock:
             state["notes"].extend(notes)
             cancelled = _run_proc["cancel"]
@@ -2233,31 +2290,28 @@ def _selection(payload):
         return None, ""
     if not isinstance(keys, list) or not keys:
         return None, "keys must be a non-empty list of studies"
-    keys = [str(k).strip() for k in keys]
+    keys = list(dict.fromkeys(str(k).strip() for k in keys))
     for k in keys:
-        # the runners split their filter on commas
-        if not (_safe_key(k) and "," not in k and _known_key(k)):
+        if not (_safe_key(k) and k.isprintable() and _known_key(k)):
             return None, f"unknown study: {k}"
     return keys, ""
 
 
-def _run_preview(kind, keys, only=""):
-    """What a run would touch.  The runners filter by substring, so a selection
-    can pull in further studies: they are listed, never silently included."""
+def _run_preview(kind, keys):
+    """What a run would touch: of the selected studies (exact keys), or of all,
+    those that have something to run for ``kind``."""
     rows = _overview_rows()[0]
     wanted = {
         "harmonizers": lambda r: r["has_harmonizer"],
         "reproducers": lambda r: r["has_reproducer"],
         "study": lambda r: r["has_reproducer"],
-        "generate": lambda r: r["has_harmonized"] and not r["has_reproducer"],
+        "generate": lambda r: r["can_generate"],
         "dossier": lambda r: True,
     }[kind]
     eligible = [r for r in rows if wanted(r)]
-    if keys or only:
-        needles = [k.lower() for k in keys] if keys else \
-            [p.strip().lower() for p in only.split(",") if p.strip()]
-        eligible = [r for r in eligible
-                    if any(n in r["study_key"].lower() for n in needles)]
+    if keys:
+        chosen = set(keys)
+        eligible = [r for r in eligible if r["study_key"] in chosen]
     names = [r["study_key"] for r in eligible]
     timed = [r["runtime_s"] for r in eligible if r.get("runtime_s") is not None]
     reruns = kind in ("reproducers", "study")
@@ -2265,7 +2319,6 @@ def _run_preview(kind, keys, only=""):
         "kind": kind,
         "n_studies": len(names),
         "studies": names[:50],
-        "extra": [n for n in names if keys and n not in keys],
         "skipped": [k for k in keys or [] if k not in names],
         "seconds": round(sum(timed), 1) if reruns and timed else None,
         "n_timed": len(timed) if reruns else 0,
@@ -2279,6 +2332,8 @@ def api_repro_run_plan():
     if not isinstance(payload, dict) or payload.get("kind") not in RUN_KINDS:
         return jsonify({"ok": False, "error": "unknown run kind"}), 400
     keys, error = _selection(payload)
+    if not error and keys:
+        error = _exact_unsupported(payload["kind"])
     if error:
         return jsonify({"ok": False, "error": error}), 400
     return jsonify(dict(_run_preview(payload["kind"], keys), ok=True))
@@ -2299,12 +2354,18 @@ def api_repro_run():
     keys, error = _selection(payload)
     if error:
         return jsonify({"ok": False, "error": error}), 400
+    if kind == "study":
+        if not keys and _safe_key(only) and _known_key(only):
+            keys = [only]               # one study is always an exact selection
+        if not keys or len(keys) != 1:
+            return jsonify({"ok": False, "error": "kind 'study' needs a known study key"}), 400
     if keys:
-        only = ",".join(keys)
+        error = _exact_unsupported(kind)
+        if error:
+            return jsonify({"ok": False, "error": error}), 400
+        only = ", ".join(keys)          # shown in the run status
     elif only and not _ONLY_OK.match(only):
         return jsonify({"ok": False, "error": "invalid study filter"}), 400
-    if kind == "study" and not (_safe_key(only) and _known_key(only)):
-        return jsonify({"ok": False, "error": "kind 'study' needs a known study key"}), 400
     status = start_repro_run(kind, only, keys)
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
