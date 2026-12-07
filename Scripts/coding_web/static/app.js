@@ -3476,7 +3476,13 @@
       if (outcome.draft) outcome.draft.values[name] = clone(value);
       outcome.rows.forEach(({ dv }) => { dv[name] = clone(value); });
     };
-    const row = fieldRow(f, proxy, { write, onChange: onEdit });
+    // shown when any of its results would show it: a "varies" blank in the
+    // overlay must not make a dependent field disappear
+    const hidden = outcome.rows.length
+      ? outcome.rows.every(({ dv }) => fieldHiddenFor(f, dv))
+      : fieldHiddenFor(f, proxy);
+    if (hidden) return null;
+    const row = fieldRow(Object.assign({}, f, { show_if: null }), proxy, { write, onChange: onEdit });
     if (!row) return null;
     if (state0.varies) {
       const note = el("div", "out-varies");
