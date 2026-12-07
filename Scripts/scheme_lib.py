@@ -68,6 +68,11 @@ EDITORS = (
 #: Where a field lives.
 SCOPES = ("study", "metric", "module")
 
+#: Where a result-row (metric/DV) field appears in the coding form's row.
+#: This is an OPTIONAL display property, not part of the stored coding: a
+#: field without a layer is valid and simply follows the form's own layout.
+FIELD_LAYERS = ("outcome", "contrast", "numbers", "detail")
+
 #: Operators a condition may use.
 CONDITION_OPS = (
     "in", "not_in", "equals", "not_equals", "not_empty", "empty",
@@ -314,6 +319,20 @@ def normalise_role(role):
         return None
     role = role.strip()
     return role if role in ALL_ROLES else None
+
+
+def normalise_layer(layer):
+    """Return a field's result-row layer as text, or ``None``.
+
+    The value is lower-cased and stripped but *not* checked against
+    :data:`FIELD_LAYERS`: an unknown layer is kept so
+    :func:`validate_scheme` can report the typo instead of the normaliser
+    silently throwing the author's intent away.  Absent or blank means "no
+    layer", which is the default and is always valid.
+    """
+    if layer is None:
+        return None
+    return _as_text(layer).strip().lower() or None
 
 
 def normalise_options(raw):
@@ -601,6 +620,12 @@ def normalise_field(raw, fallback_group=DEFAULT_GROUP, scope="study"):
         "legacy_options": normalise_options(raw.get("legacy_options")),
         "columns": normalise_columns(raw.get("columns")),
         "role": role,
+        # OPTIONAL display properties of a result-row field.  They never
+        # change a stored value; absent means "no layer" / false.  An unknown
+        # layer is kept for ``validate_scheme`` to report (see
+        # :func:`normalise_layer`).
+        "layer": normalise_layer(raw.get("layer")),
+        "advanced": _as_bool(raw.get("advanced"), False),
         "required": _as_bool(raw.get("required")),
         "derived": _as_bool(raw.get("derived")),
         "moderator": _as_bool(raw.get("moderator"), True),
@@ -1003,6 +1028,19 @@ def validate_scheme(scheme):
                     f"Role '{field['role']}' is claimed by both '{owner}' and '{name}'.",
                     where)
             role_owners.setdefault(field["role"], name)
+        # OPTIONAL result-row display properties: absent is valid, an unknown
+        # layer is not, and a layer outside the result-row scope cannot be
+        # used by the form (it never lays those fields out in a row).
+        layer = field.get("layer")
+        if layer is not None and layer not in FIELD_LAYERS:
+            add("error", "invalid_layer",
+                f"Field '{name}' has the unknown result-row layer '{layer}' "
+                f"(known: {', '.join(FIELD_LAYERS)}).", where)
+        elif layer is not None and field.get("scope") != "metric":
+            add("warning", "layer_outside_rows",
+                f"Field '{name}' carries the result-row layer '{layer}' but "
+                "is not a result-row (metric) field, so the form never uses it.",
+                where)
         if field.get("scope") == "study" and field.get("group") not in group_names:
             add("warning", "unknown_group",
                 f"Field '{name}' points at the unknown group "

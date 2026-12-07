@@ -19,6 +19,7 @@ The tables below transcribe the hardcoded lookups that today live in
 
 from __future__ import annotations
 
+import dv_row_layout as DRL
 import scheme_lib as SL
 import scheme_instructions as SI
 
@@ -513,6 +514,13 @@ def _decorate(field, scope):
     # fail-open rule as ``scheme_lib.eval_condition``.
     if name in FORM_HIDDEN:
         field["coder"] = dict(field.get("coder") or {}, form="hide")
+    if scope == "metric":
+        # Where the field sits in a result (DV) row, and whether the coding
+        # form folds it away behind "More" by default.  Both are OPTIONAL
+        # DISPLAY data: the stored coding keeps its field name, type and
+        # value (see ``dv_row_layout``).
+        field["layer"] = DRL.layer_of(name)
+        field["advanced"] = DRL.is_advanced(name)
     # A dependent field only shows when its condition holds (fail-open).
     show_if = FORM_SHOW_IF.get(name)
     if show_if:
