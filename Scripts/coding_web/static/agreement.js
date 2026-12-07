@@ -660,7 +660,8 @@
       ? `<blockquote class="ag-proof"><span class="ag-proof-tag">p. ${esc(r.source_page || "?")}${r.source_coder ? ` · quoted by ${esc(r.source_coder)}` : ""}</span>${esc(r.source_quote)}</blockquote>`
       : "";
     const chips = Object.entries(r.values || {}).map(([who, val], i) => chipHtml(r, who, val, i)).join("");
-    const where = S.group === "field" ? r.key : r.study_id;
+    // in the field queue each card names its paper (an abstract record by its title)
+    const where = S.scope === "abstract" ? labelForStudy(r.key) : r.key;
     const badges = (r.rater_only ? ` <span class="ag-badge" title="Only in a coder's file: there is no consensus row to settle into">not in consensus</span>` : "") +
       (r.settled && r.applied === false && r.apply_note
         ? ` <span class="ag-badge warn" title="${esc(r.apply_note)}">recorded, not written to consensus</span>` : "");
@@ -682,7 +683,7 @@
     }
     return `<div class="ag-confcard${r.rater_only ? " rateronly" : ""}" ${attrs}>
         <div class="ag-confhead">
-          ${S.group === "field" ? `<span class="sid">${esc(where)} · ${esc(r.study_id)}</span>` : ""}
+          ${S.group === "field" ? `<span class="sid">${esc(where)}${S.scope === "abstract" ? "" : ` · ${esc(r.study_id)}`}</span>` : ""}
           <span class="fld">${esc(r.field_label)}${esc(dv)}${badges}</span>
         </div>
         ${proof}
@@ -1161,7 +1162,9 @@
       host.classList.remove("pdf-mode");
       host.innerHTML = `<p class="side-hint" style="padding:16px">Loading abstract…</p>`;
       try {
-        const d = await api(`api/screening/abstract/${encodeURIComponent(S.study)}`);
+        const want = S.study;
+        const d = await api(`api/screening/abstract/${encodeURIComponent(want)}`);
+        if (want !== S.study || S.scope !== "abstract") return;
         const rec = d.record || {};
         host.innerHTML = `<article class="ag-abs">` +
           `<h2 class="ag-abs-title">${esc(rec.title || "(no title)")}</h2>` +
@@ -1176,7 +1179,9 @@
       host.classList.add("pdf-mode");
       host.innerHTML = `<p class="side-hint" style="padding:16px">Loading PDF…</p>`;
       try {
-        const info = await api(`api/pdfinfo/${encodeURIComponent(S.study)}`);
+        const want = S.study;
+        const info = await api(`api/pdfinfo/${encodeURIComponent(want)}`);
+        if (want !== S.study || S.scope !== "fulltext" || S.viewer !== "pdf") return;
         S.pages = info.pages || 0;
         S.pageSize = info.size || null;
         if (!S.pages) {
@@ -1196,7 +1201,9 @@
     host.classList.remove("pdf-mode");
     host.innerHTML = `<p class="side-hint" style="padding:16px">Loading text…</p>`;
     try {
-      const d = await api(`api/text/${encodeURIComponent(S.study)}`);
+      const want = S.study;
+      const d = await api(`api/text/${encodeURIComponent(want)}`);
+      if (want !== S.study || S.scope !== "fulltext" || S.viewer !== "text") return;
       host.innerHTML = d.text
         ? `<pre class="text ag-text">${esc(d.text)}</pre>`
         : `<div class="ag-empty">No extracted text for this study.</div>`;
@@ -1246,7 +1253,8 @@
   }
 
   async function resolveCard(card, value) {
-    if (S.busy || !card) return;
+    // a dimmed list is about to be replaced: its cards take no decision
+    if (S.busy || !card || $("#ag-conflist").classList.contains("ag-stale")) return;
     const clearing = value === null;
     if (!clearing && !String(value).trim()) return;
     S.busy = true;
@@ -1262,7 +1270,7 @@
     try {
       if (card.dataset.key !== S.study) S.study = card.dataset.key;
       await holdStudyLock();
-      if (lockedNow()) return;
+      if (lockedNow()) { S.busy = false; return; }
       const res = await post(resolveUrl(scope), { ...body, master: S.master, value });
       saved = true;
       if (clearing) {
@@ -1276,12 +1284,14 @@
       }
     } catch (e) {
       toast(clearing ? "Could not undo" : "Could not settle", "err", String(e.message || e));
+    }
+    try {
+      if (!saved) return;
+      S.expanded.delete(card.dataset.ck);
+      await loadConflicts();
     } finally {
       S.busy = false;
     }
-    if (!saved) return;
-    S.expanded.delete(card.dataset.ck);
-    await loadConflicts();
     if (S.tab === "conflicts" && S.fast) {
       const cards = openCards();
       const next = cards.length ? cards[Math.min(prevIdx, cards.length - 1)] : null;
@@ -1375,6 +1385,8 @@
     if (scope === S.scope) return;
     releaseStudyLock();
     S.scope = scope;
+    S.seq += 1;                             // answers still on their way are void
+    S.relSeq += 1;
     $$("#ag-scope button").forEach((b) => b.classList.toggle("active", b.dataset.agscope === scope));
     resetSelection();
     S.viewer = "";
@@ -1382,7 +1394,9 @@
     ["#ag-rel-table", "#ag-kpis", "#ag-rel-warn", "#ag-dv-align", "#ag-conflist", "#ag-studies",
      "#ag-fields", "#ag-raters", "#ag-conftail"].forEach((q) => { $(q).innerHTML = ""; });
     S.conf = null; S.studies = [];
+    $("#ag-studycount").textContent = $("#ag-fieldcount").textContent = "–";
     syncConflictToolbar(null);
+    await loadViewer();
     try { await loadRaters(); } catch (e) { toast("Could not list the coders", "err", String(e.message || e)); }
     refresh();
     loadLlmExcluded();
