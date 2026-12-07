@@ -101,6 +101,7 @@ CLASSIFICATION: dict[str, str] = {
     "core.api_coding_delete": ALLOW,
     "core.api_extraction": ALLOW,
     "core.api_notes": ALLOW,
+    "core.api_paper_meta": ALLOW,                     # screening title/authors/DOI
     "core.api_papers": ALLOW,
     "core.api_papers_progress": ALLOW,
     "core.api_pdfinfo": ALLOW,

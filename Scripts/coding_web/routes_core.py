@@ -4,6 +4,7 @@ from flask import Blueprint, Response, abort, jsonify, request, send_file, send_
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from studio_lib import APP_VERSION, PAGE_SCALE, _MISSING, _PAGE_NUM, _pdf_text, atomic_replace, invalidate_dir, legacy_schema_document, load_extraction, pdf_page_size, pdf_page_spans, pdf_pages, render_page, safe_token, search_pdf, summarise, supplements, validate_records, write_json_atomic
 from studio_state import FROZEN, S, STATIC, config_path, configure, has_data, log, paper_keys, refresh_keys, save_config
@@ -173,6 +174,121 @@ def api_papers():
         s["fully_within"] = bool(s.get("fully_within"))
         papers.append(s)
     return jsonify({"papers": papers})
+
+
+# ------------------------------------------- what screening knows about a study
+# Title, authors, year and DOI of the screening record: the coding form
+# pre-fills a NEW coding with them.  The master workbook takes many seconds to
+# read, so the table is built once in the background and kept in temp/.
+_META_FIELDS = ("title", "authors", "year", "doi")
+_META_LOCK = threading.Lock()
+_META = {"stamp": None, "table": None, "thread": None}
+
+
+def _meta_source():
+    """The screening table to read: the small records file, else the workbook."""
+    for rel in (os.path.join("Project", "master_records.csv.gz"), "master_dataset.xlsx"):
+        path = os.path.join(S.ROOT, rel)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _read_study_meta(source, keys, extraction):
+    """``{study key: {title, authors, year, doi}}`` from the screening table.
+
+    A row belongs to a study when its PDF file name is the study key, else (for
+    a study that already has an extraction) when DOI or title agree.
+    """
+    from fulltext_lib import _extraction_info, _norm, _norm_doi
+    from screening_lib import _locate_columns, _table_source, _year_of
+
+    by_name, by_doi, by_title = {}, {}, {}
+    _title, _row, head, rows, close = _table_source(source)
+    try:
+        cols = _locate_columns(head)[0]
+        pdf = head.index("PDF_Filename") if "PDF_Filename" in head else None
+        for row in rows:
+            def cell(i):
+                return "" if i is None or i >= len(row) or row[i] is None else row[i]
+
+            meta = {f: str(cell(cols.get(f))).strip() for f in _META_FIELDS}
+            meta["year"] = _year_of(meta["year"])
+            meta["doi"] = re.sub(r"^https?://(dx\.)?doi\.org/", "", meta["doi"], flags=re.I)
+            name = str(cell(pdf)).strip()
+            if name:
+                by_name.setdefault(os.path.splitext(os.path.basename(name))[0], meta)
+            if meta["doi"]:
+                by_doi.setdefault(_norm_doi(meta["doi"]), meta)
+            if meta["title"]:
+                by_title.setdefault(_norm(meta["title"]), meta)
+    finally:
+        close()
+    info = _extraction_info(extraction)
+    table = {}
+    for key in keys:
+        doi, title = info.get(key) or ("", "")
+        meta = by_name.get(key) or by_doi.get(doi) or by_title.get(title)
+        if meta:
+            table[key] = meta
+    return table
+
+
+def _build_study_meta(source, stamp, keys, extraction, cache):
+    try:
+        table = _read_study_meta(source, keys, extraction)
+        write_json_atomic(cache, {"stamp": stamp, "table": table})
+    except Exception as exc:  # noqa: BLE001 - pre-filling is a convenience only
+        log(f"study metadata not read from {os.path.basename(source)}: {exc!r}")
+        table = {}
+    with _META_LOCK:
+        if _META["stamp"] == stamp:
+            _META["table"] = table
+
+
+def _study_meta(wait):
+    """The table, or ``None`` while it is still being built after *wait* seconds."""
+    source = _meta_source()
+    if source is None:
+        return {}
+    try:
+        st = os.stat(source)
+    except OSError:
+        return {}
+    stamp = [os.path.abspath(source), st.st_size, st.st_mtime_ns, len(S.KEYS)]
+    cache = os.path.join(S.TEMP, "study_meta.json")
+    with _META_LOCK:
+        if _META["stamp"] != stamp:
+            _META.update(stamp=stamp, table=None, thread=None)
+            try:
+                with open(cache, encoding="utf-8") as fh:
+                    saved = json.load(fh)
+                if saved.get("stamp") == stamp:
+                    _META["table"] = saved["table"]
+            except (OSError, ValueError, KeyError, AttributeError):
+                pass
+        if _META["table"] is None and _META["thread"] is None:
+            _META["thread"] = threading.Thread(
+                target=_build_study_meta, daemon=True,
+                args=(source, stamp, list(S.KEYS), S.EXTRACTION, cache))
+            _META["thread"].start()
+        thread, table = _META["thread"], _META["table"]
+    if table is None and thread is not None:
+        thread.join(wait)
+        table = _META["table"]
+    return table
+
+
+@bp.get("/api/papers/meta/<path:key>")
+def api_paper_meta(key):
+    """Screening metadata of one study; ``pending`` while it is still being read."""
+    if key not in S.KEYS:
+        abort(404)
+    table = _study_meta(wait=2.0)
+    if table is None:
+        return jsonify({"key": key, "pending": True, "meta": {}})
+    return jsonify({"key": key, "pending": False, "meta": table.get(key) or {}})
+
 
 @bp.get("/api/extraction/<path:key>")
 def api_extraction(key):
