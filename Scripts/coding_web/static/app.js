@@ -1678,32 +1678,128 @@
     return allDvFields().some((f) => fieldMatches(f, q));
   }
 
-  function makeSection(title, subtitle) {
+  /* ---------------------------------------------------------- sections
+     Every part of the form is the same collapsible element: title, a small
+     progress ring with "filled/total", and an amber dot while something
+     required is missing.  Open/closed is remembered per section. */
+  const SECTION_STORE = "cs.sections";
+
+  function sectionStates() {
+    try { return JSON.parse(localStorage.getItem(SECTION_STORE) || "{}") || {}; }
+    catch { return {}; }
+  }
+
+  function rememberSections(changes) {
+    safeStore(SECTION_STORE, JSON.stringify(Object.assign(sectionStates(), changes)));
+  }
+
+  function makeSection(id, title) {
     const sec = el("details", "section");
-    const key = title;
-    sec.open = !state.openSections.has("closed:" + key);
+    sec.dataset.sec = id;
+    sec.open = sectionStates()[id] !== false;
     const sum = el("summary");
     const c = icon("i-caret", 14);
     c.classList.add("caret");
     sum.appendChild(c);
-    sum.appendChild(el("span", null, title));
-    if (subtitle) sum.appendChild(el("span", "count", subtitle));
+    sum.appendChild(el("span", "sec-title", title));
+    const tools = el("span", "sec-tools");
+    sum.appendChild(tools);
+    const meta = el("span", "sec-meta");
+    const ring = el("span", "sec-ring");
+    const count = el("span", "sec-count");
+    const dot = el("span", "sec-dot");
+    dot.title = "Something required is missing";
+    meta.append(dot, ring, count);
+    sum.appendChild(meta);
     sec.appendChild(sum);
-    sec.addEventListener("toggle", () => {
-      if (sec.open) state.openSections.delete("closed:" + key);
-      else state.openSections.add("closed:" + key);
-    });
     // In coder mode the native open/close toggle is replaced: clicking a category
     // makes it the single active one (CSS hides the others) and focuses + locates
     // its first variable, so the paper follows.
     sum.addEventListener("click", (e) => {
-      if (!state.coderMode) return;
-      e.preventDefault();
-      coderActivateSection(sec);
+      if (state.coderMode) {
+        e.preventDefault();
+        coderActivateSection(sec);
+        return;
+      }
+      rememberSections({ [id]: !sec.open });    // the click is about to flip it
     });
     const body = el("div", "group-body grid-fields");
     sec.appendChild(body);
-    return { sec, body, sum };
+    return { sec, body, sum, tools };
+  }
+
+  /* ``progress()`` -> {done, total, missing, text}: repainted after edits. */
+  function setProgress(sec, progress) {
+    sec._progress = progress;
+    paintProgress(sec);
+  }
+
+  function paintProgress(sec) {
+    if (!sec._progress) return;
+    const { done, total, missing, text } = sec._progress();
+    const ring = sec.querySelector(":scope > summary .sec-ring");
+    const pct = total ? Math.round((100 * done) / total) : 0;
+    ring.style.setProperty("--p", String(pct));
+    ring.hidden = !total;
+    ring.classList.toggle("full", !!total && done >= total && !missing);
+    sec.querySelector(":scope > summary .sec-count").textContent =
+      text != null ? text : (total ? `${done}/${total}` : "");
+    sec.querySelector(":scope > summary .sec-dot").hidden = !missing;
+  }
+
+  /* Progress of a set of schema fields: filled of shown, amber when a required
+     one is empty.  ``current`` returns the object being edited (with an
+     intervention selected that is a fresh overlay each time). */
+  function fieldProgress(fields, current, q) {
+    return () => {
+      const obj = current();
+      const shown = fields.filter((f) => !fieldHiddenFor(f, obj));
+      return {
+        done: sectionCount(shown, obj),
+        total: shown.length,
+        missing: shown.some((f) => f.required && isEmptyVal(obj[f.name])),
+        text: q ? `${shown.length} match${shown.length === 1 ? "" : "es"}` : null,
+      };
+    };
+  }
+
+  /* Search and Missing-only override the remembered state for this render. */
+  function forceSection(sec, q) {
+    if (state.missingsOnly && !q) sec.open = false;
+    if (q) sec.open = true;
+  }
+
+  function setAllSections(open) {
+    const changes = {};
+    $$("#form details.section").forEach((s) => {
+      s.open = open;
+      changes[s.dataset.sec] = open;
+    });
+    rememberSections(changes);
+  }
+
+  function formToolbar() {
+    const bar = el("div", "form-tools");
+    const mk = (label, onClick) => {
+      const b = el("button", "linkish", label);
+      b.type = "button";
+      b.addEventListener("click", onClick);
+      bar.appendChild(b);
+    };
+    bar.appendChild(el("span", "form-tools-note"));
+    mk("Expand all", () => setAllSections(true));
+    mk("Collapse all", () => setAllSections(false));
+    return bar;
+  }
+
+  let progressTimer = null;
+  function scheduleProgress() {
+    clearTimeout(progressTimer);
+    progressTimer = setTimeout(refreshProgress, 150);
+  }
+
+  function refreshProgress() {
+    $$("#form details.section").forEach(paintProgress);
   }
 
   function renderForm() {
@@ -1742,6 +1838,15 @@
     prefillControlGroups(rec);
     const view = effectiveView(rec);
     ensureModuleFields(view.obj);
+    // the object the progress rings read: fresh while an arm is selected, since
+    // an edit there lands in the arm's overrides, not in the rendered overlay
+    const current = () => {
+      if (!view.inter) return rec;
+      const o = effectiveView(rec).obj;
+      ensureModuleFields(o);
+      return o;
+    };
+    form.appendChild(formToolbar());
     const fieldOpts = (f) => (view.inter ? {
       write: view.write,
       overridden: hasOverride(view.inter, f.name),
@@ -1756,12 +1861,9 @@
       if (q) fields = fields.filter((f) => fieldMatches(f, q));
       fields = fields.filter((f) => !fieldHiddenFor(f, view.obj));
       if (!fields.length) return;
-      const subtitle = q
-        ? `${fields.length} match${fields.length === 1 ? "" : "es"}`
-        : `${sectionCount(fields, view.obj)}/${fields.length} set`;
-      const { sec, body } = makeSection(g, subtitle);
-      if (state.missingsOnly && !q) sec.open = false;
-      if (q) sec.open = true;
+      const { sec, body } = makeSection(g, g);
+      forceSection(sec, q);
+      setProgress(sec, fieldProgress(fields, current, q));
       fields.forEach((f) => {
         const def = view.inter && f.name === "Intervention_Type" ? interventionTypeField(f) : f;
         appendFieldRow(body, def, view.obj, fieldOpts(f));
@@ -1769,7 +1871,7 @@
       form.appendChild(sec);
     });
 
-    const modSec = moduleSection(view.obj, q, fieldOpts);
+    const modSec = moduleSection(view.obj, q, fieldOpts, current);
     if (modSec) form.appendChild(modSec);
 
     const modNames = new Set();
@@ -1784,9 +1886,9 @@
         && !fieldHiddenFor(fieldIndex.get(k), view.obj)
     );
     if (otherModule.length) {
-      const { sec, body } = makeSection("Fields from other modules", `${otherModule.length} kept`);
-      if (state.missingsOnly && !q) sec.open = false;
-      if (q) sec.open = true;
+      const { sec, body } = makeSection("other-modules", "Fields from other modules");
+      forceSection(sec, q);
+      setProgress(sec, () => ({ done: 0, total: 0, missing: false, text: `${otherModule.length} kept` }));
       otherModule.forEach((k) => appendFieldRow(body, fieldIndex.get(k), view.obj,
         Object.assign({ showName: true }, fieldOpts(fieldIndex.get(k)))));
       form.appendChild(sec);
@@ -1797,9 +1899,9 @@
         && fieldMatches(guessDef(k, view.obj[k]), q)
     );
     if (extras.length) {
-      const { sec, body } = makeSection("Additional fields (not in schema)", `${extras.length}`);
-      if (state.missingsOnly && !q) sec.open = false;
-      if (q) sec.open = true;
+      const { sec, body } = makeSection("extra-fields", "Additional fields (not in schema)");
+      forceSection(sec, q);
+      setProgress(sec, () => ({ done: 0, total: 0, missing: false, text: String(extras.length) }));
       extras.forEach((k) => {
         const def = guessDef(k, view.obj[k]);
         body.appendChild(fieldRow(def, view.obj, Object.assign({ showName: true }, fieldOpts(def))));
@@ -1824,7 +1926,7 @@
     renderCompareGutter();
   }
 
-  function moduleSection(obj, q, fieldOpts) {
+  function moduleSection(obj, q, fieldOpts, current) {
     const names = recordModules(obj);
     const mods = names.map((n) => state.schema.modules[n]).filter(Boolean);
     const seen = new Set();
@@ -1838,12 +1940,9 @@
     const title = mods.length
       ? `Intervention module — ${mods.map((m) => m.label || "").filter(Boolean).join(" + ")}`
       : "Intervention module";
-    const { sec, body } = makeSection(
-      title,
-      mods.length ? `${sectionCount(fields, obj)}/${fields.length} set` : ""
-    );
-    if (state.missingsOnly && !q) sec.open = false;
-    if (q) sec.open = true;
+    const { sec, body } = makeSection("module", title);
+    forceSection(sec, q);
+    if (mods.length) setProgress(sec, fieldProgress(fields, current || (() => obj), q));
     if (!mods.length) {
       const empty = el("div", "empty");
       empty.appendChild(icon("i-alert", 26));
@@ -1932,45 +2031,41 @@
       .filter(({ i }) => scope.indexes.has(i));
     let rows = q ? allRows.filter((r) => dvMatches(r.dv, q)) : allRows;
     if (q && !rows.length) return null;
-    const wrapped = el("div", "section dv-section");
-    wrapped.open = true;
-    const sum = el("summary");
-    const c = icon("i-caret", 14);
-    c.classList.add("caret");
-    sum.appendChild(c);
-    sum.appendChild(el("span", null, "DV metrics (contrasts)"));
+    const made = makeSection("results", "Results");
+    const wrapped = made.sec;
+    wrapped.classList.add("dv-section");
+    if (state.missingsOnly || q) wrapped.open = true;
     const total = scope.indexes.size;
-    const missing = rec.DV_Metrics
-      .map((dv, i) => (scope.indexes.has(i) && dvStatus(dv).cls !== "ok" ? i : -1))
-      .filter((i) => i >= 0).length;
-    const countText = q
-      ? `${rows.length} matching row${rows.length === 1 ? "" : "s"}`
-      : (state.missingsOnly ? `${missing} missing of ${total}` : `${total} row${total === 1 ? "" : "s"}`);
-    sum.appendChild(el("span", "count", countText));
+    const incomplete = () => rec.DV_Metrics
+      .filter((dv, i) => scope.indexes.has(i) && dvStatus(dv).cls === "warn").length;
+    setProgress(wrapped, () => ({
+      done: total - incomplete(),
+      total,
+      missing: incomplete() > 0,
+      text: q ? `${rows.length} matching` : null,
+    }));
     if (scope.arm) {
       const sc = el("span", "dv-scope",
         state.showAllDvs
           ? `all interventions · ${scope.total}`
           : `${armTitle(scope.arm)} · ${total}/${scope.total}` +
             (scope.hidden ? ` (${scope.hidden} other arm${scope.hidden === 1 ? "" : "s"} hidden)` : ""));
-      sc.title = "The DV list is scoped to the selected intervention; unbound contrasts are shared.";
-      sum.appendChild(sc);
-      const toggle = el("button", "btn ghost");
+      sc.title = "The list shows the selected intervention; results without an intervention are shared.";
+      made.tools.appendChild(sc);
+      const toggle = el("button", "linkish");
       toggle.type = "button";
       toggle.tabIndex = -1;
-      toggle.style.marginLeft = "8px";
       toggle.textContent = state.showAllDvs ? "Only this arm" : "Show all arms";
       toggle.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
         state.showAllDvs = !state.showAllDvs;
         renderForm();
       });
-      sum.appendChild(toggle);
+      made.tools.appendChild(toggle);
     }
     const add = el("button", "btn ghost");
     add.type = "button";
     add.tabIndex = -1;
-    add.style.marginLeft = "10px";
     add.appendChild(icon("i-plus", 13));
     add.appendChild(el("span", null, "Add DV"));
     add.addEventListener("click", (e) => {
@@ -1984,19 +2079,11 @@
       rec.DV_Metrics.push(nd);
       state.openDv.add(rec.DV_Metrics.length - 1);
       dvAutoFill.clear();
+      wrapped.open = true;
       touch();
       renderForm();
     });
-    sum.appendChild(add);
-    wrapped.appendChild(sum);
-    // The DV section is a plain div (not a native <details>), so it needs the
-    // same coder-mode activation as the other categories or it can never be
-    // opened while coding.  This is what made the DV category unreachable.
-    sum.addEventListener("click", (e) => {
-      if (!state.coderMode) return;
-      e.preventDefault();
-      coderActivateSection(wrapped);
-    });
+    made.tools.appendChild(add);
 
     const body = el("div", "group-body");
     const shown = q ? rows : (state.missingsOnly ? rows.filter((r) => dvStatus(r.dv).cls !== "ok") : rows);
@@ -4392,12 +4479,8 @@
     $$("#form .section").forEach((sec) => {
       let keep = false;
       if (armFocus) {
-        const titleEl = sec.querySelector("summary > span");
-        const title = (titleEl && titleEl.textContent || "").trim();
         keep = sec.classList.contains("dv-section")
-          || title === "Sample"
-          || title === "Intervention"
-          || title.startsWith("Intervention module");
+          || ["Sample", "Intervention", "module"].includes(sec.dataset.sec);
       }
       sec.classList.toggle("arm-keep", keep);
     });
@@ -5307,6 +5390,8 @@
     };
     formEl.addEventListener("input", scheduleCompareRefresh);
     formEl.addEventListener("change", scheduleCompareRefresh);
+    // the progress rings follow every edit (chips commit through a click)
+    ["input", "change", "click", "keyup"].forEach((t) => formEl.addEventListener(t, scheduleProgress));
     formEl.addEventListener("focusin", (e) => {
       const gridInput = e.target.matches && e.target.matches(".dv-grid-input, .dv-tp") ? e.target : null;
       const row = e.target.closest(".field");
