@@ -2021,15 +2021,160 @@
     return def;
   }
 
+  /* ---------------------------------------------------------- field layers
+     The scheme may say where a result field belongs (``layer``) and whether it
+     starts folded (``advanced``); these tables are the fallback. */
+  const DV_LAYERS = {
+    outcome: ["dv_name", "dv_domain", "score_types", "discernment_defined_as", "dv_polarity",
+      "scale_type", "scale_points", "scale_min", "scale_max"],
+    contrast: ["comparison_label", "group1_label", "group2_label", "contrast_type", "eligible_primary",
+      "timepoint_1", "timepoint_2", "posttest_type", "delay_weeks"],
+    numbers: ["n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i",
+      "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
+      "n1i_post", "m1i_post", "sd1i_post", "n2i_post", "m2i_post", "sd2i_post",
+      "n_total", "t_val", "F_val", "df_num", "df_den", "r_val", "yi", "vi", "sei", "d_val", "g_val",
+      "d_ci_low", "d_ci_high", "g_ci_low", "g_ci_high", "d_se", "g_se", "log_odds", "odds_ratio",
+      "or_ci_low", "or_ci_high", "risk_ratio", "beta_val", "beta_se", "z_val",
+      "eta2_p", "eta2_p_ci_low", "eta2_p_ci_high", "chi2_val", "p_val", "p_censored",
+      "missing_metrics_reason"],
+  };
+  const DV_ADVANCED = new Set(["discernment_defined_as",
+    "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
+    "sd1i_post", "m2i_post", "sd2i_post", "z_val", "chi2_val", "r_val", "log_odds", "odds_ratio",
+    "or_ci_low", "or_ci_high", "risk_ratio", "eta2_p_ci_low", "eta2_p_ci_high",
+    "d_ci_low", "d_ci_high", "g_ci_low", "g_ci_high", "d_se", "g_se"]);
+
+  const dvDef = (name) => state.schema.dv_fields.find((f) => f.name === name) || null;
+
+  function dvLayer(def) {
+    if (def.layer) return def.layer;
+    const hit = Object.keys(DV_LAYERS).find((k) => DV_LAYERS[k].includes(def.name));
+    return hit || "detail";
+  }
+
+  function dvAdvanced(def) {
+    return typeof def.advanced === "boolean" ? def.advanced : DV_ADVANCED.has(def.name);
+  }
+
+  const layerFields = (layer) => state.schema.dv_fields.filter((f) => dvLayer(f) === layer);
+
+  /* ------------------------------------- outcomes and groups (derived, never stored)
+     Both are read off the result rows.  One added by hand is only a draft in
+     memory until a row uses it. */
+  const draftStore = new WeakMap();   // record -> {groups: [{label, n}], outcomes: [{name, values}]}
+
+  function drafts(rec) {
+    if (!draftStore.has(rec)) draftStore.set(rec, { groups: [], outcomes: [] });
+    return draftStore.get(rec);
+  }
+
+  const textOf = (v) => String(v == null ? "" : v);
+
+  function scopedRows(rec) {
+    const scope = dvScope(rec);
+    return (rec.DV_Metrics || []).map((dv, i) => ({ dv, i })).filter((r) => scope.indexes.has(r.i));
+  }
+
+  function outcomeList(rec) {
+    const map = new Map();
+    scopedRows(rec).forEach((r) => {
+      const name = textOf(r.dv.dv_name);
+      if (!map.has(name)) map.set(name, { name, rows: [] });
+      map.get(name).rows.push(r);
+    });
+    drafts(rec).outcomes.forEach((d) => {
+      if (!map.has(d.name)) map.set(d.name, { name: d.name, rows: [], draft: d });
+    });
+    return Array.from(map.values());
+  }
+
+  function groupList(rec) {
+    const map = new Map();
+    const get = (label) => {
+      if (!map.has(label)) map.set(label, { label, uses: [] });
+      return map.get(label);
+    };
+    scopedRows(rec).forEach(({ dv, i }) => {
+      [1, 2].forEach((side) => {
+        const label = textOf(dv[`group${side}_label`]);
+        if (label.trim()) get(label).uses.push({ dv, i, side });
+      });
+    });
+    drafts(rec).groups.forEach((d) => {
+      if (!map.has(d.label)) get(d.label).draft = d;
+    });
+    return Array.from(map.values());
+  }
+
+  /* The one value a list of rows agrees on: {value} or {varies, values}. */
+  function agreed(rows, name) {
+    const seen = new Map();
+    rows.forEach(({ dv }) => {
+      const v = dv[name];
+      const k = isEmptyVal(v) ? "" : JSON.stringify(v);
+      if (!seen.has(k)) seen.set(k, { value: v, n: 0 });
+      seen.get(k).n += 1;
+    });
+    const all = Array.from(seen.values());
+    if (all.length <= 1) return { varies: false, value: all.length ? all[0].value : undefined };
+    return { varies: true, values: all };
+  }
+
+  /* A group's n: the one number its rows agree on (rows without one aside). */
+  function groupN(group, skip) {
+    const seen = new Set();
+    group.uses.forEach(({ dv, side }) => {
+      if (dv !== skip && isNum(dv[`n${side}i`])) seen.add(Number(dv[`n${side}i`]));
+    });
+    if (seen.size === 1) return { varies: false, n: Array.from(seen)[0] };
+    if (seen.size > 1) return { varies: true, n: null };
+    return { varies: false, n: group.draft && isNum(group.draft.n) ? Number(group.draft.n) : null };
+  }
+
+  function groupNByLabel(rec, label, skip) {
+    const g = groupList(rec).find((x) => x.label === label);
+    return g ? groupN(g, skip).n : null;
+  }
+
+  /* ---------------------------------------------------------- computed values
+     Written only while the coder edits that row, only into an empty field (or
+     one this session computed), and shown with a grey "auto" tag. */
+  const autoValues = new WeakMap();   // dv -> Set(field names this session computed)
+  const autoRefused = new WeakMap();  // dv -> Set(field names the coder emptied)
+
+  function setOf(map, dv) {
+    if (!map.has(dv)) map.set(dv, new Set());
+    return map.get(dv);
+  }
+
+  const isAuto = (dv, name) => autoValues.has(dv) && autoValues.get(dv).has(name);
+
+  function applyComputed() { return []; }
+
   /* ---------------------------------------------------------- missing-only */
+  function rowMissing(dv) {
+    const out = [];
+    if (!textOf(dv.dv_name).trim()) out.push("outcome name");
+    if (isEmptyVal(dv.contrast_type)) out.push("type of comparison");
+    if (isEmptyVal(dv.eligible_primary)) out.push("primary yes or no");
+    if (dvStatus(dv).cls === "warn") out.push("numbers or a reason");
+    return out;
+  }
+
   function missingIndexes(rec) {
-    return rec.DV_Metrics.map((dv, i) => (dvStatus(dv).cls !== "ok" ? i : -1)).filter((i) => i >= 0);
+    return rec.DV_Metrics.map((dv, i) => (dvStatus(dv).cls !== "ok" || rowMissing(dv).length ? i : -1))
+      .filter((i) => i >= 0);
+  }
+
+  function openRowIndex() {
+    const first = state.openDv.values().next();
+    return first.done ? null : first.value;
   }
 
   function syncMissingOpen() {
     const rec = state.records[state.current];
     if (!rec) return;
-    if (state.missingsOnly) state.openDv = new Set(missingIndexes(rec));
+    if (state.missingsOnly) state.openDv = new Set(missingIndexes(rec).slice(0, 1));
   }
 
   function toggleMissings() {
@@ -2041,10 +2186,10 @@
     renderForm();
   }
 
-  /* ---------------------------------------------------------- DV section */
-  /* The DV list is scoped to the selected intervention: a contrast bound to an
-     intervention belongs to that arm only; an unbound contrast is shared by all.
-     ``showAllDvs`` reveals every arm's contrasts for review. */
+  /* ---------------------------------------------------------- results section */
+  /* The list is scoped to the selected intervention: a result bound to an
+     intervention belongs to that arm only; an unbound one is shared by all.
+     ``showAllDvs`` reveals every arm's results for review. */
   function dvScope(rec) {
     const all = (rec && rec.DV_Metrics) || [];
     const arm = selectedIntervention(rec);
@@ -2067,42 +2212,40 @@
 
   function dvSection(rec, q) {
     const scope = dvScope(rec);
-    // A shared contrast with a coded effect is applied to every arm; if its effect
+    // A shared result with a coded effect is applied to every arm; if its effect
     // is arm-specific that double-counts it, so warn the coder to bind it.
     const sharedEffects = recordInterventions(rec).length > 1
       ? rec.DV_Metrics.filter((dv) => !dv.Intervention_ID && dv.eligible_primary === 1
           && ["yi", "g_val", "d_val", "t_val", "r_val", "beta_val", "m1i", "m1i_post"]
             .some((k) => isNum(dv[k]))).length
       : 0;
-    const allRows = rec.DV_Metrics.map((dv, i) => ({ dv, i }))
-      .filter(({ i }) => scope.indexes.has(i));
-    let rows = q ? allRows.filter((r) => dvMatches(r.dv, q)) : allRows;
+    const allRows = scopedRows(rec);
+    const rows = q ? allRows.filter((r) => dvMatches(r.dv, q)) : allRows;
     if (q && !rows.length) return null;
+
     const made = makeSection("results", "Results");
-    const wrapped = made.sec;
-    wrapped.classList.add("dv-section");
-    if (state.missingsOnly || q) wrapped.open = true;
-    const total = scope.indexes.size;
-    const incomplete = () => rec.DV_Metrics
-      .filter((dv, i) => scope.indexes.has(i) && dvStatus(dv).cls === "warn").length;
-    setProgress(wrapped, () => ({
-      done: total - incomplete(),
-      total,
-      missing: incomplete() > 0,
-      text: q ? `${rows.length} matching` : null,
-    }));
+    const section = made.sec;
+    section.classList.add("dv-section");
+    if (state.missingsOnly || q) section.open = true;
+    setProgress(section, () => {
+      const now = scopedRows(rec);
+      const done = now.filter((r) => !rowMissing(r.dv).length).length;
+      return {
+        done, total: now.length, missing: done < now.length,
+        text: q ? `${rows.length} matching` : null,
+      };
+    });
     if (scope.arm) {
       const sc = el("span", "dv-scope",
         state.showAllDvs
           ? `all interventions · ${scope.total}`
-          : `${armTitle(scope.arm)} · ${total}/${scope.total}` +
-            (scope.hidden ? ` (${scope.hidden} other arm${scope.hidden === 1 ? "" : "s"} hidden)` : ""));
+          : `${armTitle(scope.arm)} · ${scope.indexes.size}/${scope.total}` +
+            (scope.hidden ? ` (${scope.hidden} hidden)` : ""));
       sc.title = "The list shows the selected intervention; results without an intervention are shared.";
       made.tools.appendChild(sc);
-      const toggle = el("button", "linkish");
+      const toggle = el("button", "linkish", state.showAllDvs ? "Only this arm" : "Show all arms");
       toggle.type = "button";
       toggle.tabIndex = -1;
-      toggle.textContent = state.showAllDvs ? "Only this arm" : "Show all arms";
       toggle.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
         state.showAllDvs = !state.showAllDvs;
@@ -2110,61 +2253,275 @@
       });
       made.tools.appendChild(toggle);
     }
-    const add = el("button", "btn ghost");
+    const add = el("button", "btn ghost res-add");
     add.type = "button";
-    add.tabIndex = -1;
     add.appendChild(icon("i-plus", 13));
-    add.appendChild(el("span", null, "Add DV"));
+    add.appendChild(el("span", null, "Add result"));
+    add.title = "Add a result; outcome, groups and time are copied from the open row";
     add.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const prev = rec.DV_Metrics[rec.DV_Metrics.length - 1];
-      const nd = blankDv(state.coderMode ? prev : undefined);
-      // A new contrast is coded for the arm currently being edited.
-      if (scope.arm) nd.Intervention_ID = scope.arm.Intervention_ID;
-      else delete nd.Intervention_ID;
-      rec.DV_Metrics.push(nd);
-      state.openDv.add(rec.DV_Metrics.length - 1);
-      dvAutoFill.clear();
-      wrapped.open = true;
-      touch();
-      renderForm();
+      addResult(rec);
     });
     made.tools.appendChild(add);
 
-    const body = el("div", "group-body");
-    const shown = q ? rows : (state.missingsOnly ? rows.filter((r) => dvStatus(r.dv).cls !== "ok") : rows);
+    const body = made.body;
+    const shown = (!q && state.missingsOnly)
+      ? rows.filter((r) => dvStatus(r.dv).cls !== "ok" || rowMissing(r.dv).length)
+      : rows;
 
     if (!q && sharedEffects) {
-      const warn = el("p", "dv-warn",
-        `${sharedEffects} shared contrast${sharedEffects === 1 ? "" : "s"} with a coded effect ` +
-        `apply to every intervention. If the effect is arm-specific, open the contrast and ` +
-        `set its Intervention binding.`);
-      body.appendChild(warn);
+      body.appendChild(el("p", "dv-warn",
+        `${sharedEffects} shared result${sharedEffects === 1 ? "" : "s"} with an effect ` +
+        `count for every intervention. If the effect belongs to one arm, open the result and ` +
+        `choose its intervention.`));
     }
 
-    if (!rec.DV_Metrics.length) {
+    if (!shown.length) {
       const empty = el("div", "empty");
-      empty.appendChild(icon("i-list", 28));
-      empty.appendChild(el("b", null, "No contrasts yet"));
-      empty.appendChild(el("p", null, "Add one DV row per group comparison per dependent variable, including non-primary contrasts."));
+      const [ic, title, text] = !rec.DV_Metrics.length
+        ? ["i-list", "No results yet", "Add one result per comparison and outcome, including the ones that are not primary."]
+        : (scope.arm && !state.showAllDvs && !state.missingsOnly)
+          ? ["i-plus", "No results for this intervention", `“Add result” adds one for ${armTitle(scope.arm)}; “Show all arms” lists the others.`]
+          : ["i-check", "Nothing missing", "Every result in this experiment has its numbers or a reason."];
+      empty.appendChild(icon(ic, 28));
+      empty.appendChild(el("b", null, title));
+      empty.appendChild(el("p", null, text));
       body.appendChild(empty);
-    } else if (!shown.length && scope.arm && !state.showAllDvs) {
-      const empty = el("div", "empty");
-      empty.appendChild(icon("i-plus", 28));
-      empty.appendChild(el("b", null, "No contrasts for this intervention"));
-      empty.appendChild(el("p", null, `This arm has no bound contrast yet; unbound contrasts are shared. “Add DV” binds a new row to ${armTitle(scope.arm)}, or use “Show all arms”.`));
-      body.appendChild(empty);
-    } else if (!shown.length) {
-      const empty = el("div", "empty");
-      empty.appendChild(icon("i-check", 28));
-      empty.appendChild(el("b", null, "No missing metrics"));
-      empty.appendChild(el("p", null, "Every contrast in this experiment has complete descriptives or a valid fallback."));
-      body.appendChild(empty);
+      return section;
     }
-    shown.forEach(({ dv, i }) => body.appendChild(dvCard(rec, dv, i, q)));
-    wrapped.appendChild(body);
-    return wrapped;
+
+    // which row is open: the remembered one, else what search asks for; coder
+    // mode always has one open so Tab has somewhere to go
+    let open = openRowIndex();
+    if (!shown.some((r) => r.i === open)) open = null;
+    if (q) {
+      const named = shown.find((r) => dvMatchText(r.dv).toLowerCase().includes(q));
+      if (named && (open === null || !dvMatchText(rec.DV_Metrics[open]).toLowerCase().includes(q))) open = named.i;
+      if (open === null) open = shown[0].i;
+    } else if (open === null && (state.coderMode || state.missingsOnly)) {
+      const first = shown.find((r) => rowMissing(r.dv).length) || shown[0];
+      open = first.i;
+    }
+    state.openDv = new Set(open === null ? [] : [open]);
+
+    const table = el("table", "tbl res-table");
+    const hr = el("tr");
+    ["Outcome", "Groups", "Time", "Numbers", "", "Primary"].forEach((t) => hr.appendChild(el("th", null, t)));
+    const thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el("tbody");
+    shown.forEach(({ dv, i }) => {
+      const tr = el("tr", "res-row");
+      tr.dataset.row = String(i);
+      tr.tabIndex = 0;
+      paintResultRow(tr, rec, i);
+      tr.addEventListener("click", () => toggleResultRow(rec, i, q));
+      tr.addEventListener("keydown", (e) => resultRowKey(e, rec, i, q));
+      tbody.appendChild(tr);
+      if (i === open) tbody.appendChild(editorRow(rec, i, q));
+    });
+    table.appendChild(tbody);
+    body.appendChild(table);
+    return section;
+  }
+
+  function numbersText(dv) {
+    const has = (k) => isNum(dv[k]);
+    const all = (...ks) => ks.every(has);
+    const n = (k) => Math.round(Number(dv[k]) * 1000) / 1000;
+    const df = (k) => (has(k) ? n(k) : "?");
+    if (all("m1i", "sd1i", "m2i", "sd2i")) return "M, SD each";
+    if (has("F_val")) return `F(${df("df_num")}, ${df("df_den")})`;
+    if (has("t_val")) return has("df_den") ? `t(${n("df_den")})` : `t = ${n("t_val")}`;
+    if (has("d_val")) return `d = ${n("d_val")}`;
+    if (has("g_val")) return `g = ${n("g_val")}`;
+    if (has("odds_ratio")) return `OR = ${n("odds_ratio")}`;
+    if (has("log_odds")) return "log odds";
+    if (has("risk_ratio")) return "risk ratio";
+    if (has("yi")) return "effect size";
+    if (has("r_val")) return `r = ${n("r_val")}`;
+    if (has("beta_val")) return `b = ${n("beta_val")}`;
+    if (has("eta2_p")) return "partial eta²";
+    if (has("chi2_val")) return "chi-square";
+    if (all("m1i_post", "m2i_post")) return "Means (post)";
+    if (has("m1i") || has("m2i")) return "Means only";
+    if (has("p_val")) return "p only";
+    return "";
+  }
+
+  function paintResultRow(tr, rec, i) {
+    const dv = rec.DV_Metrics[i];
+    const status = dvStatus(dv);
+    const missing = rowMissing(dv);
+    tr.textContent = "";
+    const cell = (cls, text, title) => {
+      const td = el("td", cls, text);
+      td.title = title != null ? title : text;
+      tr.appendChild(td);
+      return td;
+    };
+    const name = cell("res-outcome" + (textOf(dv.dv_name).trim() ? "" : " warn"),
+      textOf(dv.dv_name).trim() || "No outcome yet");
+    if (recordInterventions(rec).length > 1) {
+      const bound = recordInterventions(rec).find((iv) => iv && iv.Intervention_ID === dv.Intervention_ID);
+      const tag = el("span", "res-arm", bound ? armTitle(bound) : (dv.Intervention_ID || "shared"));
+      name.appendChild(tag);
+    }
+    const g1 = textOf(dv.group1_label), g2 = textOf(dv.group2_label);
+    cell("res-groups", g1 || g2 ? `${g1 || "?"} vs ${g2 || "?"}` : "—");
+    const time = [dv.timepoint_1, dv.timepoint_2].filter((t) => t && t !== "none").join(" / ");
+    cell("res-time", time || "—");
+    const numbers = numbersText(dv);
+    const reason = textOf(dv.missing_metrics_reason).trim();
+    cell("res-numbers-cell" + (status.cls === "warn" ? " warn" : ""),
+      status.cls === "danger" ? "none (reason given)" : (numbers || "missing"),
+      status.text);
+    const tone = missing.length ? "warn" : (status.cls === "ok" ? "ok" : "off");
+    const dotCell = cell("res-status", "", missing.length ? "Missing: " + missing.join(", ")
+      : (reason && status.cls !== "ok" ? "No numbers: " + reason : "Complete"));
+    const dot = el("span", "status-dot " + tone);
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", dotCell.title);
+    dotCell.appendChild(dot);
+    const p = dv.eligible_primary;
+    cell("res-primary" + (isEmptyVal(p) ? " warn" : ""), p === 1 ? "yes" : (p === 0 ? "no" : "—"));
+    const isOpen = openRowIndex() === i;
+    tr.classList.toggle("open", isOpen);
+    tr.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  }
+
+  function editorRow(rec, i, q) {
+    const tr = el("tr", "res-edit");
+    const td = el("td");
+    td.colSpan = 6;
+    td.appendChild(dvCard(rec, rec.DV_Metrics[i], i, q));
+    tr.appendChild(td);
+    return tr;
+  }
+
+  const resultRowEl = (i) => $(`#form tr.res-row[data-row="${i}"]`);
+
+  /* Open one result in place (the others close). */
+  function openResultRow(rec, i, q) {
+    $$("#form tr.res-edit").forEach((n) => n.remove());
+    $$("#form tr.res-row.open").forEach((n) => { n.classList.remove("open"); n.setAttribute("aria-expanded", "false"); });
+    state.openDv = new Set(i === null ? [] : [i]);
+    const tr = i === null ? null : resultRowEl(i);
+    if (!tr) return;
+    tr.classList.add("open");
+    tr.setAttribute("aria-expanded", "true");
+    tr.after(editorRow(rec, i, q));
+    afterEditorBuilt();
+  }
+
+  function afterEditorBuilt() {
+    if (state.coderMode) {
+      $$("#form .dv-card .field").forEach((r) => { if (!fieldIndex.get(r.dataset.field)) r.classList.remove("manual"); });
+    }
+    refreshMarkButtons();
+    renderCompareGutter();
+  }
+
+  /* Rebuild the open editor, keeping the focus on the same variable. */
+  function refreshEditor(rec, i) {
+    const old = $("#form tr.res-edit");
+    if (!old || openRowIndex() !== i) return;
+    const active = document.activeElement && old.contains(document.activeElement)
+      ? document.activeElement.closest("[data-field]") : null;
+    const name = active ? active.dataset.field : null;
+    const coderName = state.coderEl && old.contains(state.coderEl) ? state.coderEl.dataset.field : null;
+    const fresh = editorRow(rec, i, currentFieldQuery());
+    old.replaceWith(fresh);
+    afterEditorBuilt();
+    if (name) {
+      const node = fresh.querySelector(`[data-field="${name}"]`);
+      const ctl = node && (node.matches("input, select, textarea") ? node : node.querySelector("input, select, textarea, button"));
+      if (ctl) ctl.focus({ preventScroll: true });
+    }
+    if (coderName) {
+      const node = fresh.querySelector(`[data-field="${coderName}"]`);
+      if (node) { state.coderEl = node; node.classList.add("coder-focus"); }
+    }
+  }
+
+  function followSource(i, dv) {
+    setActiveDv(i);
+    state.coderTarget = { kind: "dv", index: i };
+    // selecting a result jumps the paper to its marked source, else its effect-size number
+    const hit = resolveDvSpan(i);
+    if (hit) gotoSpanOrSearch(hit);
+    else coderLocateDvCard(dv);
+  }
+
+  function toggleResultRow(rec, i, q) {
+    const closing = openRowIndex() === i;
+    openResultRow(rec, closing ? null : i, q);
+    if (!closing) followSource(i, rec.DV_Metrics[i]);
+  }
+
+  function resultRowKey(e, rec, i, q) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      toggleResultRow(rec, i, q);
+    } else if (!state.coderMode && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      const rows = $$("#form tr.res-row");
+      const next = rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
+      if (next) { e.preventDefault(); next.focus(); }
+    }
+  }
+
+  function addResult(rec) {
+    const scope = dvScope(rec);
+    const rows = scopedRows(rec);
+    const from = openRowIndex();
+    const src = from !== null ? rec.DV_Metrics[from] : (rows.length ? rows[rows.length - 1].dv : null);
+    const nd = blankDv(state.coderMode ? src || undefined : undefined);
+    if (src) {
+      const copy = layerFields("outcome").map((f) => f.name)
+        .concat(["dv_name", "group1_label", "group2_label", "timepoint_1", "timepoint_2", "posttest_type", "delay_weeks"]);
+      copy.forEach((k) => {
+        if (!isEmptyVal(src[k])) nd[k] = JSON.parse(JSON.stringify(src[k]));
+      });
+    }
+    // A new result is coded for the arm currently being edited.
+    if (scope.arm) nd.Intervention_ID = scope.arm.Intervention_ID;
+    else delete nd.Intervention_ID;
+    rec.DV_Metrics.push(nd);
+    applyComputed(rec, nd, null);
+    const i = rec.DV_Metrics.length - 1;
+    state.openDv = new Set([i]);
+    state.statChoice = {};
+    if (src) state.statChoice[`${state.current}:${i}`] = statChoice(src, from !== null ? from : rows[rows.length - 1].i);
+    dvAutoFill.clear();
+    rememberSections({ results: true });
+    touch();
+    renderForm();
+    const tr = resultRowEl(i);
+    if (tr) { tr.focus({ preventScroll: true }); tr.scrollIntoView({ block: "start" }); }
+  }
+
+  async function removeResult(rec, i) {
+    const dv = rec.DV_Metrics[i];
+    const ok = await confirmDialog("Remove result",
+      `Remove result #${i + 1}${dv.dv_name ? ` (${dv.dv_name})` : ""}?`, "Remove", true);
+    if (!ok) return;
+    rec.DV_Metrics.splice(i, 1);
+    state.openDv = new Set();
+    state.statChoice = {};
+    dvAutoFill.clear();
+    touch();
+    renderForm();
+  }
+
+  function duplicateResult(rec, i) {
+    rec.DV_Metrics.splice(i + 1, 0, JSON.parse(JSON.stringify(rec.DV_Metrics[i])));
+    state.openDv = new Set([i + 1]);
+    state.statChoice = {};
+    dvAutoFill.clear();
+    touch();
+    renderForm();
   }
 
   function inferFamily(dv) {
@@ -2173,15 +2530,16 @@
     if (all("n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i")) return "descriptives";
     if (all("odds_ratio", "or_ci_low", "or_ci_high")) return "or";
     if (has("log_odds") || has("risk_ratio")) return "or";
-    if (has("yi")) return "yi";
-    if (has("d_val") || has("g_val")) return "dg";
-    if (all("t_val", "n1i", "n2i")) return "t";
     if (all("F_val", "df_num", "df_den")) return "F";
+    if (all("t_val", "n1i", "n2i")) return "t";
+    if (has("d_val") || has("g_val")) return "dg";
+    if (has("yi")) return "yi";
+    if (has("F_val")) return "F";
+    if (has("t_val")) return "t";
     if (has("r_val")) return "r";
     if (has("beta_val") || has("beta_se")) return "beta";
     if (has("eta2_p")) return "eta";
     if (has("chi2_val")) return "p";
-    if (all("n1i", "m1i", "n2i", "m2i")) return "descriptives";
     return "descriptives";
   }
 
@@ -2191,20 +2549,19 @@
     return state.statChoice[k];
   }
 
-  /* Optional per-DV binding to one intervention; blank = shared by all. */
+  /* Optional per-result binding to one intervention; blank = shared by all. */
   function dvInterventionBinding(rec, dv) {
     const list = recordInterventions(rec);
-    if (!list.length) return null;
-    const sub = el("div", "dv-sub dv-bind");
-    sub.appendChild(el("h4", null, "Intervention binding"));
-    const row = el("div", "field");
+    const dangling = dv.Intervention_ID && !list.some((iv) => iv && iv.Intervention_ID === dv.Intervention_ID);
+    if (list.length < 2 && !dangling) return null;
+    const row = el("div", "field dv-bind");
     row.dataset.field = "Intervention_ID";
     const lab = el("div", "field-label");
     lab.appendChild(el("span", null, "Intervention"));
     row.appendChild(lab);
     const control = el("div", "control");
     const sel = el("select", "select");
-    sel.appendChild(new Option("Shared by all interventions (blank)", ""));
+    sel.appendChild(new Option("Shared by all interventions", ""));
     list.forEach((iv) => {
       const text = [iv.Intervention_ID, iv.label, iv.Intervention_Type].filter(Boolean).join(" · ");
       sel.appendChild(new Option(text, iv.Intervention_ID));
@@ -2218,207 +2575,498 @@
       if (sel.value) dv.Intervention_ID = sel.value;
       else delete dv.Intervention_ID;
       touch();
+      const i = rec.DV_Metrics.indexOf(dv);
+      const tr = resultRowEl(i);
+      if (tr) paintResultRow(tr, rec, i);
     });
     control.appendChild(sel);
-    control.appendChild(el("div", "field-hint", "Blank = this contrast belongs to every intervention of the experiment."));
     row.appendChild(control);
-    sub.appendChild(row);
-    return sub;
+    return row;
   }
 
-  function dvCard(rec, dv, i, q) {
-    const dvNameMatch = !q || dvMatchText(dv).toLowerCase().includes(q);
-    const open = state.openDv.has(i) || state.missingsOnly || (!!q && dvNameMatch);
-    const card = el("div", "dv-card" + (open ? " open" : ""));
-    card.dataset.dv = String(i);
-    const head = el("div", "dv-head");
-    const caret = icon("i-caret", 14);
-    caret.classList.add("caret");
-    head.appendChild(caret);
-    head.appendChild(el("span", "dv-index", `#${i + 1}`));
+  function autoTag(row) {
+    const lab = row && row.querySelector(":scope > .field-label");
+    if (!lab || Array.from(lab.children).some((c) => c.textContent.trim() === "auto")) return;
+    const tag = el("span", "auto-tag", "auto");
+    tag.title = "Filled in from your other entries — change it if the paper says otherwise";
+    lab.appendChild(tag);
+  }
 
-    const titlecol = el("div", "dv-titlecol");
-    const title = el("span", "dv-title", dv.dv_name || "Untitled DV");
-    const status = dvStatus(dv);
-    const reasonLine = el("div", "dv-reason");
-    const paintReason = () => {
-      const st = dvStatus(dv);
-      reasonLine.textContent = "";
-      reasonLine.className = "dv-reason";
-      if (st.cls === "ok") return;
-      const r = (dv.missing_metrics_reason || "").trim();
-      if (r) reasonLine.textContent = "Reason: " + r;
-      else {
-        reasonLine.textContent = "Missing metrics — add a reason below";
-        reasonLine.classList.add("blank");
+  /* One schema field of a result. */
+  function resultField(rec, i, f) {
+    const dv = rec.DV_Metrics[i];
+    const auto = isAuto(dv, f.name);
+    const row = fieldRow(f, dv, { auto, onChange: () => rowEdited(rec, i, f.name) });
+    if (!row) return null;
+    if (auto) autoTag(row);
+    return row;
+  }
+
+  /* Everything that follows an edit in a result's editor. */
+  function rowEdited(rec, i, name) {
+    const dv = rec.DV_Metrics[i];
+    if (!dv) return;
+    const changed = applyComputed(rec, dv, name);
+    const card = $(`#form .dv-card[data-dv="${i}"]`);
+    if (card) {
+      if (name) {
+        const own = card.querySelector(`.field[data-field="${name}"] .auto-tag`);
+        if (own) own.remove();
+        $$(`.dv-grid-input[data-field="${name}"]`, card).forEach((n) => n.classList.remove("is-auto"));
       }
+      changed.forEach((field) => {
+        $$(`.dv-grid-input[data-field="${field}"]`, card).forEach((inp) => {
+          inp.value = dv[field];
+          inp.classList.add("is-auto");
+        });
+        const row = card.querySelector(`.field[data-field="${field}"]`);
+        const def = dvDef(field);
+        if (row && def && !row.contains(document.activeElement)) {
+          const fresh = resultField(rec, i, def);
+          if (fresh) row.replaceWith(fresh);
+        }
+      });
+      paintEditorState(card, rec, i);
+    }
+    const tr = resultRowEl(i);
+    if (tr) paintResultRow(tr, rec, i);
+  }
+
+  /* The status pill and the "no numbers" reason follow the numbers. */
+  function paintEditorState(card, rec, i) {
+    const dv = rec.DV_Metrics[i];
+    const status = dvStatus(dv);
+    const pill = card.querySelector(".res-pill");
+    if (pill) {
+      pill.className = "pill res-pill " + (status.cls === "danger" ? "" : status.cls);
+      pill.textContent = status.text;
+    }
+    const reason = card.querySelector(".res-reason");
+    if (reason && status.cls === "warn") reason.hidden = false;
+  }
+
+  /* A picker row of the editor: label left, value right. */
+  function pickRow(name, label, control) {
+    const row = el("div", "field");
+    row.dataset.field = name;
+    const lab = el("div", "field-label");
+    lab.appendChild(el("span", null, label));
+    const def = dvDef(name);
+    if (def && def.description) {
+      lab.dataset.help = def.description;
+      lab.classList.add("has-help");
+    }
+    row.appendChild(lab);
+    const box = el("div", "control");
+    box.appendChild(control);
+    row.appendChild(box);
+    return row;
+  }
+
+  const NEW_CHOICE = "\u0001new";
+
+  /* Choose an existing outcome / group, or type a new one. */
+  function namePicker(current, options, newLabel, onPick) {
+    const wrap = el("div", "res-picker");
+    const sel = el("select", "select");
+    sel.appendChild(new Option("— not set —", ""));
+    options.forEach(([value, text]) => sel.appendChild(new Option(text, value)));
+    if (current && !options.some(([v]) => v === current)) sel.appendChild(new Option(current, current));
+    sel.appendChild(new Option(newLabel, NEW_CHOICE));
+    sel.value = current;
+    sel.addEventListener("change", () => {
+      if (sel.value !== NEW_CHOICE) { onPick(sel.value); return; }
+      const inp = el("input", "input");
+      inp.type = "text";
+      inp.placeholder = "Type the name, then press Enter";
+      const finish = () => {
+        const v = inp.value.trim();
+        if (v) onPick(v);
+        else { sel.value = current; inp.replaceWith(sel); }
+      };
+      inp.addEventListener("change", finish);
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); sel.value = current; inp.replaceWith(sel); }
+        if (e.key === "Enter") { e.preventDefault(); inp.blur(); }
+      });
+      inp.addEventListener("blur", () => { if (!inp.value.trim() && inp.isConnected) { sel.value = current; inp.replaceWith(sel); } });
+      sel.replaceWith(inp);
+      inp.focus();
+    });
+    wrap.appendChild(sel);
+    return wrap;
+  }
+
+  /* Put a result under an outcome: its description comes with it. */
+  function assignOutcome(rec, i, name) {
+    const dv = rec.DV_Metrics[i];
+    const target = outcomeList(rec).find((o) => o.name === name);
+    dv.dv_name = name;
+    if (target && name) {
+      const others = target.rows.filter((r) => r.dv !== dv);
+      layerFields("outcome").forEach((f) => {
+        if (f.name === "dv_name") return;
+        const v = others.length ? agreed(others, f.name) : { varies: false, value: target.draft && target.draft.values[f.name] };
+        if (!v.varies && !isEmptyVal(v.value)) dv[f.name] = JSON.parse(JSON.stringify(v.value));
+      });
+    }
+    touch();
+    applyComputed(rec, dv, "dv_name");
+    refreshAfterPick(rec, i);
+  }
+
+  function assignGroup(rec, i, side, label) {
+    const dv = rec.DV_Metrics[i];
+    const nField = `n${side}i`;
+    const oldN = groupNByLabel(rec, textOf(dv[`group${side}_label`]), dv);
+    const newN = groupNByLabel(rec, label, dv);
+    dv[`group${side}_label`] = label || null;
+    // an n that came with the old group follows the new one
+    if (isNum(dv[nField]) && oldN !== null && Number(dv[nField]) === oldN && newN !== null && newN !== oldN) {
+      dv[nField] = newN;
+      setOf(autoValues, dv).add(nField);
+    }
+    touch();
+    applyComputed(rec, dv, `group${side}_label`);
+    refreshAfterPick(rec, i);
+  }
+
+  function refreshAfterPick(rec, i) {
+    requestAnimationFrame(() => {
+      const tr = resultRowEl(i);
+      if (tr) paintResultRow(tr, rec, i);
+      refreshEditor(rec, i);
+      refreshDerived(rec);
+    });
+  }
+
+  function refreshDerived() {}
+
+  function timeInput(rec, i, name) {
+    const dv = rec.DV_Metrics[i];
+    const inp = el("input", "input");
+    inp.type = "text";
+    inp.placeholder = "—";
+    inp.value = textOf(dv[name]);
+    const list = el("datalist");
+    list.id = `res-times-${name}`;
+    const known = new Set(["pre", "post", "followup_1w", "followup_4w"]);
+    rec.DV_Metrics.forEach((d) => { [d.timepoint_1, d.timepoint_2].forEach((t) => { if (t) known.add(t); }); });
+    known.forEach((t) => list.appendChild(new Option(t)));
+    inp.setAttribute("list", list.id);
+    inp.addEventListener("input", () => {
+      dv[name] = inp.value.trim() ? inp.value : null;
+      touch();
+      const tr = resultRowEl(i);
+      if (tr) paintResultRow(tr, rec, i);
+    });
+    inp.addEventListener("change", () => rowEdited(rec, i, name));
+    const wrap = el("div");
+    wrap.append(inp, list);
+    return wrap;
+  }
+
+  /* "suggested: yes — intervention vs control": the coder confirms with a click,
+     it is never written on its own. */
+  function eligibleSuggestion(rec, dv) {
+    const type = Number(dv.contrast_type);
+    if (!type) return null;
+    const arm = recordInterventions(rec).find((iv) => iv && iv.Intervention_ID === dv.Intervention_ID);
+    const own = arm && arm.overrides && arm.overrides.control_group_type;
+    const control = Number(own != null ? own : rec.control_group_type);
+    if (type === 1) return { value: 1, why: "intervention vs control" };
+    if (type === 2) {
+      if (control === 3) return { value: 0, why: "compared with another intervention" };
+      if ([1, 2, 4, 5].includes(control)) return { value: 1, why: "intervention vs control" };
+      return null;
+    }
+    const others = {
+      3: "compares doses", 4: "same people before and after", 10: "interaction term",
+      11: "whole-model test", 12: "moderator effect", 13: "not the intervention",
     };
-    paintReason();
-    titlecol.append(title, reasonLine);
-    head.appendChild(titlecol);
-    head.appendChild(el("span", "spacer"));
+    return others[type] ? { value: 0, why: others[type] } : null;
+  }
 
-    const st = el("span", "pill " + status.cls);
-    st.appendChild(icon(status.cls === "ok" ? "i-check" : "i-alert", 12));
-    st.appendChild(el("span", null, status.text));
-    head.appendChild(st);
+  function suggestionLine(rec, i) {
+    const dv = rec.DV_Metrics[i];
+    if (!isEmptyVal(dv.eligible_primary)) return null;
+    const s = eligibleSuggestion(rec, dv);
+    if (!s) return null;
+    const line = el("div", "res-suggest");
+    line.appendChild(el("span", null, `suggested: ${s.value ? "yes" : "no"} — ${s.why}`));
+    const use = el("button", "linkish", "Use");
+    use.type = "button";
+    use.addEventListener("click", () => {
+      dv.eligible_primary = s.value;
+      touch();
+      applyComputed(rec, dv, "eligible_primary");
+      refreshAfterPick(rec, i);
+    });
+    line.appendChild(use);
+    return line;
+  }
 
-    const elig = el("span", "pill " + (dv.eligible_primary === 1 ? "ok" : ""));
-    elig.textContent = dv.eligible_primary === 1 ? "eligible" : "not primary";
-    head.appendChild(elig);
+  /* ---------------------------------------------------------- the result editor */
+  let resultDetails = false;   // "Show CI, SE, p and conversion details"
 
-    // Which arm this contrast belongs to (only meaningful when the experiment
-    // actually has several interventions).
-    if (recordInterventions(rec).length) {
-      const bound = dv.Intervention_ID
-        ? recordInterventions(rec).find((iv) => iv && iv.Intervention_ID === dv.Intervention_ID)
-        : null;
-      const b = el("span", "pill " + (bound ? "accent" : ""));
-      b.textContent = bound ? armTitle(bound) : "shared";
-      b.title = bound ? `Bound to ${bound.Intervention_ID}` : "Shared by all interventions";
-      head.appendChild(b);
+  const FAMILY_BUTTONS = [["descriptives", "Means & SDs"], ["t", "t"], ["F", "F"], ["dg", "d or g"]];
+
+  function familyPicker(rec, i) {
+    const dv = rec.DV_Metrics[i];
+    const fam = statChoice(dv, i);
+    const choose = (k) => {
+      state.statChoice[`${state.current}:${i}`] = k;
+      requestAnimationFrame(() => refreshEditor(rec, i));
+    };
+    const row = el("div", "res-reports");
+    row.appendChild(el("span", "res-reports-lab", "Paper reports"));
+    const seg = el("div", "seg");
+    seg.setAttribute("role", "group");
+    FAMILY_BUTTONS.forEach(([k, label]) => {
+      const b = el("button", k === fam ? "active" : null, label);
+      b.type = "button";
+      b.setAttribute("aria-pressed", k === fam ? "true" : "false");
+      b.addEventListener("click", () => choose(k));
+      seg.appendChild(b);
+    });
+    row.appendChild(seg);
+    const rest = el("select", "select res-more-family" + (FAMILY_BUTTONS.some(([k]) => k === fam) ? "" : " active"));
+    rest.title = "Other kinds of statistics";
+    rest.appendChild(new Option("More…", ""));
+    Object.entries(STAT_FAMILIES)
+      .filter(([k]) => !FAMILY_BUTTONS.some(([x]) => x === k))
+      .forEach(([k, v]) => rest.appendChild(new Option(k === "yi" ? "Effect size + variance" : v.label, k)));
+    rest.value = FAMILY_BUTTONS.some(([k]) => k === fam) ? "" : fam;
+    rest.addEventListener("change", () => { if (rest.value) choose(rest.value); });
+    row.appendChild(rest);
+    return row;
+  }
+
+  /* n / mean / SD per group, as a table. */
+  function descriptiveTable(rec, i, suffix, title) {
+    const dv = rec.DV_Metrics[i];
+    const table = el("table", "tbl cells");
+    const hr = el("tr");
+    hr.appendChild(el("th", null, title));
+    ["n", "Mean", "SD"].forEach((t) => hr.appendChild(el("th", null, t)));
+    const thead = el("thead");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el("tbody");
+    [1, 2].forEach((side) => {
+      const tr = el("tr");
+      tr.appendChild(el("th", null, textOf(dv[`group${side}_label`]) || `Group ${side}`));
+      [`n${side}i`, `m${side}i`, `sd${side}i`].forEach((base) => {
+        const name = base + suffix;
+        const td = el("td");
+        const def = dvDef(name);
+        if (def && !fieldHiddenFor(def, dv)) {
+          const inp = dvGridInput(td, name, dv, () => rowEdited(rec, i, name));
+          inp.setAttribute("aria-label", def.label || name);
+          inp.title = def.label || name;
+          if (isAuto(dv, name)) inp.classList.add("is-auto");
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    return table;
+  }
+
+  function numbersBlock(rec, i) {
+    const dv = rec.DV_Metrics[i];
+    const box = el("div", "res-nums");
+    box.appendChild(familyPicker(rec, i));
+    const fam = statChoice(dv, i);
+    const used = new Set(["missing_metrics_reason"]);
+    const add = (host, name) => {
+      const f = dvDef(name);
+      if (!f || used.has(name)) return;
+      used.add(name);
+      const row = resultField(rec, i, f);
+      if (row) host.appendChild(row);
+    };
+    const familyNames = Array.from(new Set(STAT_FAMILIES[fam].groups.flatMap((g) => g.names)));
+    const descriptives = fam === "descriptives" || fam === "all";
+
+    if (descriptives && state.coderMode) {
+      box.appendChild(dvCoderGrid(rec, dv, i));
+      box.appendChild(dvDerivedSummary(dv));
+      DESCRIPTIVE_GROUPS.forEach((g) => g.names.forEach((n) => used.add(n)));
+    } else if (descriptives) {
+      [["", "At the tested time"], ["_pre", "Before"], ["_post", "After"]].forEach(([sfx, title]) => {
+        const names = ["n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i"].map((n) => n + sfx);
+        const filled = names.some((n) => !isEmptyVal(dv[n]));
+        const basic = names.every((n) => { const f = dvDef(n); return f && !dvAdvanced(f); });
+        if (!(basic || filled || resultDetails || fam === "all")) return;
+        names.forEach((n) => used.add(n));
+        box.appendChild(descriptiveTable(rec, i, sfx, title));
+      });
+    }
+    if (!descriptives || fam === "all") {
+      familyNames.forEach((name) => {
+        const f = dvDef(name);
+        if (f && (fam === "all" || !dvAdvanced(f) || !isEmptyVal(dv[name]))) add(box, name);
+      });
     }
 
-    const actions = el("span", "dv-actions-inline");
-    const dup = el("button", "btn ghost");
-    dup.type = "button";
-    dup.tabIndex = -1;
-    dup.title = "Duplicate this contrast";
-    dup.appendChild(icon("i-copy", 13));
-    dup.addEventListener("click", (e) => {
-      e.stopPropagation();
-      rec.DV_Metrics.splice(i + 1, 0, JSON.parse(JSON.stringify(dv)));
-      dvAutoFill.clear();
-      touch();
-      renderForm();
-    });
-    const markHit = resolveDvSpan(i);
-    const mark = el("button", "btn ghost dv-mark-btn" + (markHit ? " marked" : ""));
-    mark.type = "button";
-    mark.tabIndex = -1;
-    mark.title = markHit
-      ? "Jump to this variable's marked source" + (markHit.from ? ` (marked by ${markHit.from})` : "") +
-        " (or re-mark a new selection)"
-      : "Mark the selected PDF text as this variable's source";
-    mark.appendChild(icon("i-target", 13));
-    mark.addEventListener("click", (e) => {
-      e.stopPropagation();
-      setActiveDv(i);
-      state.coderTarget = { kind: "dv", index: i };
-      const sel = captureSelectionSpan();
-      if (sel) { markSelectionFor({ kind: "dv", index: i }); return; }
-      const hit = resolveDvSpan(i);
-      if (hit) { gotoSpanOrSearch(hit); return; }
-      toast("Select the supporting text in the PDF, then click Mark source", "ok");
-    });
-    const rm = el("button", "btn ghost danger");
-    rm.type = "button";
-    rm.tabIndex = -1;
-    rm.title = "Remove this contrast";
-    rm.appendChild(icon("i-trash", 13));
-    rm.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const ok = await confirmDialog("Remove DV row", `Remove contrast #${i + 1}${dv.dv_name ? ` (${dv.dv_name})` : ""}?`, "Remove", true);
-      if (!ok) return;
-      rec.DV_Metrics.splice(i, 1);
-      state.openDv = new Set();
-      dvAutoFill.clear();
-      touch();
-      renderForm();
-    });
-    actions.append(dup, mark, rm);
-    head.appendChild(actions);
+    const reason = el("div", "res-reason");
+    const reasonDef = dvDef("missing_metrics_reason");
+    const reasonRow = reasonDef && resultField(rec, i, reasonDef);
+    if (reasonRow) {
+      reason.appendChild(reasonRow);
+      reason.hidden = !(dvStatus(dv).cls === "warn" || !isEmptyVal(dv.missing_metrics_reason) || resultDetails);
+      box.appendChild(reason);
+    }
 
-    head.addEventListener("click", () => {
-      if (card.classList.contains("open")) {
-        card.classList.remove("open");
-        state.openDv.delete(i);
-      } else {
-        card.classList.add("open");
-        state.openDv.add(i);
-      }
-      setActiveDv(i);
-      state.coderTarget = { kind: "dv", index: i };
-      // selecting a DV jumps the paper to its marked source, else its effect-size number
-      const hit = resolveDvSpan(i);
-      if (hit) gotoSpanOrSearch(hit);
-      else coderLocateDvCard(dv);
+    // what is folded: the family's advanced numbers, p, the conversion fields and
+    // every number already filled outside the chosen family
+    const folded = [];
+    const fold = (name) => {
+      const f = dvDef(name);
+      if (f && !used.has(name) && !folded.includes(name) && !fieldHiddenFor(f, dv)
+          && !(descriptives && /^(n|m|sd)[12]i/.test(name))) folded.push(name);
+    };
+    familyNames.forEach(fold);
+    layerFields("numbers").forEach((f) => { if (!isEmptyVal(dv[f.name])) fold(f.name); });
+    ["p_val", "p_censored"].forEach(fold);
+    state.schema.dv_fields
+      .filter((f) => dvLayer(f) === "detail" || (dvLayer(f) === "contrast" && dvAdvanced(f)))
+      .forEach((f) => { if (!["group1_label", "group2_label", "timepoint_1", "timepoint_2"].includes(f.name)) fold(f.name); });
+    const filled = folded.filter((n) => !isEmptyVal(dv[n])).length;
+
+    const toggle = el("button", "linkish res-more-toggle",
+      (resultDetails ? "Hide" : "Show") + " CI, SE, p and conversion details" +
+      (!resultDetails && filled ? ` (${filled} filled)` : ""));
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", resultDetails ? "true" : "false");
+    toggle.addEventListener("click", () => { resultDetails = !resultDetails; refreshEditor(rec, i); });
+    box.appendChild(toggle);
+    if (resultDetails) {
+      const more = el("div", "res-details");
+      folded.forEach((n) => add(more, n));
+      box.appendChild(more);
+    }
+    return box;
+  }
+
+  /* The editor of one result, shown directly under its line. */
+  function dvCard(rec, dv, i, q) {
+    const dvNameMatch = !q || dvMatchText(dv).toLowerCase().includes(q);
+    const card = el("div", "dv-card open");
+    card.dataset.dv = String(i);
+    card.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || state.coderMode) return;
+      e.preventDefault();
+      openResultRow(rec, null);
+      const tr = resultRowEl(i);
+      if (tr) tr.focus();
     });
+
+    const head = el("div", "res-head");
+    head.appendChild(el("b", null, `Result ${i + 1}`));
+    head.appendChild(el("span", "pill res-pill"));
+    head.appendChild(el("span", "spacer"));
+    const action = (cls, iconId, label, title, onClick) => {
+      const b = el("button", "btn ghost " + cls);
+      b.type = "button";
+      b.tabIndex = state.coderMode ? -1 : 0;
+      b.title = title;
+      b.appendChild(icon(iconId, 13));
+      b.appendChild(el("span", null, label));
+      b.addEventListener("click", onClick);
+      head.appendChild(b);
+      return b;
+    };
+    const markHit = resolveDvSpan(i);
+    action("dv-mark-btn" + (markHit ? " marked" : ""), "i-target", "Mark source",
+      markHit
+        ? "Jump to this result's marked source" + (markHit.from ? ` (marked by ${markHit.from})` : "") +
+          " (or select new text and click to mark again)"
+        : "Mark the selected PDF text as this result's source",
+      () => {
+        setActiveDv(i);
+        state.coderTarget = { kind: "dv", index: i };
+        const sel = captureSelectionSpan();
+        if (sel) { markSelectionFor({ kind: "dv", index: i }); return; }
+        const hit = resolveDvSpan(i);
+        if (hit) { gotoSpanOrSearch(hit); return; }
+        toast("Select the supporting text in the PDF, then click Mark source", "ok");
+      });
+    action("res-dup", "i-copy", "Duplicate", "Duplicate this result", () => duplicateResult(rec, i));
+    action("danger res-rm", "i-trash", "Remove", "Remove this result", () => removeResult(rec, i));
     card.appendChild(head);
 
     const body = el("div", "dv-body");
-
-    /* statistics-type selector first */
-    const statRow = el("div", "dv-stat");
-    const statLabel = el("label", null, "Statistics to enter");
-    const statSel = el("select", "select");
-    Object.entries(STAT_FAMILIES).forEach(([k, v]) => statSel.appendChild(new Option(v.label, k)));
-    statSel.value = statChoice(dv, i);
-    statSel.addEventListener("change", () => {
-      state.statChoice[`${state.current}:${i}`] = statSel.value;
-      requestAnimationFrame(() => renderForm());
-    });
-    statRow.append(statLabel, statSel);
-    body.appendChild(statRow);
-
-    const bindSub = dvInterventionBinding(rec, dv);
-    if (bindSub) body.appendChild(bindSub);
-
-    const fieldOnChange = (f) => (v) => {
-      if (f.name === "dv_name") title.textContent = v || "Untitled DV";
-      if (f.name === "missing_metrics_reason") paintReason();
-    };
+    card.appendChild(body);
 
     if (q && !dvNameMatch) {
       const fields = allDvFields().filter((f) => fieldMatches(f, q) && !fieldHiddenFor(f, dv));
       if (fields.length) {
-        const sub = el("div", "dv-sub");
-        sub.appendChild(el("h4", null, "Matching fields"));
-        fields.forEach((f) => appendFieldRow(sub, f, dv, { onChange: fieldOnChange(f) }));
-        body.appendChild(sub);
+        body.appendChild(el("h4", null, "Matching fields"));
+        fields.forEach((f) => { const r = resultField(rec, i, f); if (r) body.appendChild(r); });
       }
-    } else {
-      const fam = statChoice(dv, i);
-      const renderGroups = (groups) => groups.forEach((grp) => {
-        const fields = grp.names.map((n) => state.schema.dv_fields.find((f) => f.name === n))
-          .filter(Boolean).filter((f) => !fieldHiddenFor(f, dv));
-        if (!fields.length) return;
-        const sub = el("div", "dv-sub");
-        sub.appendChild(el("h4", null, grp.title));
-        fields.forEach((f) => appendFieldRow(sub, f, dv, { onChange: fieldOnChange(f) }));
-        body.appendChild(sub);
-      });
-      if (state.coderMode) {
-        // Variable + contrast metadata stays; the effect entry is a single
-        // pre/post matrix so only the numbers change from contrast to contrast.
-        renderGroups(DV_HEAD_GROUPS);
-        if (fam === "descriptives" || fam === "all") {
-          body.appendChild(dvCoderGrid(rec, dv, i));
-          body.appendChild(dvDerivedSummary(dv));
-        } else {
-          renderGroups(STAT_FAMILIES[fam].groups);
-        }
-      } else {
-        renderGroups([...DV_HEAD_GROUPS, ...STAT_FAMILIES[fam].groups, ...DV_EXTRA_GROUPS]);
-      }
+      paintEditorState(card, rec, i);
+      return card;
     }
-    card.appendChild(body);
+
+    const outcomes = outcomeList(rec).filter((o) => o.name);
+    const outcomePick = namePicker(textOf(dv.dv_name), outcomes.map((o) => [o.name, o.name]),
+      "+ New outcome…", (v) => assignOutcome(rec, i, v));
+    const jump = el("button", "linkish", "Edit outcome");
+    jump.type = "button";
+    jump.disabled = !textOf(dv.dv_name).trim();
+    jump.addEventListener("click", () => showOutcome(rec, textOf(dv.dv_name)));
+    outcomePick.appendChild(jump);
+    body.appendChild(pickRow("dv_name", "Outcome", outcomePick));
+
+    const groups = groupList(rec).map((g) => {
+      const n = groupN(g);
+      return [g.label, g.label + (n.varies ? " (n varies)" : (n.n !== null ? ` (n = ${n.n})` : ""))];
+    });
+    [1, 2].forEach((side) => {
+      body.appendChild(pickRow(`group${side}_label`, `Group ${side}`,
+        namePicker(textOf(dv[`group${side}_label`]), groups, "+ New group…", (v) => assignGroup(rec, i, side, v))));
+    });
+    body.appendChild(pickRow("timepoint_1", "Time", timeInput(rec, i, "timepoint_1")));
+    body.appendChild(pickRow("timepoint_2", "Second time (if two)", timeInput(rec, i, "timepoint_2")));
+
+    const bind = dvInterventionBinding(rec, dv);
+    if (bind) body.appendChild(bind);
+
+    layerFields("contrast").forEach((f) => {
+      if (["group1_label", "group2_label", "timepoint_1", "timepoint_2"].includes(f.name)) return;
+      if (dvAdvanced(f) && isEmptyVal(dv[f.name])) return;
+      const row = resultField(rec, i, f);
+      if (!row) return;
+      if (f.name === "eligible_primary") {
+        const hint = suggestionLine(rec, i);
+        if (hint) (row.querySelector(":scope > .control") || row).appendChild(hint);
+      }
+      body.appendChild(row);
+    });
+
+    body.appendChild(numbersBlock(rec, i));
+    paintEditorState(card, rec, i);
     return card;
   }
 
+  function showOutcome() {}
+
   function dvStatus(dv) {
     const need = ["n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i"];
-    if (need.every((k) => isNum(dv[k]))) return { cls: "ok", text: "complete · descriptives" };
+    if (need.every((k) => isNum(dv[k]))) return { cls: "ok", text: "means and SDs complete" };
     const fb = [];
-    if (isNum(dv.t_val) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("t + n");
-    if (isNum(dv.F_val) && isNum(dv.df_num) && isNum(dv.df_den) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("F + df + n");
-    if (isNum(dv.r_val) && isNum(dv.n_total)) fb.push("r + N");
-    if (isNum(dv.yi) && (isNum(dv.vi) || isNum(dv.sei))) fb.push("yi + vi/sei");
-    if ((isNum(dv.d_val) || isNum(dv.g_val)) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("d/g + n");
-    if (isNum(dv.odds_ratio) && isNum(dv.or_ci_low) && isNum(dv.or_ci_high)) fb.push("OR + CI");
-    if (fb.length) return { cls: "ok", text: "fallback · " + fb[0] };
-    if ((dv.missing_metrics_reason || "").trim()) return { cls: "danger", text: "no metrics · reason given" };
-    return { cls: "warn", text: "needs metrics or reason" };
+    if (isNum(dv.t_val) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("t and n");
+    if (isNum(dv.F_val) && isNum(dv.df_num) && isNum(dv.df_den) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("F, df and n");
+    if (isNum(dv.r_val) && isNum(dv.n_total)) fb.push("r and N");
+    if (isNum(dv.yi) && (isNum(dv.vi) || isNum(dv.sei))) fb.push("effect size and variance");
+    if ((isNum(dv.d_val) || isNum(dv.g_val)) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("d or g and n");
+    if (isNum(dv.odds_ratio) && isNum(dv.or_ci_low) && isNum(dv.or_ci_high)) fb.push("odds ratio and CI");
+    if (fb.length) return { cls: "ok", text: "enough: " + fb[0] };
+    if ((dv.missing_metrics_reason || "").trim()) return { cls: "danger", text: "no numbers, reason given" };
+    return { cls: "warn", text: "needs numbers or a reason" };
   }
 
   /* ================================================================ markdown */
@@ -3552,7 +4200,7 @@
 
     const pick = (record, elm, name) => {
       if (!record) return undefined;
-      const card = elm.closest(".dv-card");
+      const card = elm.closest(".dv-card, .out-card");
       const src = card ? (record.DV_Metrics || [])[Number(card.dataset.dv)] : record;
       return src ? src[name] : undefined;
     };
@@ -4085,13 +4733,18 @@
     if (n1 != null && n2 != null) dv.n_total = n1 + n2;
   }
 
-  function dvGridInput(parent, field, dv) {
+  function dvGridInput(parent, field, dv, onEdit) {
     const inp = el("input", "input dv-grid-input");
     inp.type = "number";
     inp.step = "any";
     inp.inputMode = "decimal";
     inp.dataset.field = field;
     inp.value = dv[field] == null ? "" : dv[field];
+    inp.addEventListener("input", () => {
+      dv[field] = inp.value === "" ? null : Number(inp.value);
+      touch();
+    });
+    if (onEdit) inp.addEventListener("change", onEdit);
     parent.appendChild(inp);
     return inp;
   }
@@ -4110,6 +4763,7 @@
     const tp2 = el("input", "input dv-tp");
     tp2.type = "text"; tp2.dataset.field = "timepoint_2";
     tp2.value = dv.timepoint_2 || "post"; tp2.title = "Second measurement time";
+    [tp1, tp2].forEach((t) => t.addEventListener("input", () => { dv[t.dataset.field] = t.value; touch(); }));
     tpRow.append(el("span", "dv-tp-lab", "Times"), tp1, el("span", "dv-tp-sep", "→"), tp2);
     sub.appendChild(tpRow);
 
@@ -4122,13 +4776,14 @@
     thead.appendChild(hr);
     table.appendChild(thead);
     const tbody = el("tbody");
-    [["Pre — M", "m1i_pre", "m2i_pre"],
+    [["n", "n1i", "n2i"],
+     ["Pre — M", "m1i_pre", "m2i_pre"],
      ["Pre — SD", "sd1i_pre", "sd2i_pre"],
      ["Post — M", "m1i_post", "m2i_post"],
      ["Post — SD", "sd1i_post", "sd2i_post"]].forEach(([label, f1, f2]) => {
       const tr = el("tr");
       tr.appendChild(el("th", null, label));
-      [f1, f2].forEach((f) => { const td = el("td"); dvGridInput(td, f, dv); tr.appendChild(td); });
+      [f1, f2].forEach((f) => { const td = el("td"); dvGridInput(td, f, dv, () => rowEdited(rec, i, f)); tr.appendChild(td); });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -4309,9 +4964,36 @@
     }, delay);
   }
 
+  /* A variable coder mode can land on: a record field, or a field of the open
+     result / outcome editor. */
+  function coderLandable(row) {
+    const name = row.dataset.field;
+    if (!name) return false;
+    return row.closest(".dv-card, .out-card") ? !!dvDef(name) : !!fieldIndex.get(name);
+  }
+
   function coderVisibleFields() {
     return $$("#form .field:not(.manual), #form .dv-grid-input, #form .dv-tp")
-      .filter((r) => r.dataset.field && fieldIndex.get(r.dataset.field));
+      .filter(coderLandable);
+  }
+
+  /* Leaving the open result's editor with Tab / arrows opens the neighbouring
+     result instead of skipping over all the closed ones. */
+  function coderStepResult(rows, i, delta) {
+    const card = rows[i] && rows[i].closest(".dv-card");
+    if (!card) return false;
+    const next = rows[i + delta];
+    if (next && next.closest(".dv-card") === card) return false;
+    const lines = $$("#form tr.res-row");
+    const at = lines.findIndex((t) => t.dataset.row === card.dataset.dv);
+    const line = at < 0 ? null : lines[at + delta];
+    if (!line) return false;
+    const rec = state.records[state.current];
+    openResultRow(rec, Number(line.dataset.row));
+    const inside = coderVisibleFields().filter((r) => r.closest(".dv-card"));
+    const target = delta > 0 ? inside[0] : inside[inside.length - 1];
+    if (target) coderSetFocus(target);
+    return !!target;
   }
 
   function coderSetFocus(row) {
@@ -4375,6 +5057,7 @@
     const rows = coderVisibleFields();
     if (!rows.length) return;
     let i = rows.indexOf(state.coderEl);
+    if (i >= 0 && coderStepResult(rows, i, delta)) return;
     if (i < 0) i = delta > 0 ? -1 : 0;
     i = Math.max(0, Math.min(rows.length - 1, i + delta));
     coderSetFocus(rows[i]);
@@ -4392,6 +5075,7 @@
       state.coderDone.add(rows[i].dataset.field);
       if (!state.dirty) touch();
     }
+    if (coderStepResult(rows, i, 1)) return;
     if (i + 1 < rows.length) coderSetFocus(rows[i + 1]);
   }
 
@@ -4472,8 +5156,7 @@
     $$("#form .section").forEach((s) => s.classList.toggle("coder-open", s === sec));
     // a closed <details> would keep its group-body hidden even while coder-open
     if (sec.open === false) sec.open = true;
-    const first = $$(".field:not(.manual)", sec)
-      .find((r) => r.dataset.field && fieldIndex.get(r.dataset.field));
+    const first = $$(".field:not(.manual), .dv-grid-input", sec).find(coderLandable);
     if (first) coderSetFocus(first);
   }
 
