@@ -171,3 +171,10 @@ def test_subgroup_rows_carry_multilevel_and_rve(client, monkeypatch):
 def test_a_zero_bayes_factor_is_not_shown_as_missing():
     shown = AL.bf_presentation(0.0)
     assert shown["display"] == "< 1/1,000,000" and shown["capped"] is True
+
+
+def test_the_tab_never_upper_cases_text():
+    """CSS upper-casing turns τ into Τ and μ into Μ in headers and labels."""
+    css = os.path.join(os.path.dirname(AL.__file__), "static", "analysis.css")
+    with open(css, encoding="utf-8") as fh:
+        assert "uppercase" not in fh.read()
