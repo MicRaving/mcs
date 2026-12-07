@@ -1876,7 +1876,6 @@
     }
 
     renderInterventionsPanel(rec);
-    prefillControlGroups(rec);
     const view = effectiveView(rec);
     ensureModuleFields(view.obj);
     // the object the progress rings read: fresh while an arm is selected, since
@@ -1956,6 +1955,8 @@
       form.appendChild(sec);
     }
 
+    [groupsSection(rec, q), outcomesSection(rec, q)].forEach((sec) => { if (sec) form.appendChild(sec); });
+
     const dvSec = dvSection(rec, q);
     if (dvSec) form.appendChild(dvSec);
 
@@ -1967,7 +1968,6 @@
       form.appendChild(empty);
     }
     if (scroller) scroller.scrollTop = keepTop;
-    renderGroupSizes(rec);
     renderFulltext();
     if (state.coderMode) decorateCoderMode();
     renderCompareGutter();
@@ -2740,8 +2740,6 @@
     });
   }
 
-  function refreshDerived() {}
-
   function timeInput(rec, i, name) {
     const dv = rec.DV_Metrics[i];
     const inp = el("input", "input");
@@ -3052,8 +3050,6 @@
     return card;
   }
 
-  function showOutcome() {}
-
   function dvStatus(dv) {
     const need = ["n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i"];
     if (need.every((k) => isNum(dv[k]))) return { cls: "ok", text: "means and SDs complete" };
@@ -3067,6 +3063,424 @@
     if (fb.length) return { cls: "ok", text: "enough: " + fb[0] };
     if ((dv.missing_metrics_reason || "").trim()) return { cls: "danger", text: "no numbers, reason given" };
     return { cls: "warn", text: "needs numbers or a reason" };
+  }
+
+  /* ---------------------------------------------------------- groups section
+     One place for each group's name and n.  Nothing here is stored on its own:
+     renaming or resizing a group writes those fields on every result using it. */
+  function derivedTable(heads, cls) {
+    const table = el("table", "tbl " + cls);
+    const thead = el("thead");
+    const hr = el("tr");
+    heads.forEach((h) => hr.appendChild(el("th", null, h)));
+    thead.appendChild(hr);
+    const tbody = el("tbody");
+    table.append(thead, tbody);
+    return { table, tbody };
+  }
+
+  const countText = (n) => (n ? `${n} result${n === 1 ? "" : "s"}` : "not used yet");
+
+  function cellInput(type, value, label, onCommit) {
+    const inp = el("input", "input" + (type === "number" ? " mono-val" : ""));
+    inp.type = type;
+    if (type === "number") { inp.min = "0"; inp.step = "1"; inp.inputMode = "numeric"; }
+    inp.value = value == null ? "" : String(value);
+    inp.placeholder = "—";
+    inp.setAttribute("aria-label", label);
+    inp.addEventListener("change", () => onCommit(inp.value, inp));
+    return inp;
+  }
+
+  function setGroupN(rec, group, raw) {
+    const n = raw.trim() === "" ? null : Number(raw);
+    if (n !== null && !Number.isFinite(n)) return;
+    if (group.draft) group.draft.n = n;
+    group.uses.forEach(({ dv, side }) => {
+      dv[`n${side}i`] = n;
+      if (autoValues.has(dv)) autoValues.get(dv).delete(`n${side}i`);
+    });
+    dvAutoFill.clear();
+    if (group.uses.length) touch();
+    afterDerivedEdit(rec);
+  }
+
+  async function renameGroup(rec, group, raw, input) {
+    const label = raw.trim();
+    if (label === group.label) return;
+    if (!label) {
+      input.value = group.label;
+      toast("A group needs a name", "err");
+      return;
+    }
+    if (groupList(rec).some((g) => g.label === label)) {
+      const ok = await confirmDialog("Merge groups?",
+        `There is already a group called “${label}”. Renaming merges the two; this cannot be split again by renaming.`,
+        "Merge", true);
+      if (!ok) { input.value = group.label; return; }
+      drafts(rec).groups = drafts(rec).groups.filter((d) => d !== group.draft);
+    } else if (group.draft) {
+      group.draft.label = label;
+    }
+    group.uses.forEach(({ dv, side }) => { dv[`group${side}_label`] = label; });
+    if (group.uses.length) touch();
+    renderForm();
+  }
+
+  /* "Add …" under a table: a name (and optionally n), kept in memory until used. */
+  function addForm(label, fields, onAdd) {
+    const wrap = el("div", "derived-add");
+    const open = el("button", "btn ghost");
+    open.type = "button";
+    open.appendChild(icon("i-plus", 13));
+    open.appendChild(el("span", null, label));
+    open.addEventListener("click", () => {
+      const form = el("div", "derived-add-form");
+      const inputs = fields.map(([type, placeholder]) => {
+        const inp = el("input", "input");
+        inp.type = type;
+        inp.placeholder = placeholder;
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") { e.preventDefault(); add.click(); }
+          if (e.key === "Escape") { e.preventDefault(); form.replaceWith(open); open.focus(); }
+        });
+        form.appendChild(inp);
+        return inp;
+      });
+      const add = el("button", "btn", "Add");
+      add.type = "button";
+      add.addEventListener("click", () => {
+        if (!inputs[0].value.trim()) { inputs[0].focus(); return; }
+        onAdd(inputs.map((i) => i.value.trim()));
+      });
+      form.appendChild(add);
+      open.replaceWith(form);
+      inputs[0].focus();
+    });
+    wrap.appendChild(open);
+    return wrap;
+  }
+
+  function fillGroups(rec, body) {
+    body.textContent = "";
+    const groups = groupList(rec);
+    if (!groups.length) {
+      body.appendChild(el("p", "derived-note", "No groups yet. Add the groups the paper compares, then pick them in each result."));
+    } else {
+      const { table, tbody } = derivedTable(["Group", "n", "Used in"], "grp-table");
+      groups.forEach((g) => {
+        const tr = el("tr", "grp-row");
+        const name = el("td");
+        name.appendChild(cellInput("text", g.label, "Group name", (v, inp) => renameGroup(rec, g, v, inp)));
+        const size = el("td");
+        const n = groupN(g);
+        const inp = cellInput("number", n.n, `n of ${g.label}`, (v) => setGroupN(rec, g, v));
+        if (n.varies) {
+          inp.placeholder = "varies";
+          const each = Array.from(new Set(g.uses.map(({ dv, side }) => dv[`n${side}i`]).filter(isNum)));
+          inp.title = `Results disagree: ${each.join(", ")}. A number typed here replaces all of them.`;
+        }
+        size.appendChild(inp);
+        const used = el("td", "grp-used");
+        if (g.uses.length) {
+          const results = new Set(g.uses.map((u) => u.i));
+          const b = el("button", "linkish", countText(results.size));
+          b.type = "button";
+          b.title = "Open the first result that uses this group";
+          b.addEventListener("click", () => showResult(rec, g.uses[0].i));
+          used.appendChild(b);
+        } else {
+          used.appendChild(el("span", "derived-muted", countText(0)));
+          const x = el("button", "linkish", "Remove");
+          x.type = "button";
+          x.addEventListener("click", () => {
+            drafts(rec).groups = drafts(rec).groups.filter((d) => d !== g.draft);
+            renderForm();
+          });
+          used.appendChild(x);
+        }
+        tr.append(name, size, used);
+        tbody.appendChild(tr);
+      });
+      body.appendChild(table);
+    }
+    body.appendChild(addForm("Add group", [["text", "Group name"], ["number", "n (optional)"]], ([label, n]) => {
+      if (!groupList(rec).some((g) => g.label === label)) {
+        drafts(rec).groups.push({ label, n: n === "" ? null : Number(n) });
+      }
+      renderForm();
+    }));
+  }
+
+  function groupsSection(rec, q) {
+    if (q && !"group n groups".includes(q) && !groupList(rec).some((g) => g.label.toLowerCase().includes(q))) return null;
+    const made = makeSection("groups", "Groups");
+    made.sec.dataset.nativeTab = "1";
+    forceSection(made.sec, q);
+    setProgress(made.sec, () => {
+      const groups = groupList(rec);
+      const done = groups.filter((g) => groupN(g).n !== null || groupN(g).varies).length;
+      return { done, total: groups.length, missing: false };
+    });
+    fillGroups(rec, made.body);
+    return made.sec;
+  }
+
+  /* ---------------------------------------------------------- outcomes section
+     What a measure is (domain, scale, direction) is said once per outcome and
+     written to every result with that name. */
+  const openOutcomes = new WeakMap();   // record -> name of the expanded outcome
+  let outcomeDetails = false;
+
+  const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+  function valueText(def, v) {
+    if (isEmptyVal(v)) return "—";
+    const opt = (def && def.options || []).find((o) => String(o.value) === String(v));
+    if (opt) return opt.label;
+    const labels = (def && def.vocab_labels) || {};
+    if (Array.isArray(v)) return v.map((x) => labels[x] || x).join(", ");
+    return String(v);
+  }
+
+  /* The outcome's value of a field, as its summary line shows it. */
+  function outcomeValue(outcome, name) {
+    if (!outcome.rows.length) return { varies: false, value: outcome.draft && outcome.draft.values[name] };
+    return agreed(outcome.rows, name);
+  }
+
+  function scaleText(outcome) {
+    const get = (k) => outcomeValue(outcome, k);
+    const min = get("scale_min"), max = get("scale_max"), points = get("scale_points"), type = get("scale_type");
+    if (min.varies || max.varies) return "varies";
+    if (isNum(min.value) && isNum(max.value)) return `${min.value}–${max.value}`;
+    if (!points.varies && isNum(points.value)) return `${points.value} points`;
+    if (type.varies) return "varies";
+    return isEmptyVal(type.value) ? "—" : valueText(dvDef("scale_type"), type.value);
+  }
+
+  function paintOutcomeRow(tr, rec, outcome) {
+    tr.textContent = "";
+    const cell = (text, cls) => {
+      const td = el("td", cls || null, text);
+      td.title = text;
+      tr.appendChild(td);
+    };
+    const shown = (name) => {
+      const v = outcomeValue(outcome, name);
+      return v.varies ? "varies" : valueText(dvDef(name), v.value);
+    };
+    cell(outcome.name || "No outcome name yet", outcome.name ? "" : "warn");
+    cell(shown("dv_domain"));
+    cell(scaleText(outcome));
+    const p = outcomeValue(outcome, "dv_polarity");
+    cell(p.varies ? "varies" : (p.value === 1 ? "higher" : (p.value === 0 ? "lower" : "—")));
+    cell(outcome.rows.length ? String(outcome.rows.length) : "0", "mono-val");
+  }
+
+  /* One outcome-layer field, shown once and written to every result of it. */
+  function outcomeField(rec, outcome, f, onEdit) {
+    const state0 = outcomeValue(outcome, f.name);
+    const proxy = {};
+    layerFields("outcome").forEach((other) => {
+      const v = outcomeValue(outcome, other.name);
+      proxy[other.name] = v.varies || v.value === undefined ? null : clone(v.value);
+    });
+    if (state0.varies) proxy[f.name] = Array.isArray(state0.values[0].value) ? [] : null;
+    else if (proxy[f.name] === null && (f.type || "").startsWith("list")) proxy[f.name] = [];
+    const write = (name, value) => {
+      proxy[name] = value;
+      if (name === "dv_name") {
+        outcome.name = textOf(value);
+        openOutcomes.set(rec, outcome.name);
+        if (outcome.draft) outcome.draft.name = outcome.name;
+      }
+      if (outcome.draft) outcome.draft.values[name] = clone(value);
+      outcome.rows.forEach(({ dv }) => { dv[name] = clone(value); });
+    };
+    const row = fieldRow(f, proxy, { write, onChange: onEdit });
+    if (!row) return null;
+    if (state0.varies) {
+      const note = el("div", "out-varies");
+      note.appendChild(el("span", null, "Varies between results. Set one value for all, or leave them as they are:"));
+      state0.values.slice(0, 4).forEach((v) => {
+        const text = valueText(f, v.value);
+        const b = el("button", "linkish", `Use “${text.length > 40 ? text.slice(0, 40) + "…" : text}” (${v.n})`);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          write(f.name, clone(v.value === undefined ? null : v.value));
+          touch();
+          renderForm();
+        });
+        note.appendChild(b);
+      });
+      (row.querySelector(":scope > .control") || row).appendChild(note);
+    }
+    return row;
+  }
+
+  function outcomeEditor(rec, outcome, line, q) {
+    const card = el("div", "out-card");
+    if (outcome.rows.length) card.dataset.dv = String(outcome.rows[0].i);
+    const onEdit = () => {
+      paintOutcomeRow(line, rec, outcome);
+      outcome.rows.forEach(({ i }) => {
+        const tr = resultRowEl(i);
+        if (tr) paintResultRow(tr, rec, i);
+        refreshEditor(rec, i);
+      });
+    };
+    let fields = layerFields("outcome");
+    if (q) fields = fields.filter((f) => fieldMatches(f, q));
+    if (!q || !fields.length) fields = layerFields("outcome");
+    let folded = 0;
+    fields.forEach((f) => {
+      const v = outcomeValue(outcome, f.name);
+      if (!q && !outcomeDetails && dvAdvanced(f) && !v.varies && isEmptyVal(v.value)) { folded += 1; return; }
+      const row = outcomeField(rec, outcome, f, onEdit);
+      if (row) card.appendChild(row);
+    });
+    if (folded || outcomeDetails) {
+      const more = el("button", "linkish res-more-toggle", outcomeDetails ? "Fewer outcome details" : "More outcome details");
+      more.type = "button";
+      more.addEventListener("click", () => { outcomeDetails = !outcomeDetails; renderForm(); });
+      card.appendChild(more);
+    }
+    if (!outcome.rows.length) {
+      const note = el("p", "derived-note", "No result uses this outcome yet. It is saved once one does. ");
+      const x = el("button", "linkish", "Remove");
+      x.type = "button";
+      x.addEventListener("click", () => {
+        drafts(rec).outcomes = drafts(rec).outcomes.filter((d) => d !== outcome.draft);
+        renderForm();
+      });
+      note.appendChild(x);
+      card.appendChild(note);
+    }
+    return card;
+  }
+
+  function fillOutcomes(rec, body, q) {
+    body.textContent = "";
+    let outcomes = outcomeList(rec);
+    const byField = q && layerFields("outcome").some((f) => fieldMatches(f, q));
+    if (q && !byField) outcomes = outcomes.filter((o) => o.name.toLowerCase().includes(q));
+    let open = openOutcomes.get(rec);
+    if (q && outcomes.length && !outcomes.some((o) => o.name === open)) open = outcomes[0].name;
+    if (!outcomes.length) {
+      body.appendChild(el("p", "derived-note", "No outcomes yet. Add what the paper measured, then pick it in each result."));
+    } else {
+      const { table, tbody } = derivedTable(["Outcome", "Domain", "Scale", "Better if", "Results"], "out-table");
+      outcomes.forEach((o) => {
+        const tr = el("tr", "out-row");
+        tr.tabIndex = 0;
+        paintOutcomeRow(tr, rec, o);
+        const isOpen = !!o.name && o.name === open;
+        tr.classList.toggle("open", isOpen);
+        tr.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        const toggle = () => {
+          if (!o.name) { if (o.rows.length) showResult(rec, o.rows[0].i); return; }
+          openOutcomes.set(rec, openOutcomes.get(rec) === o.name ? null : o.name);
+          fillOutcomes(rec, body, currentFieldQuery());
+          if (state.coderMode) decorateCoderMode();
+          renderCompareGutter();
+          const again = $$("tr.out-row", body).find((r) => r.cells[0] && r.cells[0].title === o.name);
+          if (again) again.focus({ preventScroll: true });
+        };
+        tr.addEventListener("click", toggle);
+        tr.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+        });
+        tbody.appendChild(tr);
+        if (isOpen) {
+          const er = el("tr", "out-edit");
+          const td = el("td");
+          td.colSpan = 5;
+          td.appendChild(outcomeEditor(rec, o, tr, q));
+          er.appendChild(td);
+          tbody.appendChild(er);
+        }
+      });
+      body.appendChild(table);
+    }
+    if (!q) {
+      body.appendChild(addForm("Add outcome", [["text", "Outcome name"]], ([name]) => {
+        if (!outcomeList(rec).some((o) => o.name === name)) drafts(rec).outcomes.push({ name, values: {} });
+        openOutcomes.set(rec, name);
+        renderForm();
+      }));
+    }
+  }
+
+  function outcomesSection(rec, q) {
+    if (q && !layerFields("outcome").some((f) => fieldMatches(f, q))
+        && !outcomeList(rec).some((o) => o.name.toLowerCase().includes(q))) return null;
+    const made = makeSection("outcomes", "Outcomes");
+    forceSection(made.sec, q);
+    setProgress(made.sec, () => {
+      const outcomes = outcomeList(rec);
+      const done = outcomes.filter((o) => o.name && !isEmptyVal(outcomeValue(o, "dv_domain").value ?? (outcomeValue(o, "dv_domain").varies ? "varies" : null))).length;
+      return { done, total: outcomes.length, missing: outcomes.some((o) => !o.name) };
+    });
+    fillOutcomes(rec, made.body, q);
+    return made.sec;
+  }
+
+  /* After an edit in a result: redraw the two derived tables, unless the coder
+     is typing in one of them. */
+  function refreshDerived(rec) {
+    const redraw = (id, fill) => {
+      const body = $(`#form details[data-sec="${id}"] > .group-body`);
+      if (!body || body.contains(document.activeElement)) return;
+      fill(body);
+    };
+    redraw("groups", (body) => fillGroups(rec, body));
+    redraw("outcomes", (body) => fillOutcomes(rec, body, currentFieldQuery()));
+    renderCompareGutter();
+  }
+
+  /* A group's n changed: the result lines and the open editor follow. */
+  function afterDerivedEdit(rec) {
+    $$("#form tr.res-row").forEach((tr) => paintResultRow(tr, rec, Number(tr.dataset.row)));
+    const open = openRowIndex();
+    if (open !== null) refreshEditor(rec, open);
+    refreshDerived(rec);
+    refreshProgress();
+  }
+
+  function revealSection(id) {
+    const sec = $(`#form details[data-sec="${id}"]`);
+    if (!sec) return null;
+    sec.open = true;
+    rememberSections({ [id]: true });
+    if (state.coderMode) $$("#form .section").forEach((s) => s.classList.toggle("coder-open", s === sec));
+    return sec;
+  }
+
+  function showResult(rec, i) {
+    if (state.missingsOnly && !resultRowEl(i)) toggleMissings();
+    if (!resultRowEl(i) && !dvScope(rec).indexes.has(i)) {
+      state.showAllDvs = true;
+      renderForm();
+    }
+    revealSection("results");
+    openResultRow(rec, i);
+    const tr = resultRowEl(i);
+    if (!tr) return;
+    tr.scrollIntoView({ block: "start", behavior: "smooth" });
+    tr.focus({ preventScroll: true });
+    followSource(i, rec.DV_Metrics[i]);
+  }
+
+  function showOutcome(rec, name) {
+    openOutcomes.set(rec, name);
+    const sec = revealSection("outcomes");
+    if (!sec) return;
+    fillOutcomes(rec, sec.querySelector(":scope > .group-body"), currentFieldQuery());
+    if (state.coderMode) decorateCoderMode();
+    renderCompareGutter();
+    const open = sec.querySelector("tr.out-row.open");
+    if (open) { open.scrollIntoView({ block: "start", behavior: "smooth" }); open.focus({ preventScroll: true }); }
   }
 
   /* ================================================================ markdown */
@@ -4585,141 +4999,13 @@
     });
   }
 
-  /* ---- coder mode: pre/post grid, group sizes and arm focus ---- */
+  /* ---- coder mode: pre/post grid and arm focus ---- */
   const DV_POST_TO_BASE = { m1i_post: "m1i", sd1i_post: "sd1i", m2i_post: "m2i", sd2i_post: "sd2i" };
 
   function dvN(dv, g) {
     const names = g === 1 ? ["n1i", "n1i_post", "n1i_pre"] : ["n2i", "n2i_post", "n2i_pre"];
     for (const k of names) if (isNum(dv[k])) return Number(dv[k]);
     return null;
-  }
-
-  function dvsForArm(rec, arm) {
-    const all = (rec && rec.DV_Metrics) || [];
-    if (!arm) {
-      const shared = all.filter((dv) => !dv.Intervention_ID);
-      return shared.length ? shared : all;
-    }
-    const bound = all.filter((dv) => dv.Intervention_ID === arm.Intervention_ID);
-    return bound.length ? bound : all;
-  }
-
-  function firstControlN(rec, arm) {
-    const dvs = dvsForArm(rec, arm);
-    for (const dv of dvs) { const n = dvN(dv, 2); if (n != null) return n; }
-    return null;
-  }
-
-  function contextGroupSizes(rec) {
-    const arm = selectedIntervention(rec);
-    const dvs = dvsForArm(rec, arm);
-    let n1 = null, n2 = null;
-    dvs.forEach((dv) => { if (n1 == null) n1 = dvN(dv, 1); if (n2 == null) n2 = dvN(dv, 2); });
-    return { arm, dvs, n1, n2 };
-  }
-
-  function applyGroupSizes(rec, n1, n2) {
-    const { arm, dvs } = contextGroupSizes(rec);
-    const arms = recordInterventions(rec);
-    const isFirstArm = !!arm && arms.indexOf(arm) === 0;
-    const oldSharedN2 = isFirstArm ? firstControlN(rec, arm) : null;
-    dvs.forEach((dv) => {
-      if (n1 != null) { dv.n1i = n1; dv.n1i_pre = n1; dv.n1i_post = n1; }
-      if (n2 != null) { dv.n2i = n2; dv.n2i_pre = n2; dv.n2i_post = n2; }
-      const a = isNum(dv.n1i) ? Number(dv.n1i) : n1;
-      const b = isNum(dv.n2i) ? Number(dv.n2i) : n2;
-      if (a != null && b != null) dv.n_total = a + b;
-    });
-    // The control group is shared: the first arm's control N prefills every other
-    // arm, unless that arm has its own (overridden, differing) control N.
-    if (isFirstArm && n2 != null) {
-      arms.slice(1).forEach((other) => {
-        dvsForArm(rec, other).forEach((dv) => {
-          const cur = dvN(dv, 2);
-          if (cur == null || cur === oldSharedN2) {
-            dv.n2i = n2; dv.n2i_pre = n2; dv.n2i_post = n2;
-            const a = dvN(dv, 1);
-            if (a != null) dv.n_total = a + n2;
-          }
-        });
-      });
-    }
-  }
-
-  function groupSizesRow(rec) {
-    const row = el("div", "field group-sizes-field");
-    row.dataset.field = "__group_sizes__";
-    const lab = el("div", "field-label");
-    lab.appendChild(el("span", null, "Group sizes"));
-    lab.appendChild(el("span", "name", "N intervention / control"));
-    row.appendChild(lab);
-    const control = el("div", "control split");
-    const mk = (id, title, val) => {
-      const wrap = el("span", "gs-wrap");
-      const inp = el("input", "input gs-input");
-      inp.type = "number"; inp.min = "0"; inp.step = "1"; inp.inputMode = "numeric";
-      inp.id = id; inp.title = title;
-      inp.value = val == null ? "" : String(val);
-      inp.addEventListener("input", onGroupSizeInput);
-      wrap.appendChild(inp);
-      return wrap;
-    };
-    const arms = recordInterventions(rec);
-    const { arm, n1, n2 } = contextGroupSizes(rec);
-    // an arm with no control N of its own shows the shared (first-arm) control N
-    const sharedN2 = (arm && arms.length && arms.indexOf(arm) > 0) ? firstControlN(rec, arms[0]) : null;
-    const n2Shown = n2 != null ? n2 : sharedN2;
-    control.appendChild(mk("n1-input", "Intervention-group n — written to every contrast of this arm", n1));
-    control.appendChild(mk("n2-input", "Control-group n — shared by every arm unless overridden", n2Shown));
-    row.appendChild(control);
-    return row;
-  }
-
-  /* Group sizes live inside the coding scheme (top of the Sample category),
-     not in the top bar. */
-  function renderGroupSizes(rec) {
-    const form = $("#form");
-    if (!form) return;
-    const old = form.querySelector(".group-sizes-field");
-    if (old) old.remove();
-    if (!state.key || !rec) return;
-    const sample = $$("#form .section").find((s) => {
-      const t = s.querySelector("summary > span");
-      return t && (t.textContent || "").trim() === "Sample";
-    });
-    const host = sample ? (sample.querySelector(".group-body") || sample) : form;
-    const row = groupSizesRow(rec);
-    host.insertBefore(row, host.firstChild);
-  }
-
-  /* The control group is shared across arms: when the first arm's control N is
-     known, prefill every other arm that has no control N of its own. */
-  function prefillControlGroups(rec) {
-    if (!state.coderMode || !rec) return;
-    const arms = recordInterventions(rec);
-    if (arms.length < 2) return;
-    const shared = firstControlN(rec, arms[0]);
-    if (shared == null) return;
-    arms.slice(1).forEach((arm) => {
-      if (firstControlN(rec, arm) != null) return;
-      dvsForArm(rec, arm).forEach((dv) => {
-        dv.n2i = shared; dv.n2i_pre = shared; dv.n2i_post = shared;
-        const a = dvN(dv, 1);
-        if (a != null) dv.n_total = a + shared;
-      });
-    });
-  }
-
-  function onGroupSizeInput() {
-    const rec = state.records[state.current];
-    if (!rec) return;
-    const raw1 = $("#n1-input") ? $("#n1-input").value.trim() : "";
-    const raw2 = $("#n2-input") ? $("#n2-input").value.trim() : "";
-    const n1 = raw1 === "" ? null : Number(raw1);
-    const n2 = raw2 === "" ? null : Number(raw2);
-    applyGroupSizes(rec, Number.isFinite(n1) ? n1 : null, Number.isFinite(n2) ? n2 : null);
-    touch();
-    (rec.DV_Metrics || []).forEach((_dv, idx) => syncDvCardInputs(idx));
   }
 
   function mirrorDvPrePost(dv, field) {
@@ -5198,7 +5484,6 @@
   function decorateCoderMode() {
     const on = state.coderMode;
     document.body.classList.toggle("coder-mode", on);
-    renderGroupSizes(state.records[state.current]);
     const btn = $("#coder-mode");
     if (btn) btn.setAttribute("aria-pressed", on ? "true" : "false");
     const rows = $$("#form .field");
@@ -5215,7 +5500,7 @@
       let keep = false;
       if (armFocus) {
         keep = sec.classList.contains("dv-section")
-          || ["Sample", "Intervention", "module"].includes(sec.dataset.sec);
+          || ["Sample", "Intervention", "module", "groups", "outcomes"].includes(sec.dataset.sec);
       }
       sec.classList.toggle("arm-keep", keep);
     });
@@ -5226,7 +5511,7 @@
     if (on) {
       rows.forEach((r) => {
         const def = fieldIndex.get(r.dataset.field);
-        if (!def) { r.classList.remove("manual"); return; }  // non-schema rows (e.g. group sizes)
+        if (!def) { r.classList.remove("manual"); return; }  // result / outcome fields stay visible
         const inDv = !!r.closest(".dv-card");
         // A field that carries a saved (green) source location stays codable in
         // coder mode, even if it would otherwise be manual (e.g. a free-text
@@ -6214,6 +6499,7 @@
       // the paper search, coder name and field search sit outside the form:
       // their arrows and Tab move the caret / focus, not the coding variable
       if ((tag === "input" || tag === "select") && e.target.closest && !e.target.closest("#form")) return;
+      if (e.target.closest && e.target.closest("[data-native-tab], .derived-add")) return;
       // Tab / Shift+Tab step to the next / previous variable (like the paper screen);
       // number keys pick a level, arrows move, Shift+Tab goes back.
       if (e.key === "Tab") { e.preventDefault(); if (e.shiftKey) coderMove(-1); else coderAdvance(); return; }
