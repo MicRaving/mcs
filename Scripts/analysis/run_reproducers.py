@@ -539,7 +539,9 @@ def parse_wrapper(out):
                     cur["note"] = line.split(":", 1)[1].strip()
                 continue
             s = line.strip()
-            if not s or s.startswith("summary:") or s.startswith("REPRODUCED (within"):
+            if s == "summary:":
+                break               # the lists below repeat the table's rows
+            if not s:
                 continue
             if " | " in line:
                 left, verdict = line.rsplit(" | ", 1)
@@ -553,16 +555,23 @@ def parse_wrapper(out):
                 cur = {"domain": dom, "coded_effect": coded, "recalc_twin": twin,
                        "verdict": verdict, "contrast": "", "note": ""}
                 f["contrasts"].append(cur)
-    for line in rv.splitlines():
-        s = line.strip()
-        for label in ("REPRODUCED (within ~2%, same-scale):",
-                      "reproduced in direction (scale-mismatched coded metric):",
-                      "NOT REPRODUCED", "NOT COMPARABLE (unsigned coded metric, "
-                      "no sign to compare):", "NOT CHECKABLE"):
-            if s.startswith(label):
-                rest = s[len(label):].strip()
-                f["summary"][label] = [x.strip() for x in rest.split(",") if x.strip()] \
-                    if rest and rest.lower() != "none" else []
+    # One list per verdict, from the table (one row per contrast).  The report's
+    # "summary:" lines join "domain: name" with commas, and outcome names contain
+    # commas, so splitting them over-counted.
+    if mm:
+        labels = ("REPRODUCED (within ~2%, same-scale):",
+                  "reproduced in direction (scale-mismatched coded metric):",
+                  "NOT REPRODUCED",
+                  "NOT COMPARABLE (unsigned coded metric, no sign to compare):",
+                  "NOT CHECKABLE")
+        f["summary"] = {label: [] for label in labels}
+        for c in f["contrasts"]:
+            v = c["verdict"]
+            label = (labels[0] if v == "REPRODUCED" else
+                     labels[1] if v == "reproduced in direction" else
+                     labels[2] if v.startswith("NOT REPRODUCED") else
+                     labels[3] if v == "NOT COMPARABLE" else labels[4])
+            f["summary"][label].append(f"{c['domain']}: {c['contrast']}")
     return f
 
 
