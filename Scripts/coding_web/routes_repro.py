@@ -11,15 +11,17 @@ into a pollable status object (the same pattern as the Analysis tab).
 
 Endpoints
 ---------
-GET  /api/repro/overview          one row per study (flags, mapping/DV counts,
-                                  reproduction status, dossier file/result counts,
-                                  log-present indicator, last-run stamp)
+GET  /api/repro/overview          one row per study (verdict, "needs review", result
+                                  and file counts); cached on the input files' stamps
+GET  /api/repro/overview/progress how far a slow first build of the overview is
+POST /api/repro/run/plan          which studies a run would touch (nothing runs)
 GET  /api/repro/study/<key>       the legacy per-study report (variable mapping,
                                   exclusion criteria, analysis applied,
                                   recalculated-vs-paper, reproduced-vs-not)
-GET  /api/repro/study/<key>/dossier  the reproduction dossier (schema v1 JSON;
-                                  synthesises a clearly-marked v0 fallback when the
-                                  dossier file is absent), enriched with coder edits,
+GET  /api/repro/study/<key>/dossier  the reproduction dossier (schema v1 JSON; when
+                                  the file is absent it is assembled from the coding,
+                                  repro_facts.json, exclusions.csv and the folder),
+                                  enriched with coder edits,
                                   the report markdown, the validation rows and the
                                   staleness verdict
 GET  /api/repro/dossier/files/<key>  the file inventory (path, role, bytes,
@@ -29,13 +31,15 @@ GET  /api/repro/dossier/log/<key>    the run log tail + its resolved path (taken
 POST /api/repro/dossier/edit      narrow coder write: source_location/source_quote,
                                   verdict override + reason, gap note -> the per-study
                                   results CSV + Results/repro_dossier_edits.jsonl
-POST /api/repro/run               {kind: generate|harmonizers|reproducers, only?}
+POST /api/repro/run               {kind, keys? | only?}
 GET  /api/repro/run/status        streamed log + ok/finished flags
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from flask import Blueprint, abort, jsonify, request
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -45,7 +49,8 @@ import threading
 import time
 
 from studio_state import FROZEN, S, log
-from studio_lib import atomic_replace
+from studio_lib import APP_VERSION, atomic_replace, is_fully_within, load_extraction
+import repro_view as V
 try:  # ``Scripts/`` reaches sys.path through studio_state; keep a fallback anyway
     import csvio as CSVIO  # plain or gzip-compressed dataset products
 except Exception:  # pragma: no cover - source layout fallback
@@ -57,28 +62,7 @@ bp = Blueprint("repro", __name__)
 HARM_XLSX = "harmonization_mapping.xlsx"
 REPRO_XLSX = "reproduction_summary.xlsx"
 
-# Canonical status vocabulary from run_reproducers.py (machine + documented).
-_STATUS_NORM = {
-    "reproduced": "reproduced",
-    "partial": "partial",
-    "not reproduced": "not_reproduced",
-    "reported_only": "reported_only",
-    "not reproducible": "not_reproducible",
-    "crashed": "crashed",
-    "not run": "not_run",
-    # Already-normalised spellings map to themselves, so a value that went
-    # through this table once (or a dossier written with underscores) is stable.
-    "not_reproduced": "not_reproduced",
-    "not_reproducible": "not_reproducible",
-    "not_run": "not_run",
-    # repro_dossier_lib._statuses() writes "unknown" when neither machine facts
-    # nor a report verdict exist, and the report parser speaks yes/no.  The tab
-    # has no "unknown" filter or KPI, so such a study silently vanished from
-    # every count except "all"; it has no verdict, i.e. it is "not run".
-    "unknown": "not_run",
-    "yes": "reproduced",
-    "no": "not_reproduced",
-}
+# Every status word the tab shows comes from ``repro_view.plain_status``.
 RUN_KINDS = ("generate", "harmonizers", "reproducers", "dossier", "study")
 
 
@@ -543,9 +527,19 @@ def _known_key(key):
 
 
 def _synth_dossier(key):
-    """A clearly-marked minimal v0 when Results/repro_dossier/<Key>.json is absent."""
+    """The detail of a study without ``Results/repro_dossier/<Key>.json``,
+    assembled from the files that do exist (schema v0)."""
     idx = _dossier_index().get(key, {})
+    facts = _facts_json(key, _datasets_dir()) or {}
     harmonized = CSVIO.resolve(os.path.join(_datasets_dir(), key, key + " - harmonized.csv"))
+    rows, _present, _empty = _read_exclusions(key, _datasets_dir())
+    rules = V.exclusion_rules(rows)
+    results = (_csv_results(key) if os.path.isfile(_flat_csv_path(key))
+               else V.build_results(key, load_extraction(key), facts, rules))
+
+    def first(*values):
+        return next((v for v in values if v is not None), None)
+
     return {
         "schema_version": 0,
         "synthesized": True,
@@ -555,19 +549,24 @@ def _synth_dossier(key):
         "fully_within": _is_fully_within(key),
         "file_inventory": _scan_inventory(key),
         "run": {
-            "script": "", "command": _s(idx.get("command")), "batch_command": "",
-            "log_path": _s(idx.get("log_path")), "exit_code": _int(idx.get("exit_code")),
-            "runtime_s": _num(idx.get("runtime_s")), "n_rows": None,
-            "status": _s(idx.get("reproduced_status")),
+            "script": _s(facts.get("script_kind")), "command": _s(idx.get("command")),
+            "batch_command": "", "log_path": _s(idx.get("log_path")),
+            "exit_code": first(_int(idx.get("exit_code")), _int(facts.get("rc"))),
+            "runtime_s": first(_num(idx.get("runtime_s")), _num(facts.get("runtime"))),
+            "n_rows": _int(facts.get("n_rows")),
+            "status": _s(idx.get("reproduced_status")) or _s(facts.get("status")),
         },
-        "status": _s(idx.get("reproduced_status")) or "unknown",
-        "machine_status": _s(idx.get("machine_status")),
-        "documented_status": _s(idx.get("documented_status")),
-        "exclusion_rules": [],
-        "exclusion_provenance": {"source": "", "computed": None, "reason": "",
+        "status": _s(idx.get("reproduced_status")) or _s(facts.get("status")) or "unknown",
+        "machine_status": _s(facts.get("machine_status")) or _s(idx.get("machine_status")),
+        "documented_status": (_s(facts.get("documented_status"))
+                              or _s(idx.get("documented_status"))),
+        "exclusion_rules": rules,
+        "exclusion_provenance": {"source": "", "computed": False, "reason": "",
                                  "cumulative": [], "loro": []},
-        "results": _csv_results(key),
-        "study_gaps": [],
+        "results": results,
+        "study_gaps": ([] if any(r.get("verdict_basis") != "orphan_reproduced_row"
+                                 for r in results)
+                       else ["no_eligible_primary_contrast_coded"]),
         "preparations": _s(idx.get("preparations")),
         "failures": _s(idx.get("failures")),
         "discrepancy_count": _int(idx.get("discrepancy_count")) or 0,
@@ -725,37 +724,96 @@ def _is_fully_within(key):
     return val
 
 
-def _study_keys():
+def _skip_folder(name):
+    return name.startswith(".") or name in ("temp", "_meta_analyses", "__pycache__")
+
+
+def _scan_files(folder):
+    """``{relative name: (size, mtime_ns)}`` of every file below ``folder``: one
+    directory listing per folder, no per-file ``stat`` calls."""
+    out = {}
+    stack = [("", folder)]
+    while stack:
+        prefix, path = stack.pop()
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    try:
+                        if e.is_dir():
+                            if e.name != "__pycache__":
+                                stack.append((prefix + e.name + "/", e.path))
+                            continue
+                        st = e.stat()
+                    except OSError:
+                        continue
+                    out[prefix + e.name] = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            continue
+    return out
+
+
+def _manifest_files(folder):
+    """The same for an online project, where the manifest is the authority."""
+    base = (S.relpath(folder) or "").rstrip("/") + "/"
+    out = {}
+    for e in S.listdir(folder, recursive=True):
+        if e.get("is_dir"):
+            continue
+        name = e["path"][len(base):] if e["path"].startswith(base) else e["name"]
+        out[name] = (e.get("size"), e.get("mtime_ns"))
+    return out
+
+
+def _folder_files(folder):
+    if S.online and S.store is not None:
+        return _manifest_files(folder)
+    return _scan_files(folder)
+
+
+def _scan_datasets(progress=None):
+    """``{study folder: {file: stamp}}`` for ``Datasets/``."""
+    ds = _datasets_dir()
+    if S.online and S.store is not None:
+        names = [e["name"] for e in S.listdir(ds) if e.get("is_dir")]
+        out = {}
+        for e in S.listdir(ds, recursive=True):
+            if e.get("is_dir"):
+                continue
+            parts = e["path"].split("/", 2)
+            if len(parts) == 3:
+                out.setdefault(parts[1], {})[parts[2]] = (e.get("size"), e.get("mtime_ns"))
+        return {n: out.get(n, {}) for n in names if not _skip_folder(n)}
+    try:
+        with os.scandir(ds) as it:
+            names = [e.name for e in it if e.is_dir() and not _skip_folder(e.name)]
+    except OSError:
+        return {}
+    if progress is not None:
+        progress.update(done=0, total=len(names))
+    out = {}
+    # disk latency, not CPU, dominates a cold start (synced folders): list in parallel
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        for name, files in zip(names, pool.map(
+                lambda n: _scan_files(os.path.join(ds, n)), names)):
+            out[name] = files
+            if progress is not None:
+                progress["done"] += 1
+    return out
+
+
+def _is_study_folder(name, files):
+    return any(f in files for f in (
+        "harmonizer.py", name + " - reproduction.py", name + " - harmonized.csv",
+        name + " - harmonized.csv.gz", name + " - harmonized_variables.csv"))
+
+
+def _study_keys(scan=None):
     """Union of the Datasets/ folders that are part of the contract and every key
     named in the two workbooks (so a study whose data folder was removed still
     shows its reproduction verdict)."""
-    keys = set()
-    ds = _datasets_dir()
-    for name in (S.listdir(ds) if S.online and S.store is not None else []):
-        if not name.get("is_dir") or name["name"].startswith(".") \
-                or name["name"] in ("temp", "_meta_analyses"):
-            continue
-        files = {e["name"] for e in S.listdir(os.path.join(ds, name["name"]))
-                 if not e.get("is_dir")}
-        n = name["name"]
-        if ("harmonizer.py" in files or n + " - reproduction.py" in files
-                or n + " - harmonized.csv" in files
-                or n + " - harmonized.csv.gz" in files
-                or n + " - harmonized_variables.csv" in files):
-            keys.add(n)
-    if not (S.online and S.store is not None) and os.path.isdir(ds):
-        for name in os.listdir(ds):
-            folder = os.path.join(ds, name)
-            if (not os.path.isdir(folder) or name.startswith(".")
-                    or name in ("temp", "_meta_analyses")):
-                continue
-            if (os.path.isfile(os.path.join(folder, "harmonizer.py"))
-                    or os.path.isfile(os.path.join(folder, name + " - reproduction.py"))
-                    or os.path.isfile(os.path.join(folder, name + " - harmonized.csv"))
-                    or os.path.isfile(os.path.join(folder, name + " - harmonized.csv.gz"))
-                    or os.path.isfile(os.path.join(folder,
-                                                   name + " - harmonized_variables.csv"))):
-                keys.add(name)
+    if scan is None:
+        scan = _scan_datasets()
+    keys = {name for name, files in scan.items() if _is_study_folder(name, files)}
     for r in _harmonization_summary():
         k = _s(r.get("study_key"))
         if k:
@@ -767,20 +825,23 @@ def _study_keys():
     return sorted(keys, key=lambda s: (s.lower(), s))
 
 
-def _study_flags(key, ds):
-    folder = os.path.join(ds, key)
+def _flags_from(key, files, reports, extractions):
     return {
-        "has_harmonizer": S.has_file(os.path.join(folder, "harmonizer.py")),
-        "has_harmonized": S.has_file(os.path.join(folder, key + " - harmonized.csv"))
-        or S.has_file(os.path.join(folder, key + " - harmonized.csv.gz")),
-        "has_sidecar": S.has_file(
-            os.path.join(folder, key + " - harmonized_variables.csv")),
-        "has_reproducer": S.has_file(
-            os.path.join(folder, key + " - reproduction.py")),
-        "has_report": S.has_file(os.path.join(S.ROOT, "Reproduction", key + ".md")),
-        "has_extraction": os.path.isfile(os.path.join(S.EXTRACTION, key + ".json")),
+        "has_harmonizer": "harmonizer.py" in files,
+        "has_harmonized": (key + " - harmonized.csv" in files
+                           or key + " - harmonized.csv.gz" in files),
+        "has_sidecar": key + " - harmonized_variables.csv" in files,
+        "has_reproducer": key + " - reproduction.py" in files,
+        "has_report": key + ".md" in reports,
+        "has_extraction": key + ".json" in extractions,
     }
 
+
+def _study_flags(key, ds):
+    return _flags_from(key, _folder_files(os.path.join(ds, key)),
+                       {key + ".md"} if S.has_file(_report_path(key)) else (),
+                       {key + ".json"} if os.path.isfile(
+                           os.path.join(S.EXTRACTION, key + ".json")) else ())
 
 
 # ---------------------------------------------------------------------------
@@ -793,88 +854,120 @@ def _study_flags(key, ds):
 _FACTS_CACHE = {}
 
 
-def _facts_row(key, ds):
-    """One study's reproduction facts, shaped like a workbook row (or None)."""
+def _facts_json(key, ds):
+    """The parsed facts file (mtime-cached), or None."""
     path = S.ensure_local(os.path.join(ds, key, key + " - repro_facts.json"))
     try:
         mtime = os.path.getmtime(path)
     except OSError:
         return None
-    hit = _FACTS_CACHE.get(key)
+    hit = _FACTS_CACHE.get(path)
     if hit and hit[0] == mtime:
         return hit[1]
     data = _read_json(path)
-    row = None
-    if isinstance(data, dict) and _s(data.get("status")):
-        row = {
-            "key": key,
-            "status": _s(data.get("status")),
-            "success": _s(data.get("success")),
-            "machine_status": _s(data.get("machine_status")),
-            "documented_status": _s(data.get("documented_status")),
-            "documented_verdict": _s(data.get("documented_verdict")),
-            "script_kind": _s(data.get("script_kind")),
-            "n_contrasts": _int(data.get("n_coded")),
-            "n_reproduced": _int(data.get("n_reproduced")),
-            "n_direction": _int(data.get("n_direction")),
-            "n_not_reproduced": _int(data.get("n_not_reproduced")),
-            "runtime_s": _num(data.get("runtime")),
-            "returncode": _int(data.get("rc")),
-            "machine_disagrees": _s(data.get("machine_disagrees")),
-        }
-    _FACTS_CACHE[key] = (mtime, row)
-    return row
+    data = data if isinstance(data, dict) else None
+    _FACTS_CACHE[path] = (mtime, data)
+    return data
 
 
-def _repro_overview_row(key, harm_by_key, repro_by_key, ds):
-    flags = _study_flags(key, ds)
-    h = harm_by_key.get(key, {})
-    r = repro_by_key.get(key, {})
-    # dossier (Results/repro_dossier/) -- consulted before the bare report
-    idx = _dossier_index().get(key, {})
-    dossier = _load_dossier_cached(key)
-
-    # Status precedence: workbook row -> the study's repro_facts.json -> the
-    # dossier -> "reported_only" when only Reproduction/<Key>.md exists.  The
-    # report placeholder used to be filled in *before* the dossier was looked at,
-    # so a study with a report never showed its dossier verdict.
-    source = "workbook" if r else ""
-    facts = None
-    if not r:
-        facts = _facts_row(key, ds)
-        if facts:
-            r, source = facts, "facts"
-    raw_status = _s(r.get("status"))
-    if not raw_status and dossier and _s(dossier.get("status")):
-        raw_status, source = _s(dossier.get("status")), "dossier"
-    if not raw_status and flags["has_report"]:
-        # documented in Reproduction/<Key>.md, never machine-checked
-        raw_status, source = "reported_only", "report"
-    status = _STATUS_NORM.get(raw_status.lower(), raw_status.lower() or "not_run")
-
-    inv = (dossier or {}).get("file_inventory") or []
-    n_files_raw, n_files_scripts, n_files_products = _file_counts(inv)
-    log_rel = _s(idx.get("log_path"))
-    if not log_rel and dossier:
-        log_rel = _s((dossier.get("run") or {}).get("log_path"))
-    log_abs = _resolve_rel(log_rel)
-    log_present = bool(log_abs and os.path.isfile(log_abs))
-
-    sidecar = os.path.join(ds, key, key + " - harmonized_variables.csv")
-    harmonized = CSVIO.resolve(os.path.join(ds, key, key + " - harmonized.csv"))
-
-    n_reproduced = _int(r.get("n_reproduced"))
-    n_not_repro = _int(r.get("n_not_reproduced"))
-    n_direction = _int(r.get("n_direction"))
+def _facts_row(key, ds):
+    """One study's reproduction facts, shaped like a workbook row (or None)."""
+    data = _facts_json(key, ds)
+    if not data or not _s(data.get("status")):
+        return None
     return {
-        "study_key": key,
-        "has_harmonizer": flags["has_harmonizer"],
-        "has_harmonized": flags["has_harmonized"],
-        "has_sidecar": flags["has_sidecar"],
-        "has_reproducer": flags["has_reproducer"],
-        "has_report": flags["has_report"],
-        "has_extraction": flags["has_extraction"],
-        "fully_within": _is_fully_within(key),
+        "key": key,
+        "status": _s(data.get("status")),
+        "success": _s(data.get("success")),
+        "machine_status": _s(data.get("machine_status")),
+        "documented_status": _s(data.get("documented_status")),
+        "documented_verdict": _s(data.get("documented_verdict")),
+        "documented_reason": _s(data.get("documented_reason")),
+        "script_kind": _s(data.get("script_kind")),
+        "n_contrasts": _int(data.get("n_coded")),
+        "n_reproduced": _int(data.get("n_reproduced")),
+        "n_direction": _int(data.get("n_direction")),
+        "n_not_reproduced": _int(data.get("n_not_reproduced")),
+        "runtime_s": _num(data.get("runtime")),
+        "returncode": _int(data.get("rc")),
+        "machine_disagrees": _s(data.get("machine_disagrees")),
+    }
+
+
+def _study_results(key, dossier, facts, records, verdict_status, rules=()):
+    """The annotated result rows - the one source for list counts and detail."""
+    if isinstance(dossier, dict):
+        rows = [dict(r) for r in (dossier.get("results") or [])]
+    elif os.path.isfile(_flat_csv_path(key)):
+        rows = _csv_results(key)
+    else:
+        rows = V.build_results(key, records, facts, list(rules))
+    flat = _flat_results(key)
+    if flat:
+        _merge_coder_edits(rows, flat)
+    return V.annotate_results(rows, verdict_status)
+
+
+def _find_log(key, logs=None):
+    """The study's stored run log: the dossier's recorded path, else the log the
+    runner kept inside this project."""
+    dossier = _load_dossier_cached(key) or {}
+    for rel in (_s((dossier.get("run") or {}).get("log_path")),
+                _s(_dossier_index().get(key, {}).get("log_path"))):
+        p = _resolve_rel(rel)
+        if p and os.path.isfile(p):
+            return p
+    if logs is None:
+        logs = _log_files()
+    hits = [p for name, p in logs
+            if name == key + ".txt" or name.startswith(key + "__")]
+    return max(hits, key=os.path.getmtime) if hits else ""
+
+
+def _log_files():
+    out = []
+    for folder in (os.path.join(_results_dir(), "repro_logs"),
+                   os.path.join(S.TEMP, "reproduce_logs")):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        out.extend((n, os.path.join(folder, n)) for n in names)
+    return out
+
+
+def _repro_overview_row(key, harm_by_key, repro_by_key, ds, files=None,
+                        reports=None, extractions=None, logs=None):
+    if files is None:
+        files = _folder_files(os.path.join(ds, key))
+    flags = _flags_from(
+        key, files,
+        reports if reports is not None else _folder_files(os.path.join(S.ROOT, "Reproduction")),
+        extractions if extractions is not None else _folder_files(S.EXTRACTION))
+    h = harm_by_key.get(key, {})
+    dossier = _load_dossier_cached(key)
+    facts = _facts_json(key, ds) if key + " - repro_facts.json" in files else None
+    wb = repro_by_key.get(key, {})
+    r = wb or (_facts_row(key, ds) if facts else None) or {}
+    source = "workbook" if wb else ("facts" if r else
+                                    ("dossier" if dossier and dossier.get("status") else
+                                     ("report" if flags["has_report"] else "")))
+    verdict = V.study_verdict(r, flags["has_report"], dossier)
+    records = load_extraction(key) if flags["has_extraction"] else None
+    counts = V.count_results(_study_results(key, dossier, facts, records, verdict["status"]))
+
+    inv = (dossier or {}).get("file_inventory") or [
+        {"file": f, "role": _role_of(f.rsplit("/", 1)[-1], key)} for f in files]
+    n_raw, n_scripts, n_products = _file_counts(inv)
+    log_path = _find_log(key, logs)
+    harmonized = next((files[n] for n in (key + " - harmonized.csv",
+                                          key + " - harmonized.csv.gz",
+                                          key + " - harmonized_variables.csv")
+                       if n in files), None)
+    row = {"study_key": key}
+    row.update(flags)
+    row.update({
+        "fully_within": bool(is_fully_within(records)) if records else False,
         # harmonization summary (workbook)
         "mapping_vars": _int(h.get("n_mapping_rows")),
         "n_dv": _int(h.get("n_dv")),
@@ -886,52 +979,151 @@ def _repro_overview_row(key, harm_by_key, repro_by_key, ds):
         "harmonizer_status": _s(h.get("status")),
         "harmonized_rows": _int(h.get("rows")),
         "harmonized_cols": _int(h.get("cols")),
-        # reproduction summary (workbook)
-        "repro_status": raw_status,
-        "status": status,
+        # verdict (workbook -> repro_facts.json -> dossier -> report)
+        "status": verdict["status"],
+        "repro_status": verdict["raw_status"],
         "status_source": source,
-        "success": _s(r.get("success")),
+        "needs_review": verdict["needs_review"],
+        "review_note": verdict["review_note"],
         "machine_status": _s(r.get("machine_status")),
         "documented_status": _s(r.get("documented_status")),
-        "documented_verdict": _s(r.get("documented_verdict")),
         "script_kind": _s(r.get("script_kind")),
-        "n_contrasts": _int(r.get("n_contrasts")),
-        "n_reproduced": n_reproduced,
-        "n_direction": n_direction,
-        "n_not_reproduced": n_not_repro,
-        "n_recalc_rows": _int(r.get("n_recalc_rows")),
         "runtime_s": _num(r.get("runtime_s")),
-        "returncode": _int(r.get("returncode")),
-        "machine_disagrees": _s(r.get("machine_disagrees")),
-        # dossier (Results/repro_dossier/) -- file/result counts + log indicator
+        # results and files
         "dossier_present": os.path.isfile(_dossier_path(key)),
-        "dossier_generated_at": _s(idx.get("generated_at")),
-        "n_files_raw": n_files_raw,
-        "n_files_scripts": n_files_scripts,
-        "n_files_products": n_files_products,
-        "n_contrasts_dossier": _int(idx.get("n_contrasts")),
-        "n_reproduced_dossier": _int(idx.get("n_reproduced")),
-        "n_gaps_dossier": _int(idx.get("n_gap_rows")),
-        "log_path": log_rel,
-        "log_present": log_present,
-        "last_run": _stamp(log_abs) if log_present else None,
-        "harmonized_modified": _stamp(harmonized) or _stamp(sidecar),
-    }
+        "dossier_generated_at": _s(_dossier_index().get(key, {}).get("generated_at")),
+        "n_contrasts_dossier": counts["total"],
+        "n_reproduced_dossier": counts["reproduced"],
+        "n_partial": counts["partial"],
+        "n_not_reproduced": counts["not_reproduced"],
+        "n_reported_only": counts["reported_only"],
+        "n_gaps_dossier": counts["open"],
+        "n_files": len(inv),
+        "n_files_raw": n_raw,
+        "n_files_scripts": n_scripts,
+        "n_files_products": n_products,
+        "log_present": bool(log_path),
+        "last_run": _stamp(log_path) if log_path else None,
+        "harmonized_modified": (
+            datetime.fromtimestamp(harmonized[1] / 1e9).isoformat(timespec="seconds")
+            if harmonized and harmonized[1] else None),
+    })
+    return row
+
+
+# ---------------------------------------------------------------------------
+# overview cache: a row is rebuilt only when one of its input files changed
+# ---------------------------------------------------------------------------
+# a new app version rebuilds every row: the rules that shape a row may have changed
+OVERVIEW_VERSION = f"1:{APP_VERSION}"
+_OV = {"root": None, "rows": {}}
+_ov_lock = threading.Lock()
+_ov_progress = {"building": False, "done": 0, "total": 0, "phase": ""}
+
+
+def _overview_cache_path():
+    return os.path.join(S.TEMP, "codingstudio_repro", "overview_cache.json")
+
+
+def _load_overview_cache():
+    if _OV["root"] == S.ROOT:
+        return
+    _OV.update(root=S.ROOT, rows={})
+    data = _read_json(_overview_cache_path())
+    if isinstance(data, dict) and data.get("version") == OVERVIEW_VERSION \
+            and data.get("root") == S.ROOT:
+        _OV["rows"] = data.get("rows") or {}
+
+
+def _save_overview_cache():
+    path = _overview_cache_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"version": OVERVIEW_VERSION, "root": S.ROOT, "rows": _OV["rows"]}, fh)
+        atomic_replace(tmp, path)
+    except OSError as e:
+        log(f"repro: could not store the overview cache: {e!r}")
+
+
+def _file_stamp(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _overview_rows():
+    with _ov_lock:
+        _ov_progress.update(building=True, done=0, total=0, phase="folders")
+        try:
+            return _build_overview_rows()
+        finally:
+            _ov_progress.update(building=False, phase="")
+
+
+def _build_overview_rows():
+    _load_overview_cache()
+    ds = _datasets_dir()
+    scan = _scan_datasets(_ov_progress)
+    harm = _harmonization_summary()
+    repro = _reproduction_rows()
+    harm_by_key = {_s(r.get("study_key")): r for r in harm if _s(r.get("study_key"))}
+    repro_by_key = {_s(r.get("key")): r for r in repro if _s(r.get("key"))}
+    reports = _folder_files(os.path.join(S.ROOT, "Reproduction"))
+    extractions = _folder_files(S.EXTRACTION)
+    dossiers = _folder_files(_dossier_dir())
+    logs = _log_files()
+    shared = (_file_stamp(_index_path()),
+              _file_stamp(os.path.join(_results_dir(), HARM_XLSX)),
+              _file_stamp(os.path.join(_results_dir(), REPRO_XLSX)),
+              sorted(n for n, _p in logs))
+    keys = _study_keys(scan)
+    _ov_progress.update(done=0, total=len(keys), phase="studies")
+    changed = {"n": 0}
+
+    def one(key):
+        files = scan.get(key, {})
+        stamp = hashlib.sha1(repr((
+            shared, sorted(files.items()), extractions.get(key + ".json"),
+            reports.get(key + ".md"), dossiers.get(key + ".json"),
+            dossiers.get(key + " - results.csv"), harm_by_key.get(key),
+            repro_by_key.get(key))).encode("utf-8")).hexdigest()
+        hit = _OV["rows"].get(key)
+        if hit and hit[0] == stamp:
+            row = hit[1]
+        else:
+            row = _repro_overview_row(key, harm_by_key, repro_by_key, ds, files,
+                                      reports, extractions, logs)
+            _OV["rows"][key] = [stamp, row]
+            changed["n"] += 1
+        _ov_progress["done"] += 1
+        return row
+
+    if S.online and S.store is not None:     # the store downloads one file at a time
+        rows = [one(k) for k in keys]
+    else:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = list(pool.map(one, keys))
+    if changed["n"]:
+        _save_overview_cache()
+    return rows, harm, repro
 
 
 # ---------------------------------------------------------------------------
 # GET /api/repro/overview
 # ---------------------------------------------------------------------------
+@bp.get("/api/repro/overview/progress")
+def api_repro_overview_progress():
+    return jsonify(dict(_ov_progress))
+
+
 @bp.get("/api/repro/overview")
 def api_repro_overview():
     ds = _datasets_dir()
-    harm = _harmonization_summary()
-    repro = _reproduction_rows()
-    harm_by_key = {_s(r.get("study_key")): r for r in harm if _s(r.get("study_key"))}
-    repro_by_key = {_s(r.get("key")): r for r in repro if _s(r.get("key"))}
-
-    studies = [_repro_overview_row(k, harm_by_key, repro_by_key, ds)
-               for k in _study_keys()]
+    studies, harm, repro = _overview_rows()
 
     def _count(pred):
         return sum(1 for s in studies if pred(s))
@@ -939,6 +1131,19 @@ def api_repro_overview():
     gen_ok, gen_name = _generator_available()
     # Only a packaged app has to look for a Python; from source it is this one.
     py_exe, py_note = _interpreter()
+    counts = {
+        "studies": len(studies),
+        "harmonized": _count(lambda s: s["has_harmonized"]),
+        "harmonizers": _count(lambda s: s["has_harmonizer"]),
+        "reproducers": _count(lambda s: s["has_reproducer"]),
+        "reports": _count(lambda s: s["has_report"]),
+        "fully_within": _count(lambda s: s["fully_within"]),
+        "needs_review": _count(lambda s: s["needs_review"]),
+        "dossiers": _count(lambda s: s["dossier_present"]),
+        "logs": _count(lambda s: s["log_present"]),
+    }
+    for status in V.STATUSES:
+        counts[status] = _count(lambda s: s["status"] == status)
     return jsonify({
         "root": S.ROOT,
         "datasets": ds,
@@ -957,23 +1162,8 @@ def api_repro_overview():
             "dossier": bool(_runner("dossier")),
             "validate": bool(_runner("validate")),
         },
-        "counts": {
-            "studies": len(studies),
-            "harmonized": _count(lambda s: s["has_harmonized"]),
-            "harmonizers": _count(lambda s: s["has_harmonizer"]),
-            "reproducers": _count(lambda s: s["has_reproducer"]),
-            "reports": _count(lambda s: s["has_report"]),
-            "fully_within": _count(lambda s: s["fully_within"]),
-            "reproduced": _count(lambda s: s["status"] == "reproduced"),
-            "partial": _count(lambda s: s["status"] == "partial"),
-            "not_reproduced": _count(lambda s: s["status"] == "not_reproduced"),
-            "not_reproducible": _count(lambda s: s["status"] == "not_reproducible"),
-            "reported_only": _count(lambda s: s["status"] == "reported_only"),
-            "crashed": _count(lambda s: s["status"] == "crashed"),
-            "not_run": _count(lambda s: s["status"] == "not_run"),
-            "dossiers": _count(lambda s: s["dossier_present"]),
-            "logs": _count(lambda s: s["log_present"]),
-        },
+        "counts": counts,
+        "labels": V.LABELS,
         "dossier": {
             "index_present": os.path.isfile(_index_path()),
             "n_index_studies": len(_dossier_index()),
@@ -1070,7 +1260,7 @@ def api_repro_study(key):
     r = repro_by_key.get(key) or _facts_row(key, ds) or {}
     summary = {
         "raw_status": _s(r.get("status")),
-        "status": _STATUS_NORM.get(_s(r.get("status")), _s(r.get("status")) or "not_run"),
+        "status": V.plain_status(r.get("status")),
         "success": _s(r.get("success")),
         "machine_status": _s(r.get("machine_status")),
         "documented_status": _s(r.get("documented_status")),
@@ -1169,11 +1359,31 @@ def api_repro_dossier(key):
         dossier = _synth_dossier(key)
         synthesized = True
     out = dict(dossier)
-    out["results"] = [dict(r) for r in (dossier.get("results") or [])]
-    flat = _flat_results(key)
-    if flat:
-        _merge_coder_edits(out["results"], flat)
+    ds = _datasets_dir()
     report_md, report_rel = _read_report(key)
+    # the headline: the same rule as the study list
+    wb = next((r for r in _reproduction_rows() if _s(r.get("key")) == key), None)
+    verdict = V.study_verdict(wb or _facts_row(key, ds), bool(report_md),
+                              None if synthesized else dossier)
+    out["verdict"] = verdict
+    if synthesized:
+        out["results"] = V.annotate_results(
+            [dict(r) for r in dossier.get("results") or []], verdict["status"])
+        flat = _flat_results(key)
+        if flat:
+            _merge_coder_edits(out["results"], flat)
+            V.annotate_results(out["results"], verdict["status"])
+    else:
+        out["results"] = _study_results(key, dossier, None, None, verdict["status"])
+        if not out.get("exclusion_rules"):
+            out["exclusion_rules"] = V.exclusion_rules(_read_exclusions(key, ds)[0])
+    out["counts"] = V.count_results(out["results"])
+    out["labels"] = V.LABELS
+    out["match_cells"] = V.match_cells(report_md)
+    out["can_edit"] = os.path.isfile(_flat_csv_path(key))
+    out["exclusions_file"] = _read_exclusions(key, ds)[1]
+    out["has_paper"] = S.has_file(os.path.join(S.PAPERS, key + ".pdf"))
+    out["has_coding"] = os.path.isfile(os.path.join(S.EXTRACTION, key + ".json"))
     out["report_markdown"] = report_md
     out["report_path"] = report_rel
     out["report_available"] = bool(report_md)
@@ -1181,9 +1391,6 @@ def api_repro_dossier(key):
                            if os.path.isfile(_dossier_path(key)) else "")
     out["dossier_present"] = not synthesized
     out["synthesized"] = synthesized
-    if synthesized:
-        out["note"] = ("Dossier JSON absent; a minimal v0 was synthesized from the "
-                       "repro_dossier_index and the flat results CSV.")
     idx = _dossier_index().get(key, {})
     out["index"] = {k: _cell(idx.get(k)) for k in (
         "study_key", "generated_at", "reproduced_status", "machine_status",
@@ -1223,14 +1430,8 @@ def api_repro_dossier_files(key):
 def api_repro_dossier_log(key):
     if not _safe_key(key):
         abort(404)
-    dossier = _load_dossier_cached(key)
-    rel = _s((dossier.get("run") or {}).get("log_path")) if dossier else ""
-    source = "dossier"
-    if not rel:
-        rel = _s(_dossier_index().get(key, {}).get("log_path"))
-        source = "index"
-    p = _resolve_rel(rel)
-    exists = bool(p and os.path.isfile(p))
+    p = _find_log(key)
+    exists = bool(p)
     tail, size = "", 0
     if exists:
         try:
@@ -1239,15 +1440,16 @@ def api_repro_dossier_log(key):
                 tail = fh.read()[-20000:]
         except OSError as e:  # noqa: BLE001
             tail = f"[could not read log: {e}]"
+    rel = os.path.relpath(p, S.ROOT).replace("\\", "/") if exists else ""
     return jsonify({
         "key": key,
         "log_path": rel,
-        "resolved": p if exists else "",
+        "resolved": p,
         "exists": exists,
         "bytes": size,
         "tail": tail,
-        "source": source,
-        "reason": "" if exists else "no run log recorded for this study",
+        "modified": _stamp(p) if exists else None,
+        "reason": "" if exists else "No run log is stored for this study.",
     })
 
 
@@ -1320,6 +1522,7 @@ def api_repro_dossier_edit():
         log(f"repro dossier edit: audit append failed: {e!r}")
     log(f"repro dossier edit key={key!r} cid={cid!r} "
         f"fields={[c['field'] for c in changes]}")
+    V.annotate_results([target], "")
     return jsonify({"ok": True, "changed": len(changes), "changes": changes,
                     "row": target})
 
@@ -1505,8 +1708,11 @@ def _runner(name):
     return p if os.path.isfile(p) else None
 
 
-def _run_plan(kind, only):
+def _run_plan(kind, only, keys=None):
     """``([(label, runner, argv-without-interpreter, soft)], error)``.
+
+    ``keys`` is an explicit selection; run_harmonizers takes one substring only,
+    so it gets one step per selected study.
 
     ``soft`` steps (the dossier validator) may fail without failing the run;
     their exit code is reported as a warning.
@@ -1531,6 +1737,9 @@ def _run_plan(kind, only):
                 args += ["--only=" + only]
             return [("generate wrappers", "generate", args, False)], None
         if kind == "harmonizers":
+            if keys and len(keys) > 1:
+                return [step(f"run harmonizer: {k}", "harmonizers", ["--only=" + k])
+                        for k in keys], None
             return [step("run harmonizers", "harmonizers", flt)], None
         if kind == "reproducers":
             return [step("run reproducers", "reproducers", flt)], None
@@ -1826,7 +2035,7 @@ def _run_step(cmd, cwd, env, emit, timeout_s):
     return rc, timed_out["v"]
 
 
-def _repro_worker(kind, only):
+def _repro_worker(kind, only, keys=None):
     state = _repro_run
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     runs_dir = os.path.join(S.TEMP, "codingstudio_repro", "runs")
@@ -1855,7 +2064,7 @@ def _repro_worker(kind, only):
                          finished=datetime.now().isoformat(timespec="seconds"))
 
     try:
-        _repro_steps(kind, only, stamp, emit, done)
+        _repro_steps(kind, only, stamp, emit, done, keys)
     finally:
         if log_fh is not None:
             try:
@@ -1865,11 +2074,18 @@ def _repro_worker(kind, only):
         _prune(runs_dir, RUN_LOG_KEEP)
 
 
-def _repro_steps(kind, only, stamp, emit, done):
+def _fetch_studies(keys):
+    failed = []
+    for k in keys:
+        failed.extend(S.ensure_study_local(k))
+    return failed
+
+
+def _repro_steps(kind, only, stamp, emit, done, keys=None):
     state = _repro_run
     if kind == "generate":
         if only and S.online:
-            failed = S.ensure_study_local(only)
+            failed = _fetch_studies(keys or [only])
             if failed:
                 emit(f"! {len(failed)} file(s) of {only} could not be downloaded; "
                      "generation needs the study's dataset folder\n")
@@ -1880,7 +2096,11 @@ def _repro_steps(kind, only, stamp, emit, done):
             with _repro_lock:
                 state.update(steps=["generate wrappers"], step="generate wrappers",
                              step_index=0)
-            rc = _run_generator_inprocess(mod, only, emit)
+            rc = 0
+            for one in (keys or [only]):
+                rc = _run_generator_inprocess(mod, one, emit) or rc
+                if _run_proc["cancel"]:
+                    break
             emit(f"[exit {rc}]\n")
             log(f"repro run kind=generate (in-process) only={only!r} rc={rc}")
             done(rc == 0, "" if rc == 0 else f"generator exited {rc}")
@@ -1894,7 +2114,7 @@ def _repro_steps(kind, only, stamp, emit, done):
     if note:
         emit(note + "\n")
 
-    plan, err = _run_plan(kind, only)
+    plan, err = _run_plan(kind, only, keys)
     if err:
         emit("! " + err + "\n")
         done(False, err)
@@ -1905,7 +2125,7 @@ def _repro_steps(kind, only, stamp, emit, done):
     # whole folder before the subprocess starts (audit §8).
     if S.online and only and kind in ("harmonizers", "reproducers", "study"):
         emit(f"fetching the dataset of {only}...\n")
-        failed = S.ensure_study_local(only)
+        failed = _fetch_studies(keys or [only])
         if failed:
             emit(f"! {len(failed)} file(s) could not be downloaded: "
                  + ", ".join(failed[:5]) + (" ..." if len(failed) > 5 else "") + "\n")
@@ -1924,6 +2144,8 @@ def _repro_steps(kind, only, stamp, emit, done):
         shown = " ".join([os.path.basename(cmd[0]), "-X", "utf8", os.path.basename(args[0])]
                          + [f'"{a}"' if " " in a else a for a in args[1:]])
         emit(f"\n=== [{i + 1}/{len(plan)}] {label} ===\n$ {shown}\n")
+        # what this step was restricted to (decides the merge of the summaries)
+        step_only = next((a[len("--only="):] for a in args if a.startswith("--only=")), "")
         backups = []
         try:
             backups = _backup_aggregates(runner, f"{stamp}-{i}")
@@ -1942,7 +2164,7 @@ def _repro_steps(kind, only, stamp, emit, done):
             return
         emit(f"[exit {rc} after {time.time() - t0:.1f}s]\n")
         log(f"repro run kind={kind} step={label!r} only={only!r} rc={rc}")
-        notes = _settle_aggregates(backups, runner, only, emit)
+        notes = _settle_aggregates(backups, runner, step_only, emit)
         with _repro_lock:
             state["notes"].extend(notes)
             cancelled = _run_proc["cancel"]
@@ -1969,7 +2191,7 @@ def _repro_steps(kind, only, stamp, emit, done):
     done(not cancelled, "cancelled" if cancelled else "")
 
 
-def start_repro_run(kind, only=""):
+def start_repro_run(kind, only="", keys=None):
     """Start a run in a daemon thread.  Returns "running" when one is already in
     progress, else "started"."""
     with _repro_lock:
@@ -1982,16 +2204,17 @@ def start_repro_run(kind, only=""):
                           finished=None)
         _run_proc.update(proc=None, cancel=False)
         _run_log.clear()
-    threading.Thread(target=_repro_worker_guarded, args=(kind, only or ""), daemon=True,
+    threading.Thread(target=_repro_worker_guarded, args=(kind, only or "", keys),
+                     daemon=True,
                      name=f"repro-run-{kind}").start()
     return "started"
 
 
-def _repro_worker_guarded(kind, only):
+def _repro_worker_guarded(kind, only, keys=None):
     """Any unexpected exception must still clear ``running``; otherwise every later
     run is refused with 409 until the app restarts."""
     try:
-        _repro_worker(kind, only)
+        _repro_worker(kind, only, keys)
     except Exception as e:  # noqa: BLE001
         log(f"repro run kind={kind} crashed: {e}")
         _run_log.append(f"! run crashed: {e}\n")
@@ -2001,6 +2224,64 @@ def _repro_worker_guarded(kind, only):
 
 
 _ONLY_OK = re.compile(r"^[^\x00-\x1f]{1,240}$")
+
+
+def _selection(payload):
+    """``(keys or None, error)`` from a run request's explicit study selection."""
+    keys = payload.get("keys")
+    if keys is None:
+        return None, ""
+    if not isinstance(keys, list) or not keys:
+        return None, "keys must be a non-empty list of studies"
+    keys = [str(k).strip() for k in keys]
+    for k in keys:
+        # the runners split their filter on commas
+        if not (_safe_key(k) and "," not in k and _known_key(k)):
+            return None, f"unknown study: {k}"
+    return keys, ""
+
+
+def _run_preview(kind, keys, only=""):
+    """What a run would touch.  The runners filter by substring, so a selection
+    can pull in further studies: they are listed, never silently included."""
+    rows = _overview_rows()[0]
+    wanted = {
+        "harmonizers": lambda r: r["has_harmonizer"],
+        "reproducers": lambda r: r["has_reproducer"],
+        "study": lambda r: r["has_reproducer"],
+        "generate": lambda r: r["has_harmonized"] and not r["has_reproducer"],
+        "dossier": lambda r: True,
+    }[kind]
+    eligible = [r for r in rows if wanted(r)]
+    if keys or only:
+        needles = [k.lower() for k in keys] if keys else \
+            [p.strip().lower() for p in only.split(",") if p.strip()]
+        eligible = [r for r in eligible
+                    if any(n in r["study_key"].lower() for n in needles)]
+    names = [r["study_key"] for r in eligible]
+    timed = [r["runtime_s"] for r in eligible if r.get("runtime_s") is not None]
+    reruns = kind in ("reproducers", "study")
+    return {
+        "kind": kind,
+        "n_studies": len(names),
+        "studies": names[:50],
+        "extra": [n for n in names if keys and n not in keys],
+        "skipped": [k for k in keys or [] if k not in names],
+        "seconds": round(sum(timed), 1) if reruns and timed else None,
+        "n_timed": len(timed) if reruns else 0,
+    }
+
+
+@bp.post("/api/repro/run/plan")
+def api_repro_run_plan():
+    """Read-only: the confirmation dialog asks before anything runs."""
+    payload = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(payload, dict) or payload.get("kind") not in RUN_KINDS:
+        return jsonify({"ok": False, "error": "unknown run kind"}), 400
+    keys, error = _selection(payload)
+    if error:
+        return jsonify({"ok": False, "error": error}), 400
+    return jsonify(dict(_run_preview(payload["kind"], keys), ok=True))
 
 
 @bp.post("/api/repro/run")
@@ -2015,11 +2296,16 @@ def api_repro_run():
     only = str(payload.get("only") or "").strip()
     if kind not in RUN_KINDS:
         return jsonify({"ok": False, "error": "unknown run kind"}), 400
-    if only and not _ONLY_OK.match(only):
+    keys, error = _selection(payload)
+    if error:
+        return jsonify({"ok": False, "error": error}), 400
+    if keys:
+        only = ",".join(keys)
+    elif only and not _ONLY_OK.match(only):
         return jsonify({"ok": False, "error": "invalid study filter"}), 400
     if kind == "study" and not (_safe_key(only) and _known_key(only)):
         return jsonify({"ok": False, "error": "kind 'study' needs a known study key"}), 400
-    status = start_repro_run(kind, only)
+    status = start_repro_run(kind, only, keys)
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
     return jsonify({"ok": True, "running": True, "kind": kind, "only": only})
