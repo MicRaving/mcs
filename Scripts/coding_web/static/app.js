@@ -2100,9 +2100,7 @@
         if (label.trim()) get(label).uses.push({ dv, i, side });
       });
     });
-    drafts(rec).groups.forEach((d) => {
-      if (!map.has(d.label)) get(d.label).draft = d;
-    });
+    drafts(rec).groups.forEach((d) => { get(d.label).draft = d; });
     return Array.from(map.values());
   }
 
@@ -2149,7 +2147,61 @@
 
   const isAuto = (dv, name) => autoValues.has(dv) && autoValues.get(dv).has(name);
 
-  function applyComputed() { return []; }
+  /* "followup…" / "delayed…" and "cross-sectional…" say when something was
+     measured.  "post" does not: it is used for immediate, delayed and one-shot
+     measures alike, so it computes nothing. */
+  function posttestFromTime(dv) {
+    const second = textOf(dv.timepoint_2).trim().toLowerCase();
+    if (second && second !== "none") return null;
+    const first = textOf(dv.timepoint_1).trim().toLowerCase();
+    if (/^(follow[-_ ]?up|delayed)/.test(first)) return 2;
+    if (/^cross[-_ ]?sectional/.test(first)) return 4;
+    return null;
+  }
+
+  /* The effect-size type, only where "Paper reports" leaves no doubt. */
+  function reportedType(dv, edited) {
+    const def = edited && dvDef(edited);
+    if (!def || dvLayer(def) !== "numbers") return null;
+    const i = (state.records[state.current].DV_Metrics || []).indexOf(dv);
+    const family = i < 0 ? null : statChoice(dv, i);
+    if (family === "descriptives" && isNum(dv.m1i) && isNum(dv.m2i)) return "means";
+    if (family === "dg" && isNum(dv.d_val) !== isNum(dv.g_val)) return isNum(dv.d_val) ? "d" : "g";
+    return null;
+  }
+
+  /* Run after the coder edited ``edited`` in this row; returns the fields it
+     filled.  Never called on load. */
+  function applyComputed(rec, dv, edited) {
+    const auto = setOf(autoValues, dv);
+    const refused = setOf(autoRefused, dv);
+    if (edited) {
+      auto.delete(edited);                       // typed by hand now
+      if (isEmptyVal(dv[edited])) refused.add(edited);
+      else refused.delete(edited);
+    }
+    const changed = [];
+    const put = (name, value) => {
+      const def = dvDef(name);
+      if (!def || name === edited || refused.has(name) || isEmptyVal(value)) return;
+      if (!isEmptyVal(dv[name]) && !auto.has(name)) return;
+      if (dv[name] === value) return;
+      dv[name] = value;
+      auto.add(name);
+      changed.push(name);
+    };
+    const g1 = textOf(dv.group1_label).trim();
+    const g2 = textOf(dv.group2_label).trim();
+    if (g1 && g2) put("comparison_label", `${g1} vs ${g2}`);
+    if (g1) put("n1i", groupNByLabel(rec, textOf(dv.group1_label), dv));
+    if (g2) put("n2i", groupNByLabel(rec, textOf(dv.group2_label), dv));
+    const posttest = posttestFromTime(dv);
+    const options = (dvDef("posttest_type") || {}).options || [];
+    if (posttest !== null && options.some((o) => o.value === posttest)) put("posttest_type", posttest);
+    put("effect_size_type_reported", reportedType(dv, edited));
+    if (changed.length) touch();
+    return changed;
+  }
 
   /* ---------------------------------------------------------- missing-only */
   function rowMissing(dv) {
@@ -2489,6 +2541,7 @@
     if (scope.arm) nd.Intervention_ID = scope.arm.Intervention_ID;
     else delete nd.Intervention_ID;
     rec.DV_Metrics.push(nd);
+    if (!isEmptyVal(nd.posttest_type)) setOf(autoValues, nd).add("posttest_type");
     applyComputed(rec, nd, null);
     const i = rec.DV_Metrics.length - 1;
     state.openDv = new Set([i]);
@@ -2599,6 +2652,10 @@
     const row = fieldRow(f, dv, { auto, onChange: () => rowEdited(rec, i, f.name) });
     if (!row) return null;
     if (auto) autoTag(row);
+    if (f.name === "eligible_primary") {
+      const hint = suggestionLine(rec, i);
+      if (hint) (row.querySelector(":scope > .control") || row).appendChild(hint);
+    }
     return row;
   }
 
@@ -2614,10 +2671,12 @@
         if (own) own.remove();
         $$(`.dv-grid-input[data-field="${name}"]`, card).forEach((n) => n.classList.remove("is-auto"));
       }
-      changed.forEach((field) => {
+      // the "primary" suggestion depends on the type of comparison
+      const redraw = name === "contrast_type" ? changed.concat("eligible_primary") : changed;
+      redraw.forEach((field) => {
         $$(`.dv-grid-input[data-field="${field}"]`, card).forEach((inp) => {
           inp.value = dv[field];
-          inp.classList.add("is-auto");
+          inp.classList.toggle("is-auto", isAuto(dv, field));
         });
         const row = card.querySelector(`.field[data-field="${field}"]`);
         const def = dvDef(field);
@@ -2653,8 +2712,8 @@
     lab.appendChild(el("span", null, label));
     const def = dvDef(name);
     if (def && def.description) {
-      lab.dataset.help = def.description;
-      lab.classList.add("has-help");
+      if (typeof helpButton === "function") lab.appendChild(helpButton(def));
+      else { lab.dataset.help = def.description; lab.classList.add("has-help"); }
     }
     row.appendChild(lab);
     const box = el("div", "control");
@@ -2722,9 +2781,12 @@
     const newN = groupNByLabel(rec, label, dv);
     dv[`group${side}_label`] = label || null;
     // an n that came with the old group follows the new one
-    if (isNum(dv[nField]) && oldN !== null && Number(dv[nField]) === oldN && newN !== null && newN !== oldN) {
+    const came = isAuto(dv, nField) || (oldN !== null && isNum(dv[nField]) && Number(dv[nField]) === oldN);
+    if (came && newN !== null) {
       dv[nField] = newN;
       setOf(autoValues, dv).add(nField);
+    } else if (came && isAuto(dv, nField)) {
+      dv[nField] = null;
     }
     touch();
     applyComputed(rec, dv, `group${side}_label`);
@@ -3037,12 +3099,7 @@
       if (["group1_label", "group2_label", "timepoint_1", "timepoint_2"].includes(f.name)) return;
       if (dvAdvanced(f) && isEmptyVal(dv[f.name])) return;
       const row = resultField(rec, i, f);
-      if (!row) return;
-      if (f.name === "eligible_primary") {
-        const hint = suggestionLine(rec, i);
-        if (hint) (row.querySelector(":scope > .control") || row).appendChild(hint);
-      }
-      body.appendChild(row);
+      if (row) body.appendChild(row);
     });
 
     body.appendChild(numbersBlock(rec, i));
