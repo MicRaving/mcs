@@ -1034,6 +1034,12 @@ def legacy_schema_view(scheme):
             "vocab": vocab,
             "vocab_labels": vocab_labels,
             "role": field.get("role"),
+            # Optional result-row display properties (see dv_row_layout): where
+            # the field sits in a result row and whether the form folds it away
+            # behind "More".  Absent layer is "no layer", absent advanced is
+            # false - a scheme written before these existed stays valid.
+            "layer": field.get("layer") or None,
+            "advanced": bool(field.get("advanced")),
             # the scheme's own coder-visibility mechanisms, passed through so
             # the form can honor them (fail-open: an absent key shows)
             "show_if": field.get("show_if") or None,
