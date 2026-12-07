@@ -1,82 +1,64 @@
 /* ============================================================
-   Coding Studio — Gap workspace (Harmonization tab, redesigned)
+   Coding Studio — Harmonization tab: the workspace for one study
 
-   The guided queue for ONE study: it walks the study's open gaps ONE
-   CARD AT A TIME — one plain question per card, a progress bar ("9
-   gaps left, then this study joins the pools"), previous answers as
-   collapsed cards — in a three-column layout:
+   It walks the study's open questions one card at a time, with three panes:
+     (a) the study as the coding records it,
+     (b) the current question, its evidence and the answer,
+     (c) the pools, the ten slots and a preview of the data.
 
-     (a) "What this study is"   facts from the coding tab + notes +
-                                 the full paper one click away
-     (b) "Gaps to label"        the current card with evidence blocks
-                                 (PAPER / CODING / HARMONIZER GUESS),
-                                 coding pre-fills that just need a
-                                 CONFIRM, candidates for column
-                                 questions, and the renamed actions
-                                 (Confirm / Undo / Mark N-A /
-                                 Split into two variables / Decode)
-     (c) "Raw data + what this unlocks"
-                                 the column preview that highlights
-                                 whatever is typed in the answer box,
-                                 the eleven-question checklist and
-                                 the three pool pills
+   Nothing is written until the user presses Save.  Answers are staged per
+   card; Save posts them to POST /api/assignments/<key>, and "Undo save" puts
+   the files back (POST /api/assignments/<key>/undo).  A suggestion is never
+   saved by a key press: Enter confirms only an answer the user touched.
 
-   Saving is one sweep, exactly as before: every Confirm stages an
-   assignment row in memory and the top-row **Save & apply** posts all
-   of them to POST /api/assignments/<key>, which writes the canonical
-   `Datasets/<Key>/<Key> - variable_assignments.csv` and regenerates
-   the harmonized sidecar/wide (variable_assignments.write_rows +
-   apply_files).  No data contracts changed.
+   Keys: Enter confirm · N not applicable · ← → previous / next question.
 
    Endpoints:
-     GET  /api/gapwalk/<key>          the guided queue (questions,
-                                      evidence, pre-fills, candidates)
-     GET  /api/assignments/<key>      applied rows + drafts
-     POST /api/assignments/<key>      save every staged row to the dataset
-     GET  /api/rawvar/<key>           column context + dataset preview
-     GET  /api/harmonizer/decode      live decode preview
-     GET  /api/pdfsearch/<key>        page lookup for a paper quote
+     GET  /api/gapwalk/<key>          questions, evidence, suggestions
+     POST /api/assignments/<key>      save the staged answers
+     POST /api/assignments/<key>/undo undo one save
+     GET  /api/rawvar/<key>           data preview
+     GET  /api/harmonizer/decode      what a column name implies
+     GET  /api/pdfsearch/<key>        page of a paper quote
 
-   Exposes `window.CSAssign`: open(key, slot), close(), mount(el).
+   Exposes window.CSAssign: open(key, slot), close(), mount(el), onView(on).
    ============================================================ */
 (() => {
   "use strict";
 
-  const { $, $$, esc, api, toast } = window.CS;
+  const { $, esc, api, toast } = window.CS;
   const enc = encodeURIComponent;
 
-  const DEFAULT_OPTIONS = {
-    role: ["dv", "covariate", ""],
-    dv_domain: ["credibility", "sharing_intention", "belief", "trust",
-      "media_literacy_attitudes", "technique_recognition", "other", ""],
-    veracity: ["true", "false", ""],
-    timepoint: ["pre", "post", "followup", ""],
-    dv_polarity: ["higher_is_better", "higher_is_worse", "ambiguous", ""],
-  };
-
-  const ROLE_LABEL = {
-    dv_domain: "What it measures", veracity: "True or false stimuli",
-    timepoint: "When measured", dv_polarity: "Is a higher number better?",
-    role: "Kind of variable", uniform_variable: "Uniform name",
-  };
   const SLOT_FIELD = { S5: "dv_domain", S6: "veracity", S7: "timepoint", S8: "dv_polarity" };
-  const ARM_ROLES = ["intervention", "control", "active_control", "other"];
-  const ARM_ROLE_HINT = {
-    intervention: "this arm receives the misinformation intervention",
-    control: "a no-misinformation-intervention comparison arm",
-    active_control: "an arm that itself delivers a competing intervention",
-    other: "neither (e.g. a within-study shorthand the paper calls control)",
+  const FIELD_LABEL = {
+    dv_domain: "What it measures", veracity: "True or false stories",
+    timepoint: "When it was measured", dv_polarity: "Is a higher number better?",
   };
+  const VALUE_WORDS = {
+    true: "True stories", false: "False stories",
+    pre: "Before the intervention", post: "Right after", followup: "Later (follow-up)",
+    higher_is_better: "Higher is better", higher_is_worse: "Higher is worse",
+  };
+  const words = (v) => VALUE_WORDS[v] || String(v || "").replace(/_/g, " ");
+  const ARM_ROLES = [
+    ["intervention", "Intervention", "gets the misinformation intervention"],
+    ["control", "Control", "gets no misinformation intervention"],
+    ["active_control", "Active control", "a comparison group that gets a different intervention"],
+    ["other", "Other group", "left out of the comparison"],
+    ["not_an_arm", "Not a group", "test rows or leftovers, left out of the comparison"],
+  ];
+  const ARM_WORDS = Object.fromEntries(ARM_ROLES.map((r) => [r[0], r[1]]));
+  const RAW_ROLES = [["dv", "Outcome"], ["covariate", "Covariate"], ["flag", "Check column"],
+    ["condition", "Group"], ["id", "Participant ID"], ["other", "Something else"]];
+  const LABEL_FIELDS = ["uniform_variable", "role", "dv_domain", "veracity", "timepoint", "dv_polarity"];
 
   const state = {
-    key: null, coder: "", host: null, token: 0, mounted: false,
-    data: null, options: DEFAULT_OPTIONS,
-    queue: [], rawCards: [], idx: 0,
-    session: {}, pending: {}, applied: [],
+    key: null, host: null, token: 0, open: false, busy: false,
+    data: null, queue: [], rawCards: [],
+    session: {}, idx: 0, touched: false,
     context: null, contextLoading: false, decode: null,
-    open: false, busy: false, startedAt: 0,
-    /* online edit lock of the open study (its assignments/harmonized files are
-       shared): held while the workspace is open, renewed by online.js */
+    undo: null, flash: null,
+    /* online edit lock of the open study (its files are shared) */
     lockKey: "", locked: null,
   };
 
@@ -85,105 +67,196 @@
     try { return (localStorage.getItem("cs.coder") || "").trim(); } catch { return ""; }
   }
 
-  // ----------------------------------------------------------- row keys
-  function normArtifact(a) { return (!a || a === "*") ? "*" : String(a); }
-  function draftKey(r) {
-    return [normArtifact(r.artifact), r.original_variable || "", r.item_scope || ""].join("\u0001");
+  // --------------------------------------------------------------- dialog
+  /* The app's confirm sheet has two buttons; leaving unsaved answers needs
+     three, and the coder prompt needs a field.  Same sheet styling. */
+  function sheet({ title, text, input, buttons }) {
+    return new Promise((resolve) => {
+      const dlg = document.createElement("dialog");
+      dlg.className = "sheet gw-sheet";
+      dlg.innerHTML = `<div class="sheet-body"><h3>${esc(title)}</h3><p>${esc(text)}</p>` +
+        (input ? `<input class="input" maxlength="24" placeholder="${esc(input)}" aria-label="${esc(input)}" autocomplete="off" spellcheck="false">` : "") +
+        `</div><div class="sheet-foot">` +
+        buttons.map((b) => `<button type="button" class="btn ${b.cls || "ghost"}" data-v="${esc(b.value)}">${esc(b.label)}</button>`).join("") +
+        `</div>`;
+      document.body.appendChild(dlg);
+      const field = dlg.querySelector("input");
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        const typed = field ? field.value.trim() : "";
+        if (dlg.open) dlg.close();
+        dlg.remove();
+        resolve({ value: v, text: typed });
+      };
+      dlg.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-v]");
+        if (b) finish(b.dataset.v);
+      });
+      dlg.addEventListener("close", () => finish("cancel"));
+      field?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); finish("ok"); }
+      });
+      dlg.showModal();
+      field?.focus();
+    });
   }
-  function stagedRows() { return Object.values(state.pending || {}); }
-  function isStaged(key) {
-    return Object.prototype.hasOwnProperty.call(state.pending, key);
+
+  async function ensureCoder() {
+    const have = readCoder();
+    if (have) return have;
+    const r = await sheet({
+      title: "Who is answering?",
+      text: "Every label records who decided it. Enter your initials or name.",
+      input: "Initials",
+      buttons: [{ value: "cancel", label: "Cancel" }, { value: "ok", label: "Use this name", cls: "primary" }],
+    });
+    if (r.value !== "ok" || !r.text.replace(/[ .]/g, "")) return "";
+    const box = document.getElementById("coder-input");
+    if (box) box.value = r.text;
+    if (window.CS.app && window.CS.app.setCoder) await window.CS.app.setCoder(r.text);
+    else { try { localStorage.setItem("cs.coder", r.text); } catch { /* ignore */ } }
+    return r.text;
+  }
+
+  /* Before anything drops staged answers.  True = go on. */
+  async function settleStaged() {
+    const n = stagedCount();
+    if (!n) return true;
+    const r = await sheet({
+      title: `${n} unsaved ${n === 1 ? "answer" : "answers"}`,
+      text: `Your answers for ${state.key} are not written yet.`,
+      buttons: [
+        { value: "cancel", label: "Cancel" },
+        { value: "discard", label: "Discard", cls: "danger" },
+        { value: "save", label: "Save", cls: "primary" },
+      ],
+    });
+    if (r.value === "discard") { state.session = {}; return true; }
+    if (r.value === "save") return saveAll();
+    return false;
+  }
+
+  // ----------------------------------------------------------- staged rows
+  const stagedCount = () => Object.values(state.session).filter((s) => s.staged).length;
+
+  /* Several cards can label the same column (domain, timing, direction): one
+     assignment row holds them all, so they are merged, never overwritten. */
+  function stagedRows() {
+    const out = new Map();
+    Object.values(state.session).filter((s) => s.staged).forEach((s) => s.rows.forEach((r) => {
+      const key = [r.artifact || "*", r.original_variable, r.item_scope, r.target_uniform || ""].join("\u0001");
+      const cur = out.get(key);
+      if (!cur) { out.set(key, { ...r }); return; }
+      LABEL_FIELDS.concat(["evidence"]).forEach((f) => { if (r[f]) cur[f] = r[f]; });
+      cur.note = [cur.note, r.note].filter(Boolean).join("; ");
+      cur.slot_fix = mergeSlotFix(cur.slot_fix, r.slot_fix);
+    }));
+    return [...out.values()];
+  }
+
+  function mergeSlotFix(a, b) {
+    if (!a || !b || a === b) return b || a;
+    if (a.startsWith("na:") && b.startsWith("na:")) return a + "," + b.slice(3);
+    return b;
   }
 
   // -------------------------------------------------------- card list
-  function answeredSessionCards() {
-    return state.queue.filter((c) => state.session[c.id]);
-  }
-  function pendingCards() {
-    return state.queue.filter((c) => !state.session[c.id]);
-  }
+  const pendingCards = () => state.queue.filter((c) => !state.session[c.id]);
   function currentCard() {
     const pend = pendingCards();
     if (!pend.length) return null;
-    return pend[Math.min(state.idx, pend.length - 1)] || pend[0];
+    state.idx = ((state.idx % pend.length) + pend.length) % pend.length;
+    return pend[state.idx];
   }
-  function firstCardOfSlot(slot) {
-    const i = pendingCards().findIndex((c) => c.slot === slot);
-    return i < 0 ? null : i;
+  function indexOfSlot(slot) {
+    const pend = pendingCards();
+    const item = (state.data.checklist || []).find((i) => i.code === slot);
+    const codes = item ? item.includes : [slot];
+    return pend.findIndex((c) => codes.includes(c.slot));
   }
+
+  const condColumn = () => {
+    const cols = state.data.wide_columns || [];
+    return cols.includes("condition") ? "condition" : (cols.includes("condition_raw") ? "condition_raw" : "");
+  };
+  const studyColumn = () => condColumn() ||
+    (state.data.wide_columns || []).find((c) => c.startsWith("dv_")) || "(study)";
 
   // =============================================================== panes
   function progressHtml() {
-    const left = pendingCards().length;
-    const done = answeredSessionCards().length + (state.data.counts.answered || 0);
-    if (state.data.warning) {
-      // the warning banner tells the story; no progress bar for it
-      return "";
-    }
-    if (!state.queue.length && !(state.data.counts.answered || 0)) {
-      return `<div class="gw-progress"><span class="gw-progress-note">` +
-        `Nothing to label — every question for this study is already answered.</span></div>`;
-    }
+    if (state.data.warning) return "";
+    const pend = pendingCards();
+    const left = pend.length;
+    const done = state.queue.length - left + (state.data.counts.answered || 0);
     const total = left + done || 1;
-    const pct = Math.round((done / total) * 100);
     return `<div class="gw-progress">` +
-      `<div class="gw-progress-head">` +
-      `<b>${esc(left)} gap${left === 1 ? "" : "s"} left</b>, then this study joins the pools` +
-      `<span class="gw-progress-done">${esc(done)} answered</span></div>` +
-      `<div class="gw-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">` +
-      `<div class="gw-bar-fill" style="width:${pct}%"></div></div>` +
-      `<span class="gw-progress-note">answers are applied to the dataset on save; ` +
-      `the queue re-ranks the next time the coverage pipeline runs</span>` +
-      `</div>`;
+      `<div class="gw-progress-head">${progressSentence(pend)}</div>` +
+      `<div class="gw-bar" role="progressbar" aria-valuenow="${Math.round((done / total) * 100)}" aria-valuemin="0" aria-valuemax="100">` +
+      `<div class="gw-bar-fill" style="width:${(done / total) * 100}%"></div></div></div>`;
+  }
+
+  /* What is true NOW (saved data): which pools the study can enter, and which
+     of the open questions stand in the way. */
+  function progressSentence(pend) {
+    const pools = state.data.pools || {};
+    const list = [["sdt", "signal-detection"], ["did", "pre-post"]];
+    const n = pend.length;
+    const unsaved = stagedCount();
+    const head = (n ? `<b>${n} open ${n === 1 ? "question" : "questions"}.</b> ` : "<b>No open questions.</b> ") +
+      (unsaved ? `${unsaved} answered but not saved. ` : "");
+    const joins = list.filter(([k]) => (pools[k] || {}).joins).map(([, l]) => l);
+    if (joins.length === 2) {
+      return head + `This study can already enter both pools${n ? "; the answers complete its labels" : ""}.`;
+    }
+    const blocked = list.filter(([k]) => !(pools[k] || {}).joins).map(([k, label]) => {
+      const slots = (pools[k] || {}).slots || [];
+      const k_n = pend.filter((c) => slots.includes(c.slot)).length;
+      return k_n ? `${k_n} of them ${k_n === 1 ? "blocks" : "block"} the ${label} pool`
+        : `it cannot enter the ${label} pool`;
+    });
+    return head + (joins.length ? `It can already enter the ${joins[0]} pool. ` : "It cannot enter a pool yet. ") +
+      esc(blocked.join("; ").replace(/^./, (c) => c.toUpperCase())) + ".";
   }
 
   // --------------------------------------------------- pane (a): study
   function studyPaneHtml() {
     const d = state.data;
     const facts = (d.facts || [])[0] || {};
-    const parts = [];
-    parts.push(`<div class="gw-pane-h">What this study is</div>`);
+    const parts = [`<div class="gw-pane-h">The study</div>`];
     if (facts.title) parts.push(`<div class="gw-fact-t">${esc(facts.title)}</div>`);
     const meta = [
-      facts.authors && `${facts.authors}${facts.year ? " (" + facts.year + ")" : ""}`,
-      facts.n_analyzed != null && facts.n_analyzed !== "" && `N analyzed ${facts.n_analyzed}`,
-      facts.n_arms && `${facts.n_arms} arm${facts.n_arms === 1 ? "" : "s"}`,
-      facts.control_group_label,
-      facts.intervention_types && `intervention: ${facts.intervention_types}`,
-      facts.setting && `setting: ${facts.setting}`,
+      facts.n_analyzed != null && facts.n_analyzed !== "" && ["Analysed", `${facts.n_analyzed} people`],
+      facts.n_arms && ["Groups", facts.n_arms],
+      facts.control_group_label && ["Control", facts.control_group_label],
+      facts.intervention_types && ["Intervention", facts.intervention_types],
+      facts.setting && ["Setting", facts.setting],
     ].filter(Boolean);
     if (meta.length) {
-      parts.push(`<div class="gw-fact-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join("")}</div>`);
-    }
-    if (facts.description) {
-      parts.push(`<div class="gw-fact-desc">${esc(facts.description)}</div>`);
-    }
-    // the coded outcomes: the DV rows a coder already answered in the Coding tab
-    const dvs = (facts.dvs || []).slice(0, 24);
-    if (dvs.length) {
-      parts.push(`<div class="ctx-block"><div class="ctx-h" ` +
-        `title="What the Coding tab already records for this study's outcome measures">` +
-        `Coded outcomes (${esc(dvs.length)})</div>` +
-        dvs.map((dv) =>
-          `<div class="gw-dv-row" title="${esc(dv.name)}">` +
-          `<span class="gw-dv-name">${esc(dv.name)}</span>` +
-          `<span class="gw-dv-tags">` +
-          (dv.domain ? `<span class="gw-dv-tag">${esc(dv.domain)}</span>` : "") +
-          (dv.timepoint_1 ? `<span class="gw-dv-tag">${esc(dv.timepoint_1)}</span>` : "") +
-          (dv.polarity !== null && dv.polarity !== "" && dv.polarity !== undefined
-            ? `<span class="gw-dv-tag">${esc(dv.polarity === 1 || dv.polarity === "1" ? "higher = better" : "higher = worse")}</span>` : "") +
-          `</span></div>`).join("") + `</div>`);
-    }
-    if (d.notes) {
-      parts.push(`<details class="gw-notes"><summary>Coding notes</summary>` +
-        `<pre class="gw-notes-pre">${esc(d.notes.slice(0, 2400))}</pre></details>`);
+      parts.push(`<dl class="gw-facts">${meta.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`);
     }
     parts.push(`<div class="gw-paper-actions">` +
-      `<button type="button" class="btn ghost" id="gw-open-pdf" ` +
-      `title="Open the paper in the built-in PDF viewer (the quote's page is located automatically)">` +
-      `Open the paper (PDF)</button>` +
-      `<button type="button" class="btn ghost" id="gw-open-coding" ` +
-      `title="Open this study in the Coding tab">Open coding tab</button></div>`);
+      `<button type="button" class="btn ghost" id="gw-open-pdf">Open the PDF</button>` +
+      `<button type="button" class="btn ghost" id="gw-open-coding">Open in Coding</button></div>`);
+    if (facts.description) {
+      parts.push(`<details class="gw-more"><summary>Description</summary><p>${esc(facts.description)}</p></details>`);
+    }
+    const dvs = (facts.dvs || []).slice(0, 24);
+    if (dvs.length) {
+      parts.push(`<details class="gw-more"><summary>Coded outcomes (${dvs.length})</summary>` +
+        dvs.map((dv) => {
+          const tags = [dv.domain && words(dv.domain), dv.timepoint_1,
+            dv.polarity === null || dv.polarity === "" || dv.polarity === undefined ? ""
+              : (String(dv.polarity) === "1" ? "higher is better" : "higher is worse")].filter(Boolean);
+          return `<div class="gw-dv-row"><span>${esc(dv.name)}</span>` +
+            `<span class="gw-dim">${esc(tags.join(" · "))}</span></div>`;
+        }).join("") + `</details>`);
+    }
+    if (d.notes) {
+      parts.push(`<details class="gw-more"><summary>Coding notes</summary>` +
+        `<pre class="gw-notes-pre">${esc(d.notes.slice(0, 2400))}</pre></details>`);
+    }
     return parts.join("");
   }
 
@@ -191,392 +264,280 @@
   function quoteHtml(card) {
     const quotes = card.paper_quotes || [];
     if (!quotes.length) return "";
-    return `<div class="gw-evidence gw-ev-paper">` +
-      `<span class="gw-ev-tag" title="A passage the server found in the paper's extracted text (Text/&lt;Key&gt;.txt) using this question's search terms">PAPER</span>` +
+    return `<details class="gw-evidence"${card.kind === "select" || card.kind === "pair" ? " open" : ""}>` +
+      `<summary>In the paper (${quotes.length})</summary>` +
       quotes.map((q) =>
-        `<div class="gw-quote">` +
-        `<span class="gw-quote-line">line ${esc(q.line)}</span>` +
-        `<span class="gw-quote-text">${esc(q.text)}</span>` +
-        `<button type="button" class="gw-quote-pdf" data-quote="${esc(q.text)}" ` +
-        `title="Locate this passage in the PDF and open the viewer at that page">show in PDF</button>` +
-        `</div>`).join("") + `</div>`;
+        `<div class="gw-quote"><span>“${esc(q.text)}”</span> ` +
+        `<button type="button" class="gw-textbtn" data-quote="${esc(q.text)}">show in PDF</button></div>`).join("") +
+      `</details>`;
   }
 
-  function prefillHtml(card) {
-    const p = card.prefill;
-    if (!p) return "";
-    const isHint = !p.value;
-    return `<div class="gw-evidence gw-ev-coding${isHint ? " hint" : ""}">` +
-      `<span class="gw-ev-tag" title="The Coding tab's own answer for this study - pre-filled here so you only need to confirm it">CODING</span>` +
-      `<span class="gw-ev-detail">${esc(p.detail || "")}</span>` +
-      (isHint ? "" :
-        `<button type="button" class="btn small" data-use-prefill="1" ` +
-        `title="Pre-select the coding tab's answer in the box below - you still confirm it">` +
-        `use this answer</button>`) +
-      `</div>`;
-  }
-
-  function guessHtml(card) {
-    const g = card.harmonizer_guess;
-    if (!g) {
-      const det = card.auto_detail || "";
-      if (!det) return "";
-      return `<div class="gw-evidence gw-ev-guess"><span class="gw-ev-tag" ` +
-        `title="What the harmonizer itself assumed when it built the wide table">HARMONIZER GUESS</span>` +
-        `<span class="gw-ev-detail">${esc(det)}</span></div>`;
+  /* Suggestions are blue and are never pre-selected. */
+  function suggestionsHtml(card) {
+    const out = [];
+    const add = (value, source, detail) => {
+      if (!value) return;
+      out.push(`<div class="gw-suggest"><span>Suggested: <b>${esc(card.kind === "column" ? value : words(value))}</b> ` +
+        `<span class="gw-dim">${esc(source)}${detail ? " · " + esc(detail) : ""}</span></span>` +
+        `<button type="button" class="btn ghost" data-use="${esc(value)}">Use</button></div>`);
+    };
+    if (card.kind === "select") {
+      const p = card.prefill;
+      if (p && p.value) add(p.value, "from the coding", p.detail);
+      const g = card.harmonizer_guess;
+      if (g && (!p || p.value !== g.value) && (card.answer.options || []).includes(g.value)) {
+        add(g.value, g.detail || "guess");
+      }
+    } else if (card.kind === "column" && card.answer.guess) {
+      add(card.answer.guess, "from the column names");
+    } else if (card.kind === "roles" && card.prefill && card.prefill.detail) {
+      out.push(`<div class="gw-suggest"><span>${esc(card.prefill.detail)}</span></div>`);
     }
-    return `<div class="gw-evidence gw-ev-guess"><span class="gw-ev-tag" ` +
-      `title="What the harmonizer itself decoded when it built the wide table">HARMONIZER GUESS</span>` +
-      `<span class="gw-ev-detail"><b>${esc(g.value)}</b> — ${esc(g.detail || "")}</span></div>`;
+    return out.join("");
   }
 
-  // -------------------------------------------------- pane (b): cards
-  function cardHeaderHtml(card) {
-    return `<div class="gw-card-q">` +
-      `<span class="gw-card-slot" title="${esc(card.hint || card.question)}">${esc(card.short)}</span>` +
-      `<b>${esc(card.question)}</b>` +
-      (card.sub ? `<span class="gw-card-sub">${esc(card.sub)}</span>` : "") +
-      `</div>` +
-      `<div class="gw-card-writes" title="Exactly what your confirmed answer writes, and where">` +
-      `Your confirmed answer ${esc(card.writes || "records a decision row in the study's assignment file")}</div>`;
-  }
+  // -------------------------------------------------- pane (b): answers
+  const options = (list, labels) => list.map((v) =>
+    `<option value="${esc(v)}">${esc(labels ? labels(v) : v)}</option>`).join("");
 
   function selectAnswerHtml(card) {
     const field = SLOT_FIELD[card.slot] || "";
-    const opts = (card.answer.options || []).slice();
-    const cur = (card.prefill && card.prefill.value) || "";
-    if (cur && !opts.includes(cur)) opts.unshift(cur);
-    return `<div class="gw-answer">` +
-      `<label class="gw-answer-l">${esc(ROLE_LABEL[field] || field)}</label>` +
-      `<select class="select gw-answer-select" data-field="${esc(field)}">` +
-      `<option value="">— pick an answer —</option>` +
-      opts.map((o) => `<option value="${esc(o)}"${o === cur ? " selected" : ""}>${esc(o)}</option>`).join("") +
-      `</select>` +
-      (card.prefill && card.prefill.value
-        ? `<span class="gw-answer-prefilled" title="${esc(card.prefill.detail || "")}">pre-filled from the coding tab (${esc(card.prefill.confidence || "medium")} confidence)</span>`
-        : "") +
-      `</div>`;
+    return `<div class="gw-answer"><label for="gw-select">${esc(FIELD_LABEL[field] || field)}</label>` +
+      `<select class="select" id="gw-select"><option value="">Choose…</option>` +
+      options(card.answer.options || [], words) + `</select></div>`;
   }
 
   function columnAnswerHtml(card) {
     const cands = card.answer.candidates || [];
-    const guess = card.answer.guess || "";
-    return `<div class="gw-answer">` +
-      `<label class="gw-answer-l">${esc(card.question)}</label>` +
-      `<input class="input mono-val gw-answer-input" id="gw-answer-input" ` +
-      `placeholder="column name…" value="${esc(guess)}" autocomplete="off" spellcheck="false">` +
-      (guess ? `<span class="gw-answer-prefilled" ` +
-        `title="The harmonizer's own name-based guess - click a candidate or type your own">` +
-        `harmonizer's guess pre-filled</span>` : "") +
-      (cands.length ? `<div class="gw-cands">` +
-        cands.slice(0, 24).map((c) => {
-          const stats = c.numeric
-            ? `mean ${c.mean} · range ${c.min}–${c.max}`
-            : (c.top || []).slice(0, 3).map((v) => `"${v}"`).join(", ");
-          return `<button type="button" class="gw-cand${c.guess ? " guess" : ""}" data-cand="${esc(c.name)}" ` +
-            `title="numeric: ${esc(c.numeric ? "yes" : "no")}${c.missing ? ` · ${c.missing} missing in the first rows` : ""}">` +
-            `<span class="gw-cand-name">${esc(c.name)}</span>` +
-            `<span class="gw-cand-stats">${esc(stats)}</span>` +
-            `</button>`;
-        }).join("") +
-        (cands.length > 24 ? `<span class="gw-cands-more">+${cands.length - 24} more columns — type to filter in the preview</span>` : "") +
-        `</div>` : `<p class="assign-hint">No readable column list for this study — type the column name.</p>`) +
+    return `<div class="gw-answer"><label for="gw-answer-input">Column name</label>` +
+      `<input class="input mono-val" id="gw-answer-input" placeholder="Type or pick a column" autocomplete="off" spellcheck="false">` +
+      (cands.length ? `<div class="gw-cands">` + cands.slice(0, 24).map((c) => {
+        const stats = c.numeric ? `mean ${c.mean} · ${c.min} to ${c.max}`
+          : (c.top || []).slice(0, 3).join(", ");
+        return `<button type="button" class="gw-cand${c.guess ? " guess" : ""}" data-cand="${esc(c.name)}">` +
+          `<span class="gw-cand-name">${esc(c.name)}</span><span class="gw-dim">${esc(stats)}</span></button>`;
+      }).join("") +
+        (cands.length > 24 ? `<span class="gw-dim">${cands.length - 24} more columns: type the name.</span>` : "") +
+        `</div>` : `<p class="gw-dim">No readable column list for this study: type the column name.</p>`) +
       `</div>`;
   }
 
   function pairAnswerHtml(card) {
-    const cols = (card.answer.dv_columns || []).filter((c) => !c.veracity);
-    const withVer = (card.answer.dv_columns || []).filter((c) => c.veracity);
-    const opt = (list, sel) => list.map((c) =>
-      `<option value="${esc(c.name)}"${c.name === sel ? " selected" : ""}>${esc(c.name)}</option>`).join("");
-    const naTargets = card.answer.confirm_na_targets || [];
+    const all = card.answer.dv_columns || [];
+    const free = all.filter((c) => !c.veracity).map((c) => c.name);
+    const labelled = all.filter((c) => c.veracity);
+    const side = (id, label) =>
+      `<div><label for="gw-pair-${id}">${label}</label>` +
+      `<select class="select" id="gw-pair-${id}" data-pair="${id}"><option value="">Choose…</option>${options(free)}</select></div>`;
     return `<div class="gw-answer gw-answer-pair">` +
-      `<div class="gw-pair-col"><label>TRUE-stimuli column</label>` +
-      `<select class="select" data-pair="true"><option value="">— pick the true-side column —</option>` +
-      opt(cols) + `</select></div>` +
-      `<div class="gw-pair-col"><label>FALSE-stimuli column</label>` +
-      `<select class="select" data-pair="false"><option value="">— pick the false-side column —</option>` +
-      opt(cols) + `</select></div>` +
-      (withVer.length ? `<span class="gw-answer-prefilled">already labelled: ` +
-        withVer.slice(0, 6).map((c) => `${esc(c.name)} (${esc(c.veracity)})`).join(" · ") + `</span>` : "") +
-      `<div class="gw-na-confirm">` +
-      `<button type="button" class="btn ghost" id="gw-confirm-na" ` +
-      `title="${esc(card.answer.na_hint || "Confirming the absence records an N/A verdict and removes the study from this queue.")}">` +
-      `${esc(card.answer.na_label || "Confirm: this study truly has no true/false split")}</button>` +
-      (naTargets.length ? `<span class="gw-na-note">records an N/A verdict for ${esc(naTargets.length)} unlabelled outcome column(s)</span>` : "") +
-      `</div></div>`;
+      side("true", "Column about TRUE stories") + side("false", "Column about FALSE stories") +
+      (labelled.length ? `<span class="gw-dim">Already labelled: ` +
+        labelled.slice(0, 6).map((c) => `${esc(c.name)} (${esc(c.veracity)})`).join(" · ") + `</span>` : "") +
+      `<div><button type="button" class="btn ghost" id="gw-confirm-na" title="${esc(card.answer.na_hint || "")}">` +
+      `${esc(card.answer.na_label || "This study has no true/false split")}</button></div></div>`;
   }
 
   function rolesAnswerHtml(card) {
     const obs = card.answer.observed || [];
-    const pre = card.prefill && card.prefill.detail ? card.prefill.detail : "";
-    return `<div class="gw-answer">` +
-      (pre ? `<div class="gw-roles-prefill" title="The coding tab's own description of the arms">${esc(pre)}</div>` : "") +
-      (!obs.length ? `<p class="assign-hint">No condition values could be read for this study — type the role map as a note below.</p>` : "") +
-      (obs.length ? `<div class="gw-roles">` + obs.map((o) =>
-        `<div class="gw-role-row">` +
-        `<span class="gw-role-code" title="${esc(o.label || o.arm || "")}">${esc(o.code)}</span>` +
-        (o.role ? `<span class="gw-role-cur" title="the role already recorded in conditions.csv">${esc(o.role)}</span>` : "") +
-        `<select class="select" data-role-code="${esc(o.code)}">` +
-        `<option value="">— role? —</option>` +
-        ARM_ROLES.map((r) => `<option value="${esc(r)}" title="${esc(ARM_ROLE_HINT[r])}">${esc(r)}</option>`).join("") +
-        `</select></div>`).join("") + `</div>` : "") +
-      `</div>`;
+    if (!obs.length) {
+      return `<p class="gw-dim">The data table has no group column with values, so there is nothing to give a role to. ` +
+        `Answer “Which column says which group a person was in?” first, or mark this question not applicable.</p>`;
+    }
+    if ((card.answer.n_values || 0) > obs.length) {
+      return `<p class="gw-warning">The group column has ${esc(card.answer.n_values)} different values: ` +
+        `too many to be groups. Check which column holds the groups.</p>`;
+    }
+    return `<div class="gw-answer gw-roles" role="group" aria-label="Role of each group">` + obs.map((o) => {
+      const have = o.role && ARM_WORDS[o.role] ? o.role : "";
+      const preset = have || o.suggest || "";
+      const source = have ? "already recorded" : (o.suggest ? "from the coding"
+        : (o.guess ? `without an answer the analysis assumes: ${ARM_WORDS[o.guess].toLowerCase()}` : ""));
+      return `<div class="gw-role-row">` +
+        `<span class="gw-role-code" title="${esc(o.label || o.code)}">${esc(o.code)}</span>` +
+        `<span class="gw-dim">${esc(o.n)} rows</span>` +
+        `<select class="select${preset ? " suggested" : ""}" data-role-code="${esc(o.code)}" aria-label="Role of ${esc(o.code)}">` +
+        `<option value="">Choose…</option>` +
+        ARM_ROLES.map(([v, l, h]) => `<option value="${v}" title="${esc(h)}"${v === preset ? " selected" : ""}>${esc(l)}</option>`).join("") +
+        `</select>` +
+        (source ? `<span class="gw-role-src${have || o.suggest ? " suggested" : ""}">${esc(source)}</span>` : "") +
+        `</div>`;
+    }).join("") + `<p class="gw-dim" id="gw-roles-note"></p></div>`;
   }
 
   function exclusionsAnswerHtml(card) {
     const flags = card.answer.flags || [];
-    return `<div class="gw-answer">` +
-      (!flags.length ? `<p class="assign-hint">No flag_* columns found in the wide table — nothing to encode.</p>` :
-        `<div class="gw-roles">` + flags.map((f) =>
-          `<div class="gw-role-row">` +
-          `<span class="gw-role-code" title="the author check column">${esc(f.name)}</span>` +
-          `<span class="gw-role-cur">values: ${(f.top || []).join(" | ") || "?"}</span>` +
-          `<select class="select" data-flag="${esc(f.name)}">` +
-          `<option value="">— what does it gate? —</option>` +
-          `<option value="keep0">keep rows where it is 0 (drop failed checks)</option>` +
-          `<option value="keep1">keep rows where it is 1</option>` +
-          `<option value="na">not an exclusion — ignore</option>` +
-          `</select></div>`).join("") + `</div>`) +
-      `<div class="gw-answer-note"><label>One-line reason (recorded with the decision)</label>` +
-      `<input class="input" id="gw-note-input" placeholder="e.g. drop participants who failed the attention check (all outcomes)"></div>` +
-      `</div>`;
+    if (!flags.length) return `<p class="gw-dim">The data table has no check columns: there is nothing to drop.</p>`;
+    return `<div class="gw-answer gw-roles">` + flags.map((f) =>
+      `<div class="gw-role-row"><span class="gw-role-code">${esc(f.name)}</span>` +
+      `<span class="gw-dim">values ${esc((f.top || []).join(", ") || "?")}</span>` +
+      `<select class="select" data-flag="${esc(f.name)}" aria-label="Rule for ${esc(f.name)}">` +
+      `<option value="">Choose…</option>` +
+      `<option value="keep0">Keep rows where it is 0</option>` +
+      `<option value="keep1">Keep rows where it is 1</option>` +
+      `<option value="na">Not an exclusion</option></select></div>`).join("") +
+      `<label for="gw-note-input">Reason (one line)</label>` +
+      `<input class="input" id="gw-note-input" placeholder="e.g. drop people who failed the attention check"></div>`;
   }
 
   function renameAnswerHtml(card) {
-    return `<div class="gw-answer">` +
-      `<label class="gw-answer-l">Uniform name for this column</label>` +
-      `<input class="input mono-val gw-answer-input" id="gw-answer-input" value="${esc(card.uniform_variable || "")}" ` +
-      `autocomplete="off" spellcheck="false">` +
-      `<span class="gw-answer-prefilled">${esc(card.answer.hint || "")}</span>` +
-      `</div>`;
+    return `<div class="gw-answer"><label for="gw-answer-input">Name of this column</label>` +
+      `<input class="input mono-val" id="gw-answer-input" value="${esc(card.uniform_variable || "")}" autocomplete="off" spellcheck="false">` +
+      `<label for="gw-note-area">Or a note</label>` +
+      `<textarea class="textarea" id="gw-note-area" rows="2" placeholder="What is wrong with this column?"></textarea></div>`;
   }
 
-  function noteAnswerHtml(card) {
-    return `<div class="gw-answer">` +
-      `<label class="gw-answer-l">Your decision / note</label>` +
-      `<textarea class="textarea" id="gw-note-area" rows="2" ` +
-      `placeholder="One line the harmonizer owner can act on"></textarea>` +
-      `</div>`;
+  function noteAnswerHtml() {
+    return `<div class="gw-answer"><label for="gw-note-area">Your note</label>` +
+      `<textarea class="textarea" id="gw-note-area" rows="2" placeholder="One line the harmonizer owner can act on"></textarea></div>`;
   }
 
-  function actionsHtml(card) {
-    const keyed = !!(card.original_variable || card.kind === "column");
-    return `<div class="gw-actions">` +
-      `<button type="button" class="btn primary" id="gw-confirm" ` +
-      `title="Stage this answer for the top-row Save & apply — it is written to the study's variable_assignments.csv and applied to the harmonized sidecar">` +
-      `Confirm<span class="gw-btn-sub">stage this answer</span></button>` +
-      `<button type="button" class="btn ghost" id="gw-undo" ` +
-      `title="Undo the staged answer for this card (nothing has been written yet)">` +
-      `Undo<span class="gw-btn-sub">unstage this card</span></button>` +
-      `<button type="button" class="btn ghost" id="gw-na" ${keyed ? "" : "disabled"} ` +
-      `title="Record that this question does not apply to this variable, with a one-line reason">` +
-      `Mark N/A<span class="gw-btn-sub">not applicable, asks a reason</span></button>` +
-      (card.slot === "S6" || card.slot === "S6cell" || card.kind === "raw" ?
-        `<button type="button" class="btn ghost" id="gw-split" ` +
-        `title="Turn one composite column into two (true-side / false-side) by an item list — stages a veracity split">` +
-        `Split into two variables<span class="gw-btn-sub">true/false split by item list</span></button>` : "") +
-      `<button type="button" class="btn ghost" id="gw-decode" ` +
-      `title="Run the harmonizer's own name decoders on the current answer (what the uniform name implies about domain, veracity, timing, direction)">` +
-      `Decode values<span class="gw-btn-sub">what the name implies</span></button>` +
-      `</div>` +
-      // the one-line N/A reason form (Mark N/A and the pair's confirm-absence
-      // button both open it; the reason stays visible in the card)
-      `<div class="gw-naform" id="gw-naform" hidden>` +
-      `<label class="gw-answer-l" id="gw-na-label">One-line reason this does not apply</label>` +
-      `<input class="input" id="gw-na-reason" placeholder="e.g. composite score across true and false items - no true/false split" autocomplete="off">` +
-      `<div class="gw-naform-actions">` +
-      `<button type="button" class="btn" id="gw-na-go" ` +
-      `title="Stage the N/A verdict with this reason - the confirmed row removes the study from the queue once saved">` +
-      `Record the N/A verdict</button>` +
-      `<button type="button" class="btn ghost" id="gw-na-cancel">Cancel</button>` +
-      `</div></div>` +
-      `<div class="assign-decode" id="assign-decode">${decodeHtml()}</div>` +
-      `<div class="gw-splitform" id="assign-splitform" hidden>` +
-      `<div class="assign-grid2">` +
-      `<div class="assign-field"><label>pid column</label><input class="input" id="split-pid" value="pid"></div>` +
-      `<div class="assign-field"><label>true values</label><input class="input" id="split-true" placeholder="1,true,real"></div>` +
-      `<div class="assign-field"><label>false values</label><input class="input" id="split-false" placeholder="0,-1,false,fake"></div>` +
-      `<div class="assign-field"><label>source file</label><input class="input" id="split-file" placeholder="${esc(state.key || "")} - prepared.csv"></div>` +
-      `</div><button type="button" class="btn" id="split-add">Stage the split</button></div>` +
-      `<div class="assign-status" id="assign-status"></div>`;
+  function rawAnswerHtml() {
+    return `<div class="gw-answer"><label for="gw-raw-role">Kind of column</label>` +
+      `<select class="select" id="gw-raw-role"><option value="">Choose…</option>` +
+      RAW_ROLES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("") + `</select>` +
+      `<label for="gw-raw-uv">Name in the pooled data</label>` +
+      `<input class="input mono-val" id="gw-raw-uv" placeholder="e.g. dv_credibility_true_post" autocomplete="off" spellcheck="false"></div>`;
   }
 
-  function rawCardHtml(card) {
-    // leftover capability: an unmapped raw column becomes an optional card
-    return cardHeaderHtml({ ...card, question: "This raw column is not mapped to a uniform variable yet — what is it?", short: "Leftover column", sub: card.target, writes: "adds a sidecar row for this raw column via the study's variable_assignments.csv" }) +
-      `<div class="gw-answer">` +
-      `<div class="assign-grid2">` +
-      `<div class="assign-field"><label>Kind of variable</label>` +
-      `<select class="select" data-afield="role">` +
-      ["dv", "covariate", "flag", "condition", "id", "other", ""].map((r) => `<option value="${esc(r)}">${esc(r || "—")}</option>`).join("") +
-      `</select></div>` +
-      `<div class="assign-field"><label>Uniform name</label>` +
-      `<input class="input mono-val" id="gw-raw-uv" placeholder="dv_<domain>[_<veracity>][_<time>]" autocomplete="off" spellcheck="false"></div>` +
-      `</div></div>` + actionsHtml(card);
-  }
+  const ANSWER_HTML = {
+    select: selectAnswerHtml, column: columnAnswerHtml, pair: pairAnswerHtml, roles: rolesAnswerHtml,
+    exclusions: exclusionsAnswerHtml, rename: renameAnswerHtml, raw: rawAnswerHtml,
+  };
 
   function cardHtml(card) {
-    if (card.kind === "raw") return rawCardHtml(card);
-    let answer = "";
-    if (card.kind === "select") answer = selectAnswerHtml(card);
-    else if (card.kind === "column") answer = columnAnswerHtml(card);
-    else if (card.kind === "pair") answer = pairAnswerHtml(card);
-    else if (card.kind === "roles") answer = rolesAnswerHtml(card);
-    else if (card.kind === "exclusions") answer = exclusionsAnswerHtml(card);
-    else if (card.kind === "rename") answer = renameAnswerHtml(card);
-    else answer = noteAnswerHtml(card);
-    return cardHeaderHtml(card) + quoteHtml(card) + prefillHtml(card) +
-      guessHtml(card) + answer + actionsHtml(card);
+    const pend = pendingCards();
+    const splittable = card.slot === "S6" || card.slot === "S6cell" || card.kind === "raw";
+    const info = [card.hint, card.writes].filter(Boolean);
+    return `<div class="gw-card-top">` +
+      `<span class="gw-status open">Open</span>` +
+      `<span class="gw-card-slot" title="${esc(card.slot || "")}">${esc(card.short)}</span>` +
+      `<span class="gw-grow"></span>` +
+      `<button type="button" class="btn ghost gw-nav" id="gw-prev" title="Previous question (←)" aria-label="Previous question">‹</button>` +
+      `<span class="gw-dim">${state.idx + 1} of ${pend.length}</span>` +
+      `<button type="button" class="btn ghost gw-nav" id="gw-next" title="Next question (→)" aria-label="Next question">›</button>` +
+      `</div>` +
+      `<h4 class="gw-question">${esc(card.question)}</h4>` +
+      (card.sub ? `<div class="gw-card-sub">${esc(card.sub)}</div>` : "") +
+      (info.length ? `<details class="gw-info"><summary title="${esc(card.auto_detail || "")}">ⓘ About this question</summary>` +
+        info.map((t) => `<p>${esc(t)}</p>`).join("") + `</details>` : "") +
+      quoteHtml(card) + suggestionsHtml(card) +
+      (ANSWER_HTML[card.kind] || noteAnswerHtml)(card) +
+      `<div class="gw-actions">` +
+      `<button type="button" class="btn primary" id="gw-confirm">Confirm <kbd>Enter</kbd></button>` +
+      (card.kind === "raw" ? "" : `<button type="button" class="btn ghost" id="gw-na">Not applicable <kbd>N</kbd></button>`) +
+      `<button type="button" class="btn ghost" id="gw-skip">Skip</button>` +
+      (splittable ? `<button type="button" class="btn ghost" id="gw-split" title="Turn one mixed column into a true-side and a false-side column">Split true/false…</button>` : "") +
+      `</div>` +
+      `<div class="gw-naform" id="gw-naform" hidden>` +
+      `<label for="gw-na-reason" id="gw-na-label">Why does this not apply? (one line)</label>` +
+      `<input class="input" id="gw-na-reason" autocomplete="off">` +
+      `<div class="gw-naform-actions"><button type="button" class="btn primary" id="gw-na-go">Record “not applicable”</button>` +
+      `<button type="button" class="btn ghost" id="gw-na-cancel">Cancel</button></div></div>` +
+      (splittable ? `<div class="gw-splitform" id="gw-splitform" hidden><div class="gw-split-grid">` +
+        `<label>Participant column<input class="input" id="split-pid" value="pid"></label>` +
+        `<label>Values meaning true<input class="input" id="split-true" placeholder="1,true,real"></label>` +
+        `<label>Values meaning false<input class="input" id="split-false" placeholder="0,false,fake"></label>` +
+        `<label>Source file<input class="input" id="split-file" placeholder="trial-level data file"></label>` +
+        `</div><button type="button" class="btn" id="split-add">Stage the split</button></div>` : "") +
+      `<div class="gw-decode" id="gw-decode">${decodeHtml()}</div>`;
   }
 
-  function answeredCardHtml(card, summary) {
-    const who = summary.coder ? ` by ${summary.coder}` : "";
-    return `<div class="gw-card answered" data-card-id="${esc(card.id)}">` +
-      `<div class="gw-card-answered-head">` +
-      `<span class="gw-card-slot">${esc(card.short)}</span>` +
-      `<b>${esc(card.question)}</b>` +
-      `<span class="gw-card-ans">${esc(summary.value || summary.note || "answered")}</span>` +
-      `<span class="gw-card-by">${esc(who)}</span>` +
-      `</div>` +
-      `<div class="gw-card-answered-sub">${esc(card.sub || card.target || "")}</div>` +
-      (summary.staged ? `<button type="button" class="gw-unstage" data-unstage-card="${esc(card.id)}" ` +
-        `title="Undo this staged answer (nothing saved yet)">Undo</button>` : "") +
+  function stagedCardHtml(card, entry) {
+    return `<div class="gw-answered">` +
+      `<span class="gw-status ${entry.staged ? "staged" : "done"}">${entry.staged ? "Not saved yet" : "Saved"}</span>` +
+      `<span class="gw-answered-text"><b>${esc(card.short)}</b> ${esc(entry.summary)}` +
+      (card.scope === "variable" ? ` <span class="gw-dim">${esc(card.target)}</span>` : "") + `</span>` +
+      (entry.staged ? `<button type="button" class="gw-textbtn" data-unstage="${esc(card.id)}">Undo</button>` : "") +
       `</div>`;
   }
 
   function queuePaneHtml() {
-    const parts = [`<div class="gw-pane-h">Gaps to label</div>`, progressHtml()];
-    if (state.data.warning) {
-      parts.push(`<div class="gw-warning">${esc(state.data.warning)}</div>`);
-    }
-    // cards answered in a previous session (from the coverage products)
-    const preAnswered = (state.data.answered || []).slice(0, 40);
-    if (preAnswered.length) {
-      parts.push(`<details class="gw-answered-prev"><summary>` +
-        `${preAnswered.length} answered earlier — click to review</summary>` +
-        preAnswered.map((a) =>
-          `<div class="gw-card answered static">` +
-          `<div class="gw-card-answered-head">` +
-          `<span class="gw-card-slot" title="${esc(a.question || "")}">${esc(a.short)}</span>` +
-          `<b>${esc(a.target)}</b>` +
-          `<span class="gw-card-ans">${esc(a.status === "na" ? "N/A" : a.status)}</span>` +
-          (a.coder ? `<span class="gw-card-by">by ${esc(a.coder)}</span>` : "") +
-          `</div></div>`).join("") + `</details>`);
-    }
-    // this session's answers, collapsed
-    answeredSessionCards().forEach((c) => {
-      parts.push(answeredCardHtml(c, state.session[c.id]));
-    });
+    const parts = [`<div class="gw-pane-h">Open questions</div>`, progressHtml()];
+    if (state.data.warning) parts.push(`<div class="gw-warning">${esc(state.data.warning)}</div>`);
+    state.queue.filter((c) => state.session[c.id])
+      .forEach((c) => parts.push(stagedCardHtml(c, state.session[c.id])));
     const cur = currentCard();
     if (cur) {
-      parts.push(`<div class="gw-card current" id="gw-current-card">${cardHtml(cur)}</div>`);
-    } else if (state.queue.length || preAnswered.length) {
-      parts.push(`<div class="gw-done-note">All ${esc(state.queue.length)} open question(s) for this study are answered.` +
-        `${stagedRows().length ? " Press Save & apply to write them to the dataset." : ""}</div>`);
-    } else {
-      parts.push(`<div class="gw-done-note">This study has no open gaps in the coverage products.</div>`);
+      parts.push(`<div class="gw-card" id="gw-current-card">${cardHtml(cur)}</div>`);
+    } else if (!state.data.warning) {
+      parts.push(`<div class="gw-done-note">` +
+        (stagedCount() ? "Every question has an answer. Press Save to write them."
+          : "This study has no open questions.") +
+        `<br><button type="button" class="btn primary" id="gw-next-study">Next study →</button></div>`);
     }
-    // optional leftover raw columns (never part of the counted queue)
-    if ((state.rawCards || []).length) {
-      parts.push(`<details class="gw-rawcards"><summary>` +
-        `${state.rawCards.length} unmapped raw column(s) — optional</summary>` +
+    const prev = (state.data.answered || []).slice(0, 40);
+    if (prev.length) {
+      parts.push(`<details class="gw-more"><summary>${prev.length} answered earlier</summary>` +
+        prev.map((a) => `<div class="gw-answered">` +
+          `<span class="gw-status ${a.status === "na" ? "na" : "done"}">${a.status === "na" ? "Not applicable" : "Done"}</span>` +
+          `<span class="gw-answered-text"><b>${esc(a.short)}</b> ${esc(a.scope === "variable" ? a.target : "")}</span>` +
+          (a.coder ? `<span class="gw-dim">${esc(a.coder)}</span>` : "") + `</div>`).join("") + `</details>`);
+    }
+    if (state.rawCards.length) {
+      parts.push(`<details class="gw-more"><summary>${state.rawCards.length} columns not in the pooled data (optional)</summary>` +
         state.rawCards.slice(0, 12).map((c, i) =>
-          `<button type="button" class="gw-rawcard-btn" data-rawidx="${i}">${esc(c.target)}</button>`
-        ).join("") + `</details>`);
+          `<button type="button" class="gw-rawcard-btn" data-rawidx="${i}">${esc(c.target)}</button>`).join("") +
+        `</details>`);
     }
     return parts.join("");
   }
 
-  // ------------------------------------ pane (c): data + what it unlocks
+  // ------------------------------------ pane (c): pools, slots, data
   function checklistHtml() {
     const items = state.data.checklist || [];
     const pools = state.data.pools || {};
-    return `<div class="gw-pane-h">What this unlocks</div>` +
-      `<div class="gw-pools">` +
-      [["sdt", "signal-detection pool"], ["did", "pre-post pool"]].map(([k, label]) => {
-        const p = pools[k] || {};
-        const tip = (p.define || "") + (p.joins ? " This study joins it." :
-          (p.missing && p.missing.length ? " Still missing: " + p.missing.join("; ") + "." : ""));
-        return `<span class="cv-pool ${p.joins ? "ok" : "bad"}" title="${esc(tip)}">` +
-          `${p.joins ? "✓" : "✗"} ${esc(label)}</span>`;
-      }).join("") +
-      (() => {
-        const p = pools.excl || {};
-        const tip = (p.define || "") + " " + (p.state === "applied" ? "Drop rules are encoded."
-          : p.state === "none" ? "No author exclusion checks."
-          : "Drop rules not encoded yet.");
-        const cls = p.state === "applied" ? "ok" : (p.state === "rules-missing" ? "warn" : "na");
-        const lbl = p.state === "applied" ? "author exclusions applied"
-          : p.state === "none" ? "no author exclusions" : "author exclusions apply";
-        return `<span class="cv-pool ${cls}" title="${esc(tip)}">${esc(lbl)}</span>`;
-      })() +
-      `</div>` +
-      `<div class="gw-checklist">` +
-      items.map((it) => {
-        const cls = it.status === "filled" || it.status === "confirmed" || it.status === "na"
-          ? "ok" : (it.status === "missing" ? "bad" : "warn");
-        const tip = `${it.code} · ${it.question}\n${it.hint || ""}\nState: ${it.state}` +
-          (it.open ? ` (${it.open} to answer)` : "");
-        const nOpen = pendingCards().filter((c) => c.slot === it.code).length;
-        return `<button type="button" class="gw-check ${cls}" data-check-slot="${esc(it.code)}" title="${esc(tip)}">` +
-          `<span class="gw-check-dot"></span>` +
-          `<span class="gw-check-q">${esc(it.short)}</span>` +
-          `<span class="gw-check-n">${nOpen ? esc(nOpen) : (it.status === "na" ? "n/a" : "✓")}</span>` +
-          `</button>`;
-      }).join("") + `</div>`;
+    const pool = (k, label) => {
+      const p = pools[k] || {};
+      const miss = p.missing && p.missing.length ? " Still missing: " + p.missing.join("; ") + "." : "";
+      return `<span class="cv-pool ${p.joins ? "done" : "open"}" title="${esc((p.define || "") + (p.joins ? " This study can enter it." : " Not yet." + miss))}">` +
+        `${p.joins ? "✓" : "○"} ${label}</span>`;
+    };
+    const ex = (pools.excl || {}).state;
+    return `<div class="gw-pane-h">Pools</div><div class="gw-pools">` +
+      pool("sdt", "signal-detection") + pool("did", "pre-post") +
+      `<span class="cv-pool ${ex === "applied" ? "done" : (ex === "none" ? "na" : "open")}">` +
+      `${ex === "applied" ? "✓ drop rules" : (ex === "none" ? "no checks to drop" : "○ drop rules")}</span></div>` +
+      (items.length ? `<div class="gw-pane-h">The ten essential slots</div><div class="gw-checklist">` +
+        items.map((it) => {
+          const open = pendingCards().filter((c) => it.includes.includes(c.slot)).length;
+          const staged = state.queue.some((c) => it.includes.includes(c.slot) && (state.session[c.id] || {}).staged);
+          const [cls, text] = open ? ["open", `${open} open`] : staged ? ["staged", "not saved"]
+            : it.status === "na" ? ["na", "not applicable"] : ["done", "done"];
+          return `<button type="button" class="gw-check ${cls}" data-check-slot="${esc(it.code)}" title="${esc(it.question + "\n" + it.hint + "\n(" + it.includes.join(", ") + ")")}">` +
+            `<span class="gw-check-dot"></span><span>${esc(it.short)}</span><span class="gw-check-n">${esc(text)}</span></button>`;
+        }).join("") + `</div>` : "");
   }
 
   function previewHtml() {
     const c = state.context;
-    const head = `<div class="ctx-h" title="The first rows of the study's data — the column you typed in the answer box is highlighted">Raw data preview</div>`;
-    if (state.contextLoading) return head + `<p class="assign-hint"><span class="spinner"></span> loading…</p>`;
-    if (!c || !c.dataset_preview) {
-      return head + `<p class="assign-hint">No readable data preview for this study.</p>`;
-    }
-    const dp = c.dataset_preview;
-    const isHl = (col) => col && col === dp.highlight;
-    const th = (dp.columns || []).map((col) =>
-      `<th${isHl(col) ? ' class="hl"' : ""}>${esc(col)}</th>`).join("");
-    const body = (dp.rows || []).map((row) =>
-      `<tr>` + (dp.columns || []).map((col, i) =>
-        `<td${isHl(col) ? ' class="hl"' : ""}>${esc(row[i] == null ? "" : row[i])}</td>`).join("") + `</tr>`).join("");
+    const head = `<div class="gw-pane-h">Data preview</div>`;
+    if (state.contextLoading) return head + `<p class="gw-dim"><span class="spinner"></span> Reading the data…</p>`;
+    const dp = c && c.dataset_preview;
+    if (!dp) return head + `<p class="gw-dim">No readable participant data for this study.</p>`;
+    const cls = (col) => (col === dp.highlight ? ' class="hl"' : "");
+    const kind = dp.kind === "harmonized" ? "Harmonized table" : (dp.kind === "prepared" ? "Prepared data" : "Original data");
     return head +
-      `<div class="ctx-dp-file">${esc(dp.file || "")} (${esc(dp.n_rows)} rows × ${esc(dp.n_cols)} cols)</div>` +
-      `<div class="ctx-tablewrap"><table class="ctx-table ctx-dp"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
-  }
-
-  function unlockPaneHtml() {
-    return checklistHtml() + `<div class="ctx-block" id="gw-preview">${previewHtml()}</div>`;
+      `<div class="gw-dim" title="${esc(dp.file || "")}">${kind} · ${esc(dp.n_rows)} rows × ${esc(dp.n_cols)} columns</div>` +
+      `<div class="ctx-tablewrap"><table class="ctx-table"><thead><tr>` +
+      (dp.columns || []).map((col) => `<th${cls(col)}>${esc(col)}</th>`).join("") + `</tr></thead><tbody>` +
+      (dp.rows || []).map((row) => `<tr>` + (dp.columns || []).map((col, i) =>
+        `<td${cls(col)}>${esc(row[i] == null ? "" : row[i])}</td>`).join("") + `</tr>`).join("") +
+      `</tbody></table></div>`;
   }
 
   // ------------------------------------------------------------- chrome
-  function workspacePanel() {
-    const n = stagedRows().length;
-    const head = `<header class="assign-head" id="assign-head">` +
-      `<b>Gap workspace</b>` +
-      `<span class="pill">${esc(state.key || "")}</span>` +
-      `<span class="assign-dirty" id="assign-dirty" ${n ? "" : "hidden"}>${n} unsaved</span>` +
-      `<span class="grow"></span>` +
-      `<button type="button" class="btn primary" id="assign-save-all" ${n ? "" : "disabled"} ` +
-      `title="Write every staged answer to the study's variable_assignments.csv and regenerate the harmonized sidecar/wide (variable_assignments.write_rows + apply_files)">` +
-      `Save & apply${n ? ` (${n})` : ""}</button>` +
+  function headHtml() {
+    const n = stagedCount();
+    return `<header class="assign-head">` +
+      `<b>${esc(state.key || "")}</b>` +
+      `<span class="gw-status staged" ${n ? "" : "hidden"}>${n} not saved</span>` +
+      `<span class="gw-grow"></span>` +
+      (state.undo ? `<button type="button" class="btn ghost" id="assign-undo">Undo last save</button>` : "") +
+      `<button type="button" class="btn primary" id="assign-save-all" ${n && !state.busy && !state.locked ? "" : "disabled"}>` +
+      `Save${n ? ` (${n})` : ""}</button>` +
+      `<button type="button" class="btn ghost" id="gw-head-next">Next study →</button>` +
       `<button type="button" class="btn ghost" id="assign-close">Close</button>` +
       `</header>`;
-    return `<section class="assign-ws gw-ws" id="assign-ws">${head}` +
-      `<div class="gw-grid">` +
-      `<div class="gw-pane gw-study" id="gw-study">${studyPaneHtml()}</div>` +
-      `<div class="gw-pane gw-queue" id="gw-queue">${queuePaneHtml()}</div>` +
-      `<div class="gw-pane gw-unlock" id="gw-unlock">${unlockPaneHtml()}</div>` +
-      `</div></section>`;
-  }
-
-  function skeletonHtml() {
-    return `<section class="assign-ws gw-ws" id="assign-ws"><header class="assign-head">` +
-      `<b>Gap workspace</b><span class="pill">loading…</span></header>` +
-      `<div class="gw-grid"><div class="gw-pane"><div class="skeleton">` +
-      `<div class="sk" style="width:70%"></div><div class="sk" style="width:90%"></div>` +
-      `<div class="sk" style="width:60%"></div></div></div></div></section>`;
   }
 
   function renderHost() {
@@ -588,89 +549,68 @@
       return;
     }
     host.hidden = false;
-    host.innerHTML = workspacePanel();
+    host.innerHTML = `<section class="assign-ws gw-ws" id="assign-ws" tabindex="-1">${headHtml()}` +
+      `<div class="assign-status" id="assign-status" role="status"></div>` +
+      `<div class="gw-grid">` +
+      `<div class="gw-pane gw-study">${studyPaneHtml()}</div>` +
+      `<div class="gw-pane gw-queue" id="gw-queue">${queuePaneHtml()}</div>` +
+      `<div class="gw-pane gw-unlock"><div id="gw-slots">${checklistHtml()}</div><div id="gw-preview">${previewHtml()}</div></div>` +
+      `</div></section>`;
+    if (state.flash) setStatus(state.flash[0], state.flash[1]);
+    paintRolesNote();
     paintLock();
   }
 
-  function rerenderQueue() {
-    const el = state.host && state.host.querySelector("#gw-queue");
-    if (el) el.innerHTML = queuePaneHtml();
-  }
-  function rerenderUnlock() {
-    const el = state.host && state.host.querySelector("#gw-unlock");
-    if (el) el.innerHTML = unlockPaneHtml();
-  }
-  function rerenderStudy() {
-    const el = state.host && state.host.querySelector("#gw-study");
-    if (el) el.innerHTML = studyPaneHtml();
+  function rerender() {
+    const host = state.host;
+    if (!host || !state.data) return;
+    state.touched = false;
+    const head = host.querySelector(".assign-head");
+    if (head) head.outerHTML = headHtml();
+    const q = host.querySelector("#gw-queue");
+    if (q) q.innerHTML = queuePaneHtml();
+    const s = host.querySelector("#gw-slots");
+    if (s) s.innerHTML = checklistHtml();
+    paintRolesNote();
+    paintLock();
   }
 
   function setStatus(msg, kind = "") {
+    state.flash = msg ? [msg, kind] : null;
     const el = state.host && state.host.querySelector("#assign-status");
     if (el) { el.textContent = msg || ""; el.className = "assign-status " + kind; }
-  }
-
-  function updateHeader() {
-    const host = state.host;
-    if (!host) return;
-    const n = stagedRows().length;
-    const btn = host.querySelector("#assign-save-all");
-    if (btn) {
-      btn.disabled = n === 0 || state.busy || !!state.locked;
-      btn.textContent = n ? `Save & apply (${n})` : "Save & apply";
-    }
-    const dirty = host.querySelector("#assign-dirty");
-    if (dirty) {
-      dirty.hidden = n === 0;
-      dirty.textContent = n ? `${n} unsaved` : "";
-    }
   }
 
   // -------------------------------------------------------------- load
   async function loadStudy(key, slot) {
     const token = state.token;
-    const [walk, asg] = await Promise.all([
-      api("api/gapwalk/" + enc(key)).catch(() => null),
-      api("api/assignments/" + enc(key)).catch(() => ({ applied: [] })),
-    ]);
+    let walk = null;
+    try { walk = await api("api/gapwalk/" + enc(key)); } catch { walk = null; }
     if (token !== state.token) return;
     const fallback = {
-      key, counts: { open: 0, answered: 0 }, queue: [], answered: [],
-      checklist: [], pools: {}, facts: [], paper: {}, notes: "",
-      options: DEFAULT_OPTIONS, profile: [], raw_targets: [],
-      wide_columns: [],
+      key, counts: { open: 0, answered: 0 }, queue: [], answered: [], checklist: [],
+      pools: {}, facts: [], notes: "", raw_targets: [], wide_columns: [],
     };
     if (!walk) {
-      // the fetch failed (server or network): show the workspace with the
-      // reason instead of closing it silently
-      state.data = Object.assign(fallback, {
-        warning: "Could not load the gap queue for this study — try again.",
-      });
+      state.data = Object.assign(fallback, { warning: "Could not load the questions for this study. Try again." });
     } else if (walk.exists === false) {
-      state.data = Object.assign(fallback, walk, {
-        warning: walk.warning ||
-          "No dataset folder for this study — open it in the Coding tab instead.",
-      });
+      state.data = Object.assign(fallback, walk, { warning: "This study has no dataset folder. Open it in the Coding tab instead." });
     } else {
-      state.data = walk;
+      state.data = Object.assign(fallback, walk);
+      if (walk.warning) state.data.warning = "The coverage table has not been built yet, so there are no questions to show.";
     }
     state.queue = (state.data.queue || []).slice();
     state.rawCards = (state.data.raw_targets || []).map((t) => ({
-      id: "raw|" + t.target, slot: "", kind: "raw", scope: "variable",
-      target: t.target, question: "", short: "Leftover column",
-      sub: t.target, status: "unmapped", auto_detail: t.detail || "",
-      evidence: t.evidence || "", hint: "",
+      id: "raw|" + t.target, slot: "", kind: "raw", scope: "variable", target: t.target,
+      question: "What is this column?", short: "Extra column", sub: t.target,
+      hint: "This column of the original data is not in the pooled data.",
       uniform_variable: t.uniform_variable || "", original_variable: t.original_variable || t.target,
-      artifact: t.artifact || "", item_scope: t.item_scope || "",
-      prefill: null, harmonizer_guess: null, paper_quotes: [],
-      writes: "adds a sidecar row for this raw column via the study's variable_assignments.csv",
+      artifact: t.artifact || "", item_scope: t.item_scope || "", paper_quotes: [],
     }));
-    state.appliedRows = asg.applied || [];
-    state.options = Object.assign({}, DEFAULT_OPTIONS, state.data.options || {});
-    // jump to the requested slot if the caller asked for one
+    state.idx = 0;
     if (slot) {
-      const i = firstCardOfSlot(slot);
-      if (i != null) state.idx = i;
+      const i = indexOfSlot(slot);
+      if (i >= 0) state.idx = i;
     }
   }
 
@@ -678,47 +618,48 @@
     if (!key) return;
     if (!state.host) mount(document.getElementById("cv-assign-host"));
     if (!state.host) return;
-    const token = ++state.token;
-    state.key = key;
-    state.coder = readCoder();
-    state.open = true;
-    state.idx = 0;
-    state.session = {};
-    state.pending = {};
-    state.context = null;
-    state.decode = null;
-    state.data = null;
-    state.host.hidden = false;
-    state.host.innerHTML = skeletonHtml();
-    try {
-      await loadStudy(key, slot || "");
-    } catch (e) {
-      if (token !== state.token) return;
-      state.host.innerHTML = `<section class="assign-ws gw-ws" id="assign-ws">` +
-        `<header class="assign-head"><b>Gap workspace</b>` +
-        `<span class="grow"></span><button type="button" class="btn ghost" id="assign-close">Close</button></header>` +
-        `<div class="gw-pane"><p class="assign-hint">Could not load the gap queue: ${esc(e.message || e)}</p></div></section>`;
+    if (state.open && state.key === key && state.data) {
+      // the same study: keep the staged answers, just jump
+      const i = slot ? indexOfSlot(slot) : -1;
+      if (i >= 0) { state.idx = i; rerender(); fetchContext(); }
+      scrollToHost();
       return;
     }
+    if (state.open && !(await settleStaged())) return;
+    const token = ++state.token;
+    Object.assign(state, {
+      key, open: true, busy: false, idx: 0, touched: false, session: {},
+      context: null, decode: null, data: null, undo: null, flash: null,
+    });
+    state.host.hidden = false;
+    state.host.innerHTML = `<section class="assign-ws gw-ws" id="assign-ws"><header class="assign-head">` +
+      `<b>${esc(key)}</b></header><p class="gw-pane"><span class="spinner"></span> Reading the study…</p></section>`;
+    await loadStudy(key, slot || "");
     if (token !== state.token) return;    // a newer open() superseded this one
     renderHost();
     fetchContext();
     holdStudyLock(key);
-    try { state.host.scrollIntoView({ block: "nearest" }); } catch { /* ignore */ }
+    scrollToHost();
+    // the keys act on the card at once, not on the list button just clicked
+    state.host.querySelector("#assign-ws")?.focus({ preventScroll: true });
   }
 
-  function close() {
-    if (stagedRows().length && !window.confirm("Discard unsaved answers?")) return;
+  function scrollToHost() {
+    try { state.host.scrollIntoView({ block: "start" }); } catch { /* ignore */ }
+  }
+
+  async function close() {
+    if (!(await settleStaged())) return;
     releaseStudyLock();
     state.token++;
-    state.open = false;
-    state.data = null;
-    state.queue = [];
-    state.session = {};
-    state.pending = {};
-    state.context = null;
-    state.decode = null;
+    Object.assign(state, { open: false, data: null, queue: [], session: {}, context: null, decode: null });
     if (state.host) { state.host.hidden = true; state.host.innerHTML = ""; }
+  }
+
+  function nextStudy() {
+    const key = window.CSCoverage && window.CSCoverage.next(state.key);
+    if (key) open(key, "");
+    else toast("No other study in this list has open questions", "ok");
   }
 
   // ---------------------------------------------------- row construction
@@ -731,307 +672,213 @@
     };
   }
 
-  function stageRows(card, rows, summary) {
-    // A per-variable answer names the sidecar variable it labels, so the server
-    // can refuse it when its raw column feeds several harmonized variables:
-    // variable_assignments.apply patches only the FIRST sidecar row of a raw
-    // key, and the answer would otherwise label another variable silently.
-    if (card.scope === "variable" && (card.kind === "select" || card.kind === "rename")
-        && card.uniform_variable) {
-      rows.forEach((r) => { if (!r.target_uniform) r.target_uniform = card.uniform_variable; });
+  /* A decision about the whole study: it labels no variable. */
+  function studyRow(slot, extra) {
+    return Object.assign(baseRow({}), { original_variable: studyColumn(), item_scope: slot }, extra);
+  }
+
+  function stage(card, rows, summary) {
+    // A per-variable answer names the variable it labels, so the server can
+    // refuse it when its original column feeds several variables: only the
+    // first of them would be labelled.
+    if (card.scope === "variable" && (card.kind === "select" || card.kind === "rename") && card.uniform_variable) {
+      rows.forEach((r) => {
+        if (!r.target_uniform) r.target_uniform = card.uniform_variable;
+        if (!r.original_variable) r.original_variable = card.uniform_variable;
+      });
     }
-    // stage rows under their draft keys and remember them on the card's
-    // session entry, so Undo removes exactly what Confirm added
-    const keys = rows.map((r) => { state.pending[draftKey(r)] = r; return draftKey(r); });
-    state.session[card.id] = { ...summary, staged: true, coder: readCoder(), keys };
-    updateHeader();
-    rerenderQueue();
+    state.session[card.id] = { rows, summary, staged: true };
+    setStatus("");
+    rerender();
+    fetchContext();
   }
 
-  function advance() {
-    const pend = pendingCards();
-    state.idx = Math.min(state.idx, Math.max(0, pend.length - 1));
-  }
+  const val = (sel) => {
+    const el = state.host.querySelector(sel);
+    return el ? el.value.trim() : "";
+  };
 
+  /* {rows, summary} from the card's inputs, or a string saying what is missing. */
   function collectAnswer(card) {
-    // returns {rows: [...], summary: "..."} from the current card's inputs
-    const host = state.host;
-    const field = SLOT_FIELD[card.slot] || "";
     if (card.kind === "select") {
-      const sel = host.querySelector(".gw-answer-select");
-      const value = sel ? sel.value : "";
-      if (!value) return null;
+      const value = val("#gw-select");
+      if (!value) return "Choose an answer first.";
       const row = baseRow(card);
-      row[field] = value;
-      row.status = "confirmed";
-      row.note = (card.prefill && card.prefill.value === value)
-        ? "confirmed coding pre-fill: " + (card.prefill.detail || "")
-        : "";
-      return { rows: [row], summary: { value: `${field}=${value}` } };
+      row[SLOT_FIELD[card.slot]] = value;
+      if (card.prefill && card.prefill.value === value) row.note = "confirmed the coding's answer";
+      return { rows: [row], summary: words(value) };
     }
     if (card.kind === "column") {
-      const inp = host.querySelector("#gw-answer-input");
-      const col = inp ? inp.value.trim() : "";
-      if (!col) return null;
+      const col = val("#gw-answer-input");
+      if (!col) return "Pick or type a column first.";
       const row = baseRow(card);
-      if (card.slot === "S1") { row.uniform_variable = "pid"; row.role = "id"; }
-      else if (card.slot === "S2") { row.uniform_variable = "condition"; row.role = "condition"; }
-      else {
-        row.uniform_variable = "cov_" + col.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
-        row.role = "covariate";
-      }
+      row.uniform_variable = card.slot === "S1" ? "pid" : "condition";
+      row.role = card.slot === "S1" ? "id" : "condition";
       row.original_variable = col;
-      row.artifact = card.artifact || "*";
       row.item_scope = "";
-      row.status = "confirmed";
-      row.note = `S${card.slot === "S10" ? "10" : card.slot.slice(1)}: picked from the column list`;
-      return { rows: [row], summary: { value: `${col} → ${row.uniform_variable}` } };
+      row.note = `${card.slot}: picked from the column list`;
+      return { rows: [row], summary: col };
     }
     if (card.kind === "rename") {
-      const inp = host.querySelector("#gw-answer-input");
-      const name = inp ? inp.value.trim() : "";
-      if (name && name !== card.uniform_variable) {
-        const row = baseRow(card);
-        row.uniform_variable = name;
-        row.status = "confirmed";
-        row.note = "rename: " + card.uniform_variable + " -> " + name;
-        return { rows: [row], summary: { value: `renamed to ${name}` } };
-      }
-      const note = (host.querySelector("#gw-note-area") || {}).value || "";
-      if (!note) return null;
+      const name = val("#gw-answer-input");
+      const note = val("#gw-note-area");
+      const renamed = name && name !== card.uniform_variable;
+      if (!renamed && !note) return "Change the name or write a note first.";
       const row = baseRow(card);
-      row.note = note;
-      row.status = "confirmed";
-      return { rows: [row], summary: { value: "note: " + note.slice(0, 80) } };
+      if (renamed) row.uniform_variable = name;
+      row.note = [renamed ? `rename: ${card.uniform_variable} -> ${name}` : "", note].filter(Boolean).join("; ");
+      return { rows: [row], summary: renamed ? `renamed to ${name}` : `note: ${note.slice(0, 80)}` };
     }
     if (card.kind === "pair") {
-      const t = (host.querySelector('[data-pair="true"]') || {}).value || "";
-      const f = (host.querySelector('[data-pair="false"]') || {}).value || "";
+      const t = val("#gw-pair-true");
+      const f = val("#gw-pair-false");
+      if (!t && !f) return "Choose the two columns first.";
+      if (t === f) return "The true and the false column must differ.";
       const cols = card.answer.dv_columns || [];
-      const rows = [];
-      [[t, "true"], [f, "false"]].forEach(([name, ver]) => {
-        if (!name) return;
+      const rows = [[t, "true"], [f, "false"]].filter(([name]) => name).map(([name, ver]) => {
         const meta = cols.find((c) => c.name === name) || {};
-        const row = baseRow({
-          ...card, uniform_variable: name,
-          original_variable: meta.original_variable || name,
-          artifact: meta.artifact || "*", item_scope: meta.item_scope || "",
+        return Object.assign(baseRow({}), {
+          uniform_variable: name, original_variable: meta.original_variable || name,
+          artifact: meta.artifact || "*", item_scope: meta.item_scope || "", veracity: ver,
+          note: `${ver}-side column of the discernment pair`,
         });
-        row.veracity = ver;
-        row.status = "confirmed";
-        row.note = `S6cell: the ${ver}-side column of the discernment pair`;
-        rows.push(row);
       });
-      if (!rows.length) return null;
-      return { rows, summary: { value: `true=${t || "?"} · false=${f || "?"}` } };
+      return { rows, summary: `true: ${t || "?"} · false: ${f || "?"}` };
     }
     if (card.kind === "roles") {
-      const sels = Array.from(host.querySelectorAll("[data-role-code]"));
-      const picked = sels.map((s) => ({ code: s.dataset.roleCode, role: s.value }))
-        .filter((x) => x.role);
-      if (!picked.length) {
-        const note = (host.querySelector("#gw-note-area") || {}).value || "";
-        if (!note) return null;
-        const row = baseRow(card);
-        row.original_variable = condColumn();
-        row.item_scope = "S3";
-        row.note = note;
-        row.evidence = "S3 role note";
-        return { rows: [row], summary: { value: "note: " + note.slice(0, 80) } };
-      }
-      const rows = picked.map((p) => {
-        const row = baseRow(card);
-        row.original_variable = condColumn();
-        row.item_scope = "S3:" + p.code;
-        row.evidence = JSON.stringify({ code: p.code, role: p.role });
-        row.note = `S3: condition "${p.code}" is ${p.role}`;
-        return row;
-      });
-      return { rows, summary: { value: picked.map((p) => `${p.code}=${p.role}`).join(" · ") } };
+      const sels = Array.from(state.host.querySelectorAll("[data-role-code]"));
+      if (!sels.length) return "There are no group values to answer for. Use “Not applicable” if that is right.";
+      const unset = sels.filter((s) => !s.value).length;
+      if (unset) return `Choose a role for every group (${unset} left). Use “Not a group” for leftovers.`;
+      const rows = sels.map((s) => studyRow("S3:" + s.dataset.roleCode, {
+        original_variable: card.answer.column || studyColumn(), slot_fix: "S3",
+        evidence: JSON.stringify({ code: s.dataset.roleCode, role: s.value }),
+        note: `group "${s.dataset.roleCode}" is ${s.value}`,
+      }));
+      return { rows, summary: sels.map((s) => `${s.dataset.roleCode}: ${ARM_WORDS[s.value]}`).join(" · ") };
     }
     if (card.kind === "exclusions") {
-      const sels = Array.from(host.querySelectorAll("[data-flag]"));
-      const reason = (host.querySelector("#gw-note-input") || {}).value || "";
-      const picked = sels.map((s) => ({ flag: s.dataset.flag, keep: s.value }))
-        .filter((x) => x.keep);
-      if (!picked.length) return null;
-      const rows = picked.map((p) => {
-        const row = baseRow(card);
-        row.original_variable = p.flag;
-        row.item_scope = "S9";
-        row.evidence = JSON.stringify({ flag: p.flag, rule: p.keep,
-          keep: p.keep === "keep0" ? "0" : (p.keep === "keep1" ? "1" : ""),
-          applies_to: "*", reason: reason || "author exclusion check" });
-        row.note = `S9: ${p.flag} -> ${p.keep}`;
-        return row;
-      });
-      return { rows, summary: { value: picked.map((p) => `${p.flag}: ${p.keep}`).join(" · ") } };
+      const picked = Array.from(state.host.querySelectorAll("[data-flag]")).filter((s) => s.value);
+      if (!picked.length) return "Choose a rule for at least one check column.";
+      const reason = val("#gw-note-input");
+      const rows = picked.map((s) => studyRow("S9", {
+        original_variable: s.dataset.flag,
+        evidence: JSON.stringify({ flag: s.dataset.flag, rule: s.value,
+          keep: s.value === "keep0" ? "== 0" : (s.value === "keep1" ? "== 1" : ""),
+          applies_to: "*", reason: reason || "author exclusion check" }),
+        note: `${s.dataset.flag} -> ${s.value}`,
+      }));
+      return { rows, summary: picked.map((s) => `${s.dataset.flag}: ${s.selectedOptions[0].textContent}`).join(" · ") };
     }
-    // note kinds (S11 and friends) and raw leftover columns
     if (card.kind === "raw") {
-      const host2 = state.host;
-      const roleSel = host2.querySelector('[data-afield="role"]');
-      const uvInp = host2.querySelector("#gw-raw-uv");
-      const role = roleSel ? roleSel.value : "";
-      const uv = uvInp ? uvInp.value.trim() : "";
-      if (!role || (role !== "other" && !uv)) return null;
+      const role = val("#gw-raw-role");
+      const uv = val("#gw-raw-uv");
+      if (!role || (role !== "other" && !uv)) return "Choose the kind of column and give it a name.";
       const row = baseRow(card);
       row.role = role;
       row.uniform_variable = uv;
-      row.status = "confirmed";
-      row.note = "mapped leftover raw column";
-      return { rows: [row], summary: { value: `${card.target} → ${uv || role}` } };
+      row.note = "mapped an extra column";
+      return { rows: [row], summary: `${card.target} → ${uv || role}` };
     }
-    const note = (host.querySelector("#gw-note-area") || {}).value ||
-      (host.querySelector("#gw-note-input") || {}).value || "";
-    if (!note) return null;
-    const row = baseRow(card);
-    row.original_variable = card.original_variable || condColumn() || firstDvColumn();
-    row.item_scope = card.slot || "note";
-    row.note = note;
-    row.evidence = card.slot || "";
-    return { rows: [row], summary: { value: "note: " + note.slice(0, 80) } };
-  }
-
-  function condColumn() {
-    const cols = state.data.wide_columns || [];
-    return cols.includes("condition") ? "condition"
-      : (cols.includes("condition_raw") ? "condition_raw" : "");
-  }
-  function firstDvColumn() {
-    return (state.data.wide_columns || []).find((c) => c.startsWith("dv_")) || "";
+    const note = val("#gw-note-area");
+    if (!note) return "Write a note first.";
+    const row = studyRow(card.slot || "S11", { note, evidence: card.slot || "" });
+    return { rows: [row], summary: `note: ${note.slice(0, 80)}` };
   }
 
   // ------------------------------------------------------------- staging
-  function confirmCard({ quiet = false } = {}) {
+  function confirmCard() {
     const card = currentCard();
-    if (!card) return false;
+    if (!card) return;
     const got = collectAnswer(card);
-    if (!got) {
-      if (!quiet) setStatus("Pick an answer first — nothing is staged.", "err");
-      return false;
-    }
-    stageRows(card, got.rows, got.summary);
-    advance();
-    if (!quiet) setStatus(`Staged — press “Save & apply” to write ${got.rows.length} row(s) to the dataset.`, "ok");
-    return true;
+    if (typeof got === "string") { setStatus(got, "err"); return; }
+    stage(card, got.rows, got.summary);
   }
 
-  function undoCard(cardId) {
-    const card = state.queue.find((c) => c.id === cardId);
-    if (!card) return;
-    const sum = state.session[card.id];
-    if (!sum) return;
-    // remove exactly the rows this card staged (tracked at stage time)
-    (sum.keys || []).forEach((k) => { delete state.pending[k]; });
-    delete state.session[card.id];
-    updateHeader();
-    rerenderQueue();
-    setStatus("Staged answer discarded — nothing was written.", "");
+  function unstage(cardId) {
+    delete state.session[cardId];
+    const i = pendingCards().findIndex((c) => c.id === cardId);
+    if (i >= 0) state.idx = i;
+    setStatus("Answer removed. Nothing was written.");
+    rerender();
+    fetchContext();
+  }
+
+  function move(step) {
+    if (pendingCards().length < 2) return;
+    state.idx += step;
+    state.decode = null;
+    setStatus("");
+    rerender();
+    fetchContext();
   }
 
   function openNaForm(label) {
     const form = state.host.querySelector("#gw-naform");
     if (!form) return;
     form.hidden = false;
-    const lab = state.host.querySelector("#gw-na-label");
-    if (lab && label) lab.textContent = label;
-    const inp = state.host.querySelector("#gw-na-reason");
-    if (inp) { inp.value = ""; inp.focus(); }
-  }
-
-  function markNA() {
-    const card = currentCard();
-    if (!card) return;
-    if (card.kind === "pair") {
-      // the confirm-absence button on the pair card is the N/A path; use it
-      const btn = state.host.querySelector("#gw-confirm-na");
-      if (btn) { btn.click(); return; }
-    }
-    openNaForm("One-line reason this does not apply");
+    if (label) state.host.querySelector("#gw-na-label").textContent = label;
+    state.host.querySelector("#gw-na-reason").focus();
   }
 
   function recordNa() {
     const card = currentCard();
     if (!card) return;
-    const reasonInput = state.host.querySelector("#gw-na-reason");
-    const reason = reasonInput ? reasonInput.value.trim() : "";
-    const pairConfirm = card.kind === "pair";
-    const rows = [];
-    if (pairConfirm) {
-      const targets = card.answer.confirm_na_targets || [];
+    const reason = val("#gw-na-reason") || "not applicable";
+    let rows;
+    if (card.kind === "pair") {
       const cols = card.answer.dv_columns || [];
-      targets.forEach((uv) => {
+      rows = (card.answer.confirm_na_targets || []).map((uv) => {
         const meta = cols.find((c) => c.name === uv) || {};
-        const row = baseRow({
-          ...card, uniform_variable: uv,
-          original_variable: meta.original_variable || uv,
+        return Object.assign(baseRow({}), {
+          uniform_variable: uv, original_variable: meta.original_variable || uv,
           artifact: meta.artifact || "*", item_scope: meta.item_scope || "",
+          role: "na", slot_fix: "na:S6", note: reason,
         });
-        row.role = "na";
-        row.status = "confirmed";
-        row.note = reason || "no true/false split";
-        rows.push(row);
       });
-      if (!rows.length) {
-        setStatus("No unlabelled outcome columns to mark N/A for this study.", "err");
-        return;
-      }
-      stageRows(card, rows, {
-        value: "N/A confirmed: " + (reason || "no true/false split") +
-          ` (${rows.length} outcome column(s))`,
-      });
-      setStatus(`Staged the N/A verdict for ${rows.length} column(s) — press “Save & apply”.`, "ok");
-    } else {
+      rows.push(studyRow("S6cell", { role: "na", slot_fix: "S6cell", note: reason }));
+    } else if (card.scope === "variable") {
       const row = baseRow(card);
+      row.original_variable = row.original_variable || card.uniform_variable;
       row.role = "na";
-      row.status = "confirmed";
-      row.note = reason || "not applicable";
-      if (!row.original_variable && (card.kind === "roles" || card.kind === "exclusions")) {
-        row.original_variable = condColumn() || firstDvColumn();
-        row.item_scope = card.slot;
-      }
-      rows.push(row);
-      stageRows(card, rows, { value: "N/A: " + (reason || "not applicable") });
-      setStatus("Staged N/A — press “Save & apply” to record the verdict.", "ok");
+      row.slot_fix = "na:" + card.slot;
+      row.note = reason;
+      rows = [row];
+    } else {
+      rows = [studyRow(card.slot, { role: "na", slot_fix: card.slot, note: reason })];
     }
-    const form = state.host.querySelector("#gw-naform");
-    if (form) form.hidden = true;
-    advance();
-  }
-
-  function confirmPairNA() {
-    openNaForm("Confirm: this study truly has no true/false split — one-line reason");
+    stage(card, rows, `not applicable: ${reason}`);
   }
 
   function addSplit() {
     const card = currentCard();
     if (!card) return;
-    const pid = ($("#split-pid") || {}).value || "pid";
-    const t = ($("#split-true") || {}).value || "";
-    const fl = ($("#split-false") || {}).value || "";
-    const file = ($("#split-file") || {}).value || "";
-    if (!t || !fl) { toast("Enter the true and false value lists", "err"); return; }
+    const t = val("#split-true");
+    const f = val("#split-false");
+    if (!t || !f) { setStatus("Enter the values meaning true and the values meaning false.", "err"); return; }
     const row = baseRow(card);
     row.slot_fix = "veracity_split";
-    row.role = "";
-    row.source_file = file;
-    row.evidence = JSON.stringify({ pid_col: pid, true_values: t, false_values: fl });
-    row.note = "split into two variables (true/false) by item list";
-    row.status = "confirmed";
-    stageRows(card, [row], { value: `split staged (${t} vs ${fl})` });
-    advance();
-    setStatus("Staged the split — press “Save & apply” to write it.", "ok");
+    row.source_file = val("#split-file");
+    row.evidence = JSON.stringify({ pid_col: val("#split-pid") || "pid", true_values: t, false_values: f });
+    row.note = "split into a true and a false column by item list";
+    stage(card, [row], `split: ${t} vs ${f}`);
+  }
+
+  function paintRolesNote() {
+    const note = state.host && state.host.querySelector("#gw-roles-note");
+    if (!note) return;
+    const roles = Array.from(state.host.querySelectorAll("[data-role-code]")).map((s) => s.value);
+    const missing = roles.every(Boolean) &&
+      !(roles.includes("intervention") && roles.some((r) => r === "control" || r === "active_control"));
+    note.textContent = missing
+      ? "Without both an intervention and a control group the analysis cannot compare this study." : "";
   }
 
   // ------------------------------------------------------------- online lock
-  /* The workspace writes the study's shared files (Datasets/<Key>/…), so an
-     online project holds an edit lock while it is open.  Local projects have no
-     lock layer and every helper below returns at once.  The note has to survive
-     renderHost()'s innerHTML rewrite, so paintLock() re-inserts it after each
-     render. */
+  /* The workspace writes the study's shared files, so an online project holds
+     an edit lock while it is open.  Local projects have no lock layer. */
   const LOCK_OFF = "#assign-save-all";
-  function lockHost() { return state.host && state.host.querySelector("#assign-ws"); }
+  const lockHost = () => state.host && state.host.querySelector("#assign-ws");
 
   function paintLock() {
     const C = window.CSOnline;
@@ -1055,7 +902,6 @@
     const r = await C.locks.begin(key, { task: "harmonize", host: lockHost(), disable: LOCK_OFF });
     state.locked = r.ok ? null : r;
     paintLock();
-    updateHeader();
   }
 
   function releaseStudyLock() {
@@ -1068,263 +914,292 @@
   function lockedNow() {
     if (!state.locked) return false;
     toast("This study is locked", "err",
-      `Locked by ${state.locked.who || "another coder"} — answers cannot be saved until the lock is released.`);
+      `Locked by ${state.locked.who || "another coder"}: answers cannot be saved until the lock is released.`);
     return true;
   }
 
   // ------------------------------------------------------------- save
+  async function post(path, body) {
+    const resp = await fetch(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    let r = null;
+    try { r = await resp.json(); } catch { r = null; }
+    if (!resp.ok || !r || r.ok === false) {
+      const errs = (r && r.errors && r.errors.length) ? r.errors : [(r && r.error) || `HTTP ${resp.status}`];
+      throw new Error(errs.join(" · "));
+    }
+    return r;
+  }
+
+  async function reloadAfterWrite() {
+    state.session = {};
+    await loadStudy(state.key, "");
+    renderHost();
+    fetchContext();
+    window.CSCoverage?.reload();
+  }
+
   async function saveAll() {
     const rows = stagedRows();
-    if (!rows.length) { toast("Nothing staged to save", "ok"); return; }
-    if (lockedNow()) return;
+    if (!rows.length || state.busy || lockedNow()) return false;
+    const coder = await ensureCoder();
+    if (!coder) { setStatus("Not saved: a coder name is needed.", "err"); return false; }
     state.busy = true;
-    updateHeader();
+    rerender();
     setStatus("Saving…");
     const token = state.token;
     try {
-      // fetch (not api()): a refused save carries the server's reasons
-      // (shared raw column, role/name mismatch, vocabulary) in its body
-      const resp = await fetch("api/assignments/" + enc(state.key), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ coder: readCoder(), assignments: rows }),
-      });
-      let r = null;
-      try { r = await resp.json(); } catch { r = null; }
-      if (!resp.ok || !r || r.ok === false) {
-        const errs = (r && r.errors && r.errors.length) ? r.errors : [(r && r.error) || `HTTP ${resp.status}`];
-        throw new Error(errs.join(" · "));
-      }
-      if (token !== state.token) return;
-      state.pending = {};
-      for (const id of Object.keys(state.session)) state.session[id].staged = false;
-      const changes = (r.records || []).map((x) =>
-        `${x.action} ${x.field || ""} ${x.old || ""}→${x.new || ""}`).join("; ");
+      const n = stagedCount();
+      const r = await post("api/assignments/" + enc(state.key), { coder, assignments: rows });
+      state.busy = false;
+      if (token !== state.token) return false;
       const warns = r.warnings || [];
-      setStatus(`Saved ${r.count} row(s) · ${r.changes} dataset change(s)` +
-        (r.conflicts ? ` · ${r.conflicts} logged as conflict (not applied)` : "") +
-        `. ${changes}` + (warns.length ? ` Warnings: ${warns.join(" · ")}` : ""),
+      state.undo = r.undo_token ? { token: r.undo_token } : null;
+      await reloadAfterWrite();
+      setStatus(`Saved ${n} ${n === 1 ? "answer" : "answers"} as ${coder}; ${r.changes} ${r.changes === 1 ? "change" : "changes"} to the study's data.` +
+        (r.conflicts ? ` ${r.conflicts} disagreed with an existing label and were not applied.` : "") +
+        (warns.length ? ` Note: ${warns.join(" · ")}` : ""),
         warns.length || r.conflicts ? "err" : "ok");
-      toast(warns.length || r.conflicts ? "Answers saved, with warnings" : "Answers saved",
-        warns.length || r.conflicts ? "err" : "ok",
-        warns.length ? warns.slice(0, 2).join(" · ") : `${r.changes} dataset change(s)`);
-      await loadStudy(state.key, "");
-      if (token !== state.token) return;
-      renderHost();
-      if (window.CSCoverage && typeof window.CSCoverage.reload === "function") {
-        try { window.CSCoverage.reload(); } catch { /* ignore */ }
-      }
+      return true;
     } catch (e) {
-      if (token !== state.token) return;
+      state.busy = false;
+      if (token !== state.token) return false;
+      rerender();
       setStatus("Save failed: " + String(e.message || e), "err");
       toast("Save failed", "err", String(e.message || e));
+      return false;
+    }
+  }
+
+  async function undoSave() {
+    if (!state.undo || state.busy || lockedNow()) return;
+    if (!(await settleStaged())) return;
+    state.busy = true;
+    try {
+      await post(`api/assignments/${enc(state.key)}/undo`, { token: state.undo.token, coder: readCoder() });
+      state.undo = null;
+      await reloadAfterWrite();
+      setStatus("Last save undone: the files are as they were before.", "ok");
+    } catch (e) {
+      setStatus("Undo failed: " + String(e.message || e), "err");
+      toast("Undo failed", "err", String(e.message || e));
     }
     state.busy = false;
-    updateHeader();
+    rerender();
   }
 
   // ------------------------------------------------------------- context
-  function fetchContext(highlight) {
-    const card = currentCard();
-    const key = state.key;
-    if (!key) return;
-    state.contextLoading = true;
+  function paintPreview() {
     const el = state.host && state.host.querySelector("#gw-preview");
     if (el) el.innerHTML = previewHtml();
-    const varName = highlight || (card && card.original_variable) || "";
-    const uniform = (card && card.uniform_variable) || "";
-    const qs = new URLSearchParams({ var: varName, uniform, artifact: (card && card.artifact) || "" });
+  }
+
+  function fetchContext(highlight) {
+    const key = state.key;
+    if (!key || !state.data) return;
+    const card = currentCard();
+    state.contextLoading = !state.context;
+    paintPreview();
+    const qs = new URLSearchParams({
+      var: highlight || (card && card.original_variable) || "",
+      uniform: (card && card.uniform_variable) || "", artifact: (card && card.artifact) || "",
+    });
     const token = state.token;
-    api("api/rawvar/" + enc(key) + "?" + qs.toString())
+    api(`api/rawvar/${enc(key)}?${qs}`)
       .then((d) => { if (token === state.token) state.context = d; })
-      .catch((e) => { if (token === state.token) state.context = { degraded: ["context unavailable: " + String(e.message || e)] }; })
+      .catch(() => { if (token === state.token) state.context = {}; })
       .finally(() => {
         if (token !== state.token) return;
         state.contextLoading = false;
-        const el2 = state.host && state.host.querySelector("#gw-preview");
-        if (el2) el2.innerHTML = previewHtml();
+        paintPreview();
       });
   }
 
   let decodeTimer = null;
-  function decodePreview(nameOverride) {
+  function decodePreview(name) {
     const card = currentCard();
-    if (!card) return;
     clearTimeout(decodeTimer);
     const token = state.token;
     decodeTimer = setTimeout(() => {
-      const name = nameOverride != null ? nameOverride
-        : card.uniform_variable || "";
-      const qs = new URLSearchParams({ name, notes: card.auto_detail || "", original: card.original_variable || "" });
-      api("api/harmonizer/decode?" + qs.toString())
-        .then((d) => { if (token === state.token) state.decode = d; })
-        .catch((e) => { if (token === state.token) state.decode = { errors: [String(e.message || e)] }; })
-        .finally(() => { if (token === state.token) renderDecodeBox(); });
-    }, 180);
+      const qs = new URLSearchParams({ name, original: (card && card.original_variable) || "" });
+      api("api/harmonizer/decode?" + qs)
+        .then((d) => { if (token === state.token) state.decode = name ? d : null; })
+        .catch(() => { if (token === state.token) state.decode = null; })
+        .finally(() => {
+          const box = state.host && state.host.querySelector("#gw-decode");
+          if (box) box.innerHTML = decodeHtml();
+        });
+    }, 200);
   }
 
   function decodeHtml() {
     const d = state.decode;
-    if (!d) return `<span class="decode-hint" title="Run Decode values, or just start typing a uniform name — shows what the name implies (domain / veracity / timing / direction) according to the harmonizer's own decoders">Decode values shows what the uniform name implies.</span>`;
-    const rows = [
-      ["domain", d.domain], ["veracity", d.veracity], ["timepoint", d.timepoint],
-      ["polarity", d.polarity],
-    ].map(([k, v]) =>
-      `<span class="decode-cell"><span>${esc(k)}</span><b>${esc(v || "—")}</b></span>`).join("");
-    const note = (d.veracity_agreement === false)
-      ? `<span class="decode-note warn">decoders disagree: template=${esc(d.veracity_template || "—")} · contract=${esc(d.veracity_contract || "—")}</span>`
-      : (d.errors && d.errors.length ? `<span class="decode-note">${esc(d.errors[0])}</span>` : "");
-    return `<div class="decode-row">${rows}</div>${note}`;
-  }
-
-  function renderDecodeBox() {
-    const box = state.host && state.host.querySelector("#assign-decode");
-    if (box) box.innerHTML = decodeHtml();
+    if (!d) return "";
+    const parts = [["measures", d.domain], ["stories", d.veracity], ["when", d.timepoint], ["direction", d.polarity]]
+      .filter(([, v]) => v).map(([k, v]) => `${k}: <b>${esc(words(v))}</b>`);
+    return parts.length ? `<span class="gw-dim">The name implies</span> ${parts.join(" · ")}` : "";
   }
 
   // --------------------------------------------------------- pdf viewer
   function openPdfAtQuote(quoteText) {
     const key = state.key;
-    // switch to the coding view exactly as the Summary tab does (its viewer
-    // owns the rendered PDF), then land on the quote's page
-    const tab = document.querySelector('.viewtab[data-view="coding"]');
-    if (tab) tab.click();
-    const go = (page) => {
-      window.dispatchEvent(new CustomEvent("cs:open-paper", {
-        detail: { key, pdf: true, page: page || 1 },
-      }));
-    };
-    // a long phrase often spans a PDF line break and finds nothing, so try
-    // progressively shorter distinctive phrases from the quote
-    const words = (quoteText || "").replace(/[^\w\s']/g, " ").split(/\s+/)
-      .filter((w) => w.length > 3);
-    const phrases = [words.slice(0, 5).join(" "), words.slice(0, 3).join(" "),
-      words.slice(-3).join(" ")].filter(Boolean);
+    // the coding view owns the rendered PDF: switch there, then find the page
+    document.querySelector('.viewtab[data-view="coding"]')?.click();
+    const go = (page) => window.dispatchEvent(new CustomEvent("cs:open-paper", {
+      detail: { key, pdf: true, page: page || 1 },
+    }));
+    // a long phrase often spans a PDF line break: try shorter ones too
+    const w = (quoteText || "").replace(/[^\w\s']/g, " ").split(/\s+/).filter((x) => x.length > 3);
+    const phrases = [w.slice(0, 5).join(" "), w.slice(0, 3).join(" "), w.slice(-3).join(" ")].filter(Boolean);
     const tryAt = (i) => {
       if (i >= phrases.length) { go(1); return; }
-      api("api/pdfsearch/" + enc(key) + "?q=" + enc(phrases[i]))
-        .then((d) => {
-          if (d && d.hits && d.hits.length) go(d.hits[0].page);
-          else tryAt(i + 1);
-        })
+      api(`api/pdfsearch/${enc(key)}?q=${enc(phrases[i])}`)
+        .then((d) => { if (d && d.hits && d.hits.length) go(d.hits[0].page); else tryAt(i + 1); })
         .catch(() => tryAt(i + 1));
     };
     tryAt(0);
   }
 
   // ------------------------------------------------------------- wiring
+  const CLICKS = {
+    "assign-close": close,
+    "assign-save-all": saveAll,
+    "assign-undo": undoSave,
+    "gw-head-next": nextStudy,
+    "gw-next-study": nextStudy,
+    "gw-confirm": confirmCard,
+    "gw-na": () => openNaForm(),
+    "gw-na-go": recordNa,
+    "gw-na-cancel": () => { state.host.querySelector("#gw-naform").hidden = true; },
+    "gw-confirm-na": () => openNaForm("This study has no true/false split. Why? (one line)"),
+    "gw-skip": () => {
+      if (pendingCards().length < 2) { nextStudy(); return; }
+      move(1);
+    },
+    "gw-prev": () => move(-1),
+    "gw-next": () => move(1),
+    "gw-split": () => { const f = state.host.querySelector("#gw-splitform"); f.hidden = !f.hidden; },
+    "split-add": addSplit,
+    "gw-open-pdf": () => window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: state.key, pdf: true } })),
+    "gw-open-coding": () => {
+      document.querySelector('.viewtab[data-view="coding"]')?.click();
+      window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: state.key } }));
+    },
+  };
+
+  function onClick(e) {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (CLICKS[b.id]) { CLICKS[b.id](); return; }
+    if (b.dataset.unstage) { unstage(b.dataset.unstage); return; }
+    if (b.dataset.use) {
+      const el = state.host.querySelector("#gw-select, #gw-answer-input");
+      if (el) {
+        el.value = b.dataset.use;
+        state.touched = true;
+        el.focus();
+        if (el.id === "gw-answer-input") fetchContext(b.dataset.use);
+      }
+      return;
+    }
+    if (b.dataset.cand) {
+      const inp = state.host.querySelector("#gw-answer-input");
+      if (inp) { inp.value = b.dataset.cand; state.touched = true; fetchContext(b.dataset.cand); }
+      return;
+    }
+    if (b.dataset.quote) { openPdfAtQuote(b.dataset.quote); return; }
+    if (b.dataset.checkSlot) {
+      const i = indexOfSlot(b.dataset.checkSlot);
+      if (i < 0) { toast("No open question for this slot", "ok"); return; }
+      state.idx = i;
+      rerender();
+      fetchContext();
+      return;
+    }
+    if (b.dataset.rawidx != null) {
+      const [card] = state.rawCards.splice(Number(b.dataset.rawidx), 1);
+      if (card) {
+        state.queue.push(card);
+        state.idx = pendingCards().length - 1;
+        rerender();
+        fetchContext();
+      }
+    }
+  }
+
+  function onKey(e) {
+    const view = document.getElementById("view-coverage");
+    if (!state.open || !view || view.hidden || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (document.querySelector("dialog[open]")) return;
+    const t = e.target;
+    const inHost = state.host.contains(t);
+    if (!inHost && t !== document.body) return;
+    const tag = t.tagName;
+    const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (e.key === "Enter") {
+      if (tag === "BUTTON" || tag === "SUMMARY" || tag === "A" || (tag === "TEXTAREA" && e.shiftKey)) return;
+      e.preventDefault();
+      if (t.id === "gw-na-reason") recordNa();
+      else if (t.id && t.id.startsWith("split-")) addSplit();
+      else if (state.touched) confirmCard();
+      else if (currentCard()) setStatus("Enter confirms only an answer you chose yourself. Choose one, or press Confirm.", "err");
+    } else if (!typing && (e.key === "n" || e.key === "N")) {
+      const card = currentCard();
+      if (card && card.kind !== "raw") { e.preventDefault(); openNaForm(); }
+    } else if (!typing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      move(e.key === "ArrowLeft" ? -1 : 1);
+    } else if (e.key === "Escape") {
+      const form = state.host.querySelector("#gw-naform");
+      if (form && !form.hidden) { e.preventDefault(); form.hidden = true; }
+    }
+  }
+
   function attachHost() {
     const host = state.host;
     if (!host || host.__csAssignWired) return;
     host.__csAssignWired = true;
-
+    host.addEventListener("click", onClick);
     host.addEventListener("change", (e) => {
       const s = e.target;
-      if (!s || !s.dataset) return;
-      if (s.classList.contains("gw-answer-select")) decodePreview();
+      if (!s || s.tagName !== "SELECT") return;
+      state.touched = true;
+      if (s.dataset.roleCode !== undefined) {
+        s.classList.remove("suggested");
+        paintRolesNote();
+      }
     });
-
     let ctxTimer = null;
     host.addEventListener("input", (e) => {
       const t = e.target;
       if (!t || !t.id) return;
+      state.touched = true;
       if (t.id === "gw-answer-input" || t.id === "gw-raw-uv") {
-        // the raw-data preview highlights whatever is typed in the answer box
         clearTimeout(ctxTimer);
         ctxTimer = setTimeout(() => fetchContext(t.value.trim()), 400);
         decodePreview(t.value.trim());
-      }
-    });
-
-    host.addEventListener("click", (e) => {
-      const b = e.target.closest("button");
-      if (!b) return;
-      if (b.id === "assign-close") { close(); return; }
-      if (b.id === "assign-save-all") { saveAll(); return; }
-      if (b.id === "gw-confirm") { confirmCard(); return; }
-      if (b.id === "gw-undo") { undoCard(currentCard() && currentCard().id); return; }
-      if (b.dataset.unstageCard) { undoCard(b.dataset.unstageCard); return; }
-      if (b.id === "gw-na") { markNA(); return; }
-      if (b.id === "gw-na-go") { recordNa(); return; }
-      if (b.id === "gw-na-cancel") {
-        const form = host.querySelector("#gw-naform");
-        if (form) form.hidden = true;
-        return;
-      }
-      if (b.id === "gw-confirm-na") { confirmPairNA(); return; }
-      if (b.id === "gw-split") {
-        const sf = $("#assign-splitform");
-        if (sf) sf.hidden = !sf.hidden;
-        return;
-      }
-      if (b.id === "split-add") { addSplit(); return; }
-      if (b.id === "gw-decode") { decodePreview(); renderDecodeBox(); return; }
-      if (b.dataset.usePrefill) {
-        const card = currentCard();
-        if (card && card.prefill) {
-          const sel = host.querySelector(".gw-answer-select");
-          if (sel && card.prefill.value) sel.value = card.prefill.value;
-        }
-        return;
-      }
-      if (b.dataset.cand) {
-        const inp = host.querySelector("#gw-answer-input");
-        if (inp) { inp.value = b.dataset.cand; fetchContext(b.dataset.cand); }
-        return;
-      }
-      if (b.dataset.quote) { openPdfAtQuote(b.dataset.quote); return; }
-      if (b.dataset.checkSlot) {
-        const i = firstCardOfSlot(b.dataset.checkSlot);
-        if (i == null) {
-          toast("No open card for that question", "ok",
-            "every card of this question is already answered");
-          return;
-        }
-        state.idx = i;
-        rerenderQueue();
-        fetchContext();
-        decodePreview();
-        return;
-      }
-      if (b.dataset.rawidx != null) {
-        const c = state.rawCards[parseInt(b.dataset.rawidx, 10)];
-        if (c) {
-          const pend = pendingCards();
-          state.rawCards.splice(parseInt(b.dataset.rawidx, 10), 1);
-          state.queue.push(c);
-          state.idx = Math.max(0, pend.length - 1);
-          rerenderQueue();
-        }
-        return;
-      }
-      if (b.id === "gw-open-pdf") {
-        window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: state.key, pdf: true } }));
-        return;
-      }
-      if (b.id === "gw-open-coding") {
-        const tab = document.querySelector('.viewtab[data-view="coding"]');
-        if (tab) tab.click();
-        window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: state.key } }));
-        return;
       }
     });
   }
 
   function mount(el) {
     if (!el) return;
-    state.host = el;
-    if (!state.mounted) {
-      state.mounted = true;
-      state.coder = readCoder();
-      window.addEventListener("cs:coder", (e) => { state.coder = String(e.detail || "").trim(); });
+    if (!state.host) {
+      document.addEventListener("keydown", onKey);
+      window.addEventListener("beforeunload", (e) => {
+        if (stagedCount()) { e.preventDefault(); e.returnValue = ""; }
+      });
     }
+    state.host = el;
     attachHost();
   }
 
-  // The Harmonization tab owns the workspace's lifetime: it tells the workspace
-  // when it is on screen, so the study's edit lock is held only while it is.
+  // The tab owns the workspace's lifetime: the study's edit lock is held only
+  // while the tab is on screen.
   function onView(on) {
     if (!on) { releaseStudyLock(); return; }
-    if (state.open && state.key) holdStudyLock(state.key).then(() => renderHost());
+    if (state.open && state.key) holdStudyLock(state.key);
   }
 
   window.CSAssign = { open, close, mount, onView };
