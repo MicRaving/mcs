@@ -3487,7 +3487,7 @@
     if (state0.varies) {
       const note = el("div", "out-varies");
       note.appendChild(el("span", null, "Varies between results. Set one value for all, or leave them as they are:"));
-      state0.values.slice(0, 4).forEach((v) => {
+      state0.values.filter((v) => !isEmptyVal(v.value)).slice(0, 4).forEach((v) => {
         const text = valueText(f, v.value);
         const b = el("button", "linkish", `Use “${text.length > 40 ? text.slice(0, 40) + "…" : text}” (${v.n})`);
         b.type = "button";
@@ -3603,7 +3603,10 @@
     forceSection(made.sec, q);
     setProgress(made.sec, () => {
       const outcomes = outcomeList(rec);
-      const done = outcomes.filter((o) => o.name && !isEmptyVal(outcomeValue(o, "dv_domain").value ?? (outcomeValue(o, "dv_domain").varies ? "varies" : null))).length;
+      const done = outcomes.filter((o) => {
+        const domain = outcomeValue(o, "dv_domain");
+        return o.name && (domain.varies || !isEmptyVal(domain.value));
+      }).length;
       return { done, total: outcomes.length, missing: outcomes.some((o) => !o.name) };
     });
     fillOutcomes(rec, made.body, q);
