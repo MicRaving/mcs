@@ -2413,7 +2413,7 @@ def _headline_rows(layer, specs, exclusions, filter_name="", filter_value="",
     path = os.path.join(S.ROOT, "temp", "pb_pooled.csv")
     published = {}
     filtered = bool(filter_name and filter_value)
-    built_fw = bool(_build_info()["built_fully_within"])
+    built_fw = bool(_built_fully_within())
     if os.path.isfile(path) and not filtered and not (built_fw and not include_fully_within):
         for r in _read_table(path)[1]:
             if r.get("layer") == layer and r.get("exclusions") == exclusions:
@@ -2870,6 +2870,16 @@ def _newest_data_input_mtime():
     _NEWEST_INPUT_CACHE.update(at=now, mtime=newest)
     return newest
 
+def _built_fully_within():
+    """The fully-within switch the saved spec table was built under (None: unknown)."""
+    try:
+        with open(os.path.join(S.ROOT, "temp", "meta_specs.csv.fullywithin"),
+                  encoding="utf-8") as fh:
+            return fh.read().strip() == "1"
+    except OSError:
+        return None
+
+
 def _build_info():
     """What the saved tables are: when built, under which fully-within switch,
     and whether a coding or dataset changed since."""
@@ -2878,12 +2888,7 @@ def _build_info():
     built_at = None
     if os.path.isfile(pooled):
         built_at = datetime.fromtimestamp(os.path.getmtime(pooled)).isoformat(timespec="minutes")
-    built_fw = None
-    try:
-        with open(os.path.join(temp, "meta_specs.csv.fullywithin"), encoding="utf-8") as fh:
-            built_fw = fh.read().strip() == "1"
-    except OSError:
-        pass
+    built_fw = _built_fully_within()
     outs = glob.glob(os.path.join(temp, "pb_*.csv"))
     latest = max((os.path.getmtime(p) for p in outs if os.path.isfile(p)), default=0.0)
     newest = _newest_data_input_mtime()
