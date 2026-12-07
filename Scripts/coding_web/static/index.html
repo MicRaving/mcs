@@ -827,67 +827,57 @@
 
 <main class="workspace reproduction" id="view-reproduction" hidden>
   <div class="an-page rp-page">
-    <div class="an-head">
+    <div class="rp-head">
       <div class="an-title">
         <h1>Reproduction</h1>
-        <p id="rp-sub">Per-study harmonization mapping and reproduction report: the variable mapping, exclusion criteria, analysis applied and the recalculated-versus-paper verdicts. Generate the per-study scripts, run every harmonizer, or run every reproducer — the outputs land in <code>harmonization_mapping.xlsx</code> and <code>reproduction_summary.xlsx</code>.</p>
+        <button type="button" class="rp-i" aria-label="About this tab" aria-expanded="false" data-tip="Can each study's results be recomputed from its own data? Pick a study to see the verdict, why, and the numbers. Nothing runs until you choose it under Run and confirm.">i</button>
       </div>
-    </div>
-
-    <div class="an-controls rp-runbar" id="rp-runbar">
-      <button class="btn" id="rp-gen" title="Write the thin per-study reproduction wrappers (idempotent — bespoke scripts are never overwritten)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
-        Generate scripts
-      </button>
-      <button class="btn" id="rp-harm" title="Run Datasets/&lt;Key&gt;/harmonizer.py for every study and rebuild harmonization_mapping.xlsx">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>
-        Run all harmonizers
-      </button>
-      <button class="btn" id="rp-dossier" title="Rebuild Results/repro_dossier/ and repro_dossier_index.csv for every study">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>
-    Rebuild dossier
-  </button>
-  <button class="btn primary" id="rp-repro" title="Run every Datasets/&lt;Key&gt;/&lt;Key&gt; - reproduction.py and rebuild reproduction_summary.xlsx">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-play"/></svg>
-        Run all reproducers
-      </button>
-      <label class="field-inline" title="Restrict harmonizers/reproducers to study keys containing this substring (case-insensitive). NB: a filtered run rebuilds the aggregate workbook for the matching studies only — run without a filter to restore the full summary.">
-        <span>Only</span>
-        <input class="input" id="rp-only" placeholder="study substring" autocomplete="off" spellcheck="false">
-      </label>
-      <span class="pill" id="rp-status-pill">Idle</span>
-  <button class="btn danger" id="rp-cancel" hidden title="Kill the running step and its child processes">Cancel</button>
-    </div>
-
-    <section class="an-kpis" id="rp-kpis"></section>
-
-    <section class="an-card rp-list">
-      <div class="an-tabbar">
-        <div class="filters rp-filters" id="rp-filters"></div>
-        <span class="grow"></span>
-        <div class="search-wrap" style="width:240px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
-          <input class="input" id="rp-search" placeholder="Search studies…" autocomplete="off" spellcheck="false">
+      <div class="rp-runbar" id="rp-runbar">
+        <span class="pill accent" id="rp-status-pill" hidden></span>
+        <button type="button" class="btn danger" id="rp-cancel" hidden title="Stop the running step">Cancel run</button>
+        <div class="rp-menu-wrap">
+          <button type="button" class="btn" id="rp-run-btn" aria-haspopup="menu" aria-expanded="false" disabled>Run ▾</button>
+          <div class="rp-menu" id="rp-run-menu" role="menu" hidden></div>
         </div>
       </div>
-      <div class="an-tablewrap"><div id="rp-table">
-        <div class="skeleton"><div class="sk" style="width:40%"></div><div class="sk" style="width:80%"></div><div class="sk" style="width:65%"></div><div class="sk" style="width:90%"></div></div>
-      </div></div>
-      <p class="an-note" id="rp-note"></p>
-    </section>
-
-    <section class="rp-detail" id="rp-detail">
-      <div class="an-empty" id="rp-detail-empty">Select a study row to see its variable mapping, exclusion criteria, analysis and reproduction report.</div>
-      <div id="rp-detail-body" hidden></div>
-    </section>
+    </div>
 
     <div class="an-runlog" id="rp-runlog" hidden>
       <div class="an-runlog-head">
         <span id="rp-runlog-title">Run</span>
         <span class="grow"></span>
-        <button class="btn ghost icon" id="rp-runlog-close" title="Hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-x"/></svg></button>
+        <button type="button" class="btn ghost icon" id="rp-runlog-close" title="Hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-x"/></svg></button>
       </div>
       <pre id="rp-runlog-body"></pre>
+    </div>
+
+    <div class="rp-statusbar" id="rp-statusbar"></div>
+
+    <div class="rp-split">
+      <section class="an-card rp-list">
+        <div class="rp-listtools">
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
+            <input class="input" id="rp-search" placeholder="Search studies…" autocomplete="off" spellcheck="false">
+          </div>
+          <select class="select" id="rp-sort" aria-label="Sort the study list">
+            <option value="name">By name</option>
+            <option value="status">By verdict</option>
+            <option value="results">Most results</option>
+            <option value="open">Most open</option>
+            <option value="run">Last run</option>
+          </select>
+        </div>
+        <p class="an-note" id="rp-note"></p>
+        <div class="rp-items" id="rp-table">
+          <div class="skeleton"><div class="sk" style="width:60%"></div><div class="sk" style="width:90%"></div><div class="sk" style="width:75%"></div><div class="sk" style="width:85%"></div></div>
+        </div>
+      </section>
+
+      <section class="rp-detail" id="rp-detail">
+        <div class="an-empty" id="rp-detail-empty">Pick a study on the left to see its verdict, results and data.</div>
+        <div id="rp-detail-body" hidden></div>
+      </section>
     </div>
   </div>
 </main>

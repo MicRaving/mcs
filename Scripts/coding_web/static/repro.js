@@ -1,16 +1,16 @@
 /* ============================================================
-   Coding Studio — Reproduction tab (reproduction dossier)
-   The per-study dossier screen: file inventory · contrast-level
-   original | reproduced | Δ | without-exclusions · per-rule exclusion
-   provenance · run card + log · preparations/failures/gaps · the
-   rendered Reproduction report.
+   Coding Studio — Reproduction tab
+   Study list on the left, one study on the right: verdict and reason,
+   then Results (with the written report) · Data & exclusions · Run log.
 
-   Endpoints: /api/repro/overview,
+   Endpoints: /api/repro/overview (+ /progress),
               /api/repro/study/<key>/dossier,
               /api/repro/dossier/files/<key>,
               /api/repro/dossier/log/<key>,
               /api/repro/dossier/edit,
-              /api/repro/run, /api/repro/run/status.
+              /api/repro/run/plan, /api/repro/run, /api/repro/run/status.
+
+   Nothing runs without the Run menu / Re-run button AND the confirmation.
    ============================================================ */
 (() => {
   "use strict";
@@ -19,64 +19,83 @@
 
   const S = {
     started: false,
+    loading: false,
     overview: null,
-    filter: "all",
+    filter: "all",          // all | <status> | review
     q: "",
-    sortKey: "study_key",
-    sortDir: 1,
+    sort: "name",
     study: "",
     dossier: null,
     files: [],
-    filesKey: "",
     log: null,
     dtab: "results",
     polling: null,
     runActive: false,
+    scope: "filtered",      // Run menu: filtered | all
     varq: "",
     fileq: "",
     expanded: {},
-    reportOpen: false,
+    undo: {},
+    whyOpen: false,
     /* online edit lock of the open study (its reproduction files are shared) */
     lockKey: "",
     locked: null,
   };
 
-  const STATUS = {
-    reproduced:       { label: "Reproduced",      cls: "ok" },
-    partial:          { label: "Partial",         cls: "warn" },
-    not_reproduced:   { label: "Not reproduced",  cls: "danger" },
-    reported_only:    { label: "Reported only",   cls: "" },
-    not_reproducible: { label: "Not reproducible", cls: "" },
-    crashed:          { label: "Crashed",         cls: "danger" },
-    not_run:          { label: "Not run",         cls: "" },
-    unknown:          { label: "Unknown",         cls: "" },
+  /* the server maps every historical status word onto these five */
+  const CLS = { reproduced: "ok", partial: "warn", not_reproduced: "danger",
+                reported_only: "", no_data: "" };
+  const LABELS = { reproduced: "Reproduced", partial: "Partial",
+                   not_reproduced: "Not reproduced", reported_only: "Reported only",
+                   no_data: "No usable data" };
+  const ORDER = ["reproduced", "partial", "not_reproduced", "reported_only", "no_data"];
+  const MEANING = {
+    reproduced: "The recomputed results agree with the paper.",
+    partial: "Some results agree, others do not or only in direction.",
+    not_reproduced: "The data are there, but the results come out differently.",
+    reported_only: "Nothing was recomputed; only the paper's own numbers exist.",
+    no_data: "No participant-level data, so nothing can be recomputed.",
   };
-  const FILTERS = ["all", "reproduced", "partial", "not_reproduced",
-                   "reported_only", "not_reproducible", "crashed", "not_run"];
-  const KIND_LABEL = { generate: "Generating scripts…", harmonizers: "Running harmonizers…",
-                       reproducers: "Running reproducers…", dossier: "Rebuilding the dossier…",
+  const KIND_LABEL = { generate: "Creating scripts…", harmonizers: "Running harmonizers…",
+                       reproducers: "Running reproducers…", dossier: "Updating study details…",
                        study: "Re-running the study…" };
-  const DTABS = [
-    ["results", "Results"],
-    ["files", "File inventory"],
-    ["exclusions", "Exclusion provenance"],
-    ["run", "Run & evidence"],
-    ["notes", "Preparations & gaps"],
-  ];
-  const VERDICT_OPTIONS = ["", "REPRODUCED", "reproduced in direction", "PARTIAL",
-                           "NOT REPRODUCED", "NOT COMPARABLE", "NOT CHECKABLE"];
-
-  const statusMeta = (st) => STATUS[st] || { label: st || "–", cls: "" };
-  const statusPill = (st) => {
-    const m = statusMeta(st);
-    return `<span class="pill ${m.cls}">${esc(m.label)}</span>`;
+  const DTABS = [["results", "Results"], ["data", "Data & exclusions"], ["log", "Run log"]];
+  /* stored value -> shown label (the stored words stay as the pipeline knows them) */
+  const OVERRIDES = [["", "— no correction —"], ["REPRODUCED", "Reproduced"],
+    ["PARTIAL", "Partial"], ["reproduced in direction", "Partial (same direction only)"],
+    ["NOT REPRODUCED", "Not reproduced"], ["NOT COMPARABLE", "Reported only (not comparable)"],
+    ["NOT CHECKABLE", "Reported only (could not be checked)"]];
+  const GAPS = {
+    original_metric_missing: "No value coded from the paper",
+    missing_source_location: "Place in the paper not recorded",
+    missing_source_quote: "Quote from the paper not recorded",
+    no_reproduced_contrast_matched: "No check recorded for this result",
+    reproduced_value_missing: "No recomputed number",
+    different_estimand_not_differenced: "Recomputed on a different scale",
+    no_original_coded: "Not among the coded results",
+    no_eligible_primary_contrast_coded: "No primary result is coded for this study",
   };
-  const fwChip = (on) => on
-    ? `<span class="fw-chip" title="fully-within (single-arm, no control); excluded from the pooled analysis by default">FW</span>`
-    : "";
-  const staleChip = (on, title) => on
-    ? `<span class="rp-stale" title="${esc(title || "the dossier is older than the newest dataset file")}">stale</span>`
-    : "";
+  const ROLES = {
+    "reliability route (SB/MM)": "second-coder copy", "harmonizer": "harmonizer script",
+    "reproduction script": "reproduction script", "repro results (D10)": "stored check results",
+    "repro facts (D10)": "stored check summary", "harmonized (product)": "harmonised data",
+    "prepared (product)": "prepared data", "variables sidecar": "variable list",
+    "dv_direction sidecar": "outcome directions", "exclusions sidecar": "exclusion rules",
+    "conditions sidecar": "study arms", "assignments sidecar": "coder assignments",
+    "provenance": "source note",
+  };
+  const METRICS = { yi: "effect size", d_val: "d", g_val: "g", t_val: "t", F_val: "F",
+                    r_val: "r", z_val: "z", beta_val: "β", log_odds: "log odds",
+                    odds_ratio: "odds ratio", eta2_p: "partial η²" };
+
+  const label = (st) => LABELS[st] || st || "–";
+  const pill = (st, extra = "") =>
+    `<span class="pill ${CLS[st] || ""}"${extra}>${esc(label(st))}</span>`;
+  const plural = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : (many || one + "s")}`;
+  const reviewFlag = (title) =>
+    `<span class="pill warn rp-review" title="${esc(title || "")}">⚑ Needs review</span>`;
+  const info = (text) =>
+    `<button type="button" class="rp-i" data-tip="${esc(text)}" aria-label="More information" aria-expanded="false">i</button>`;
   const fmtInt = (v) => (v === null || v === undefined || v === "") ? "–" : Number(v).toLocaleString();
   const fmtStamp = (v) => {
     if (!v) return "–";
@@ -94,13 +113,17 @@
   const signNum = (v, d = 4) => (v === null || v === undefined || v === "" ? "–"
     : (Number(v) > 0 ? "+" : "") + fmtNum(v, d));
   function fmtBytes(n) {
-    if (n === null || n === undefined || n === "") return "–";
     n = Number(n);
     if (!isFinite(n)) return "–";
     const u = ["B", "KB", "MB", "GB"];
     let i = 0;
     while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
     return (i ? n.toFixed(1) : n.toFixed(0)) + " " + u[i];
+  }
+  function fmtDuration(s) {
+    if (s < 90) return `${Math.max(1, Math.round(s))} seconds`;
+    if (s < 5400) return `${Math.round(s / 60)} minutes`;
+    return `${(s / 3600).toFixed(1)} hours`;
   }
   const shorten = (s, n) => {
     s = String(s || "");
@@ -109,25 +132,107 @@
   function jparse(s, fb) {
     try { return s ? JSON.parse(s) : fb; } catch { return fb; }
   }
-  function estLabel(m) {
-    const s = String(m || "");
-    if (/d['\u2032]|dprime|discrimination/i.test(s)) return "d′ (treatment − control)";
-    return s;
+  const estLabel = (m) => /d['′]|dprime|discrimination/i.test(String(m || ""))
+    ? "discrimination (intervention − control)" : String(m || "");
+
+  // ---------------------------------------------------------------- popover + menu
+  let tipEl = null, tipFor = null;
+
+  function closeTip(refocus) {
+    if (!tipEl) return false;
+    tipEl.remove();
+    tipEl = null;
+    if (tipFor) {
+      tipFor.setAttribute("aria-expanded", "false");
+      if (refocus && tipFor.isConnected) tipFor.focus();
+    }
+    tipFor = null;
+    return true;
   }
 
-  function verdictPill(v) {
-    const raw = String(v || "");
-    const s = raw.toUpperCase();
-    let cls = "", label = raw || "–";
-    if (s === "REPRODUCED") cls = "ok";
-    else if (s.includes("DIRECTION") || s.includes("PARTIAL")) cls = "warn";
-    else if (s.includes("NOT REPRODUCED")) cls = "danger";
-    return `<span class="pill ${cls}">${esc(label)}</span>`;
+  function openTip(btn) {
+    const same = tipFor === btn;
+    closeTip(false);
+    if (same) return;
+    // appended to <body>: a transformed view container would offset position:fixed
+    tipEl = document.createElement("div");
+    tipEl.className = "rp-tip";
+    tipEl.setAttribute("role", "tooltip");
+    tipEl.textContent = btn.dataset.tip || "";
+    document.body.appendChild(tipEl);
+    const r = btn.getBoundingClientRect();
+    const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    tipEl.style.left = Math.max(8, Math.min(r.left - 12, window.innerWidth - w - 8)) + "px";
+    tipEl.style.top = (r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+    tipFor = btn;
+    btn.setAttribute("aria-expanded", "true");
+  }
+
+  function closeMenu(refocus) {
+    const menu = $("#rp-run-menu");
+    if (!menu || menu.hidden) return false;
+    menu.hidden = true;
+    const btn = $("#rp-run-btn");
+    if (btn) {
+      btn.setAttribute("aria-expanded", "false");
+      if (refocus) btn.focus();
+    }
+    return true;
+  }
+
+  function renderMenu() {
+    const menu = $("#rp-run-menu");
+    const d = S.overview;
+    if (!menu || !d) return;
+    const total = d.studies.length;
+    const shown = filtered().length;
+    const isFiltered = shown < total;
+    const scope = isFiltered ? S.scope : "all";
+    const sa = d.scripts_available || {};
+    const noPy = d.python_available === false
+      ? "No Python with pandas was found, so scripts cannot run on this computer." : "";
+    const items = [
+      ["reproducers", "Run reproducers", "Recompute the results and update the verdicts",
+        sa.reproducers ? noPy : "This project has no reproducer runner."],
+      ["harmonizers", "Run harmonizers", "Rebuild the harmonised data and the variable mapping",
+        sa.harmonizers ? noPy : "This project has no harmonizer runner."],
+      ["dossier", "Update study details", "Rebuild the stored result tables and run the checks on them",
+        sa.dossier ? noPy : "This project cannot build study details."],
+      ["generate", "Create missing scripts", "Write a reproduction script where a study has data but none",
+        d.generator_available ? "" : "The script generator is not available."],
+    ];
+    const scopeHtml = isFiltered
+      ? `<div class="seg rp-scope">` +
+        `<button type="button" data-scope="filtered" class="${scope === "filtered" ? "active" : ""}">These ${shown} filtered</button>` +
+        `<button type="button" data-scope="all" class="${scope === "all" ? "active" : ""}">All ${total}</button></div>`
+      : `<div class="rp-muted rp-menu-scope">For all ${total} studies. Search or filter the list to run fewer.</div>`;
+    menu.innerHTML = scopeHtml + items.map(([kind, name, what, why]) =>
+      `<button type="button" role="menuitem" class="rp-menu-item" data-run="${kind}"` +
+      `${why || (scope === "filtered" && !shown) ? " disabled" : ""}>` +
+      `<b>${esc(name)}…</b><span>${esc(why || what)}</span></button>`).join("");
+    $$("[data-scope]", menu).forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      S.scope = b.dataset.scope;
+      renderMenu();
+    }));
+    $$("[data-run]", menu).forEach((b) => b.addEventListener("click", () => {
+      const keys = scope === "filtered" ? filtered().map((r) => r.study_key) : null;
+      closeMenu(true);
+      startRun(b.dataset.run, keys);
+    }));
+  }
+
+  function toggleMenu() {
+    if (closeMenu(false)) return;
+    const menu = $("#rp-run-menu");
+    if (!menu || !S.overview) return;
+    S.scope = "filtered";
+    renderMenu();
+    menu.hidden = false;
+    $("#rp-run-btn").setAttribute("aria-expanded", "true");
   }
 
   // ---------------------------------------------------------------- run
-  const RUN_BTN_IDS = ["rp-gen", "rp-harm", "rp-repro", "rp-dossier"];
-
   /* POST JSON and surface the server's own error text (and the status, so a
      409 "already running" can attach to the run instead of failing) */
   async function postJSON(path, data) {
@@ -147,21 +252,22 @@
 
   function setRunning(on, title) {
     S.runActive = !!on;
-    const pill = $("#rp-status-pill");
-    if (pill) {
-      pill.className = "pill " + (on ? "accent" : "");
-      pill.textContent = on ? (title || "Running…") : "Idle";
+    const p = $("#rp-status-pill");
+    if (p) {
+      p.hidden = !on;
+      p.className = "pill accent";
+      p.textContent = title || "Running…";
     }
-    RUN_BTN_IDS.forEach((id) => {
-      const b = $("#" + id);
-      if (b) b.disabled = on || b.dataset.unavailable === "1";
+    ["#rp-run-btn", "#rp-rerun-btn"].forEach((sel) => {
+      const b = $(sel);
+      if (b) b.disabled = on;
     });
-    $$("[data-rerun]").forEach((b) => { b.disabled = on; });
+    if (on) closeMenu(false);
     const cancel = $("#rp-cancel");
     if (cancel) { cancel.hidden = !on; cancel.disabled = false; }
     if (on) {
-      const log = $("#rp-runlog");
-      if (log) log.hidden = false;
+      const box = $("#rp-runlog");
+      if (box) box.hidden = false;
       const t = $("#rp-runlog-title");
       if (t) t.textContent = title || "Run";
     }
@@ -203,50 +309,87 @@
     const t = $("#rp-runlog-title");
     if (s.running) {
       if (t && s.steps && s.steps.length > 1 && s.step)
-        t.textContent = `${KIND_LABEL[s.kind] || "Run"} - step ${(s.step_index || 0) + 1}/${s.steps.length}: ${s.step}`;
+        t.textContent = `${KIND_LABEL[s.kind] || "Run"} step ${(s.step_index || 0) + 1}/${s.steps.length}: ${s.step}`;
       return;
     }
     stopPolling();
     setRunning(false);
     const failed = s.ok === false;
     const warned = (s.warnings || []).length > 0;
-    const label = s.cancelled ? "Run cancelled" : (failed ? "Run failed"
+    const name = s.cancelled ? "Run cancelled" : (failed ? "Run failed"
       : (warned ? "Run complete (with warnings)" : "Run complete"));
-    if (t) t.textContent = label + (s.log_file ? ` - full log: ${s.log_file}` : "");
-    const pill = $("#rp-status-pill");
-    if (pill) {
-      pill.className = "pill " + (failed ? (s.cancelled ? "warn" : "danger") : (warned ? "warn" : "ok"));
-      pill.textContent = label;
-    }
+    if (t) { t.textContent = name; t.title = s.log_file ? `Full log: ${s.log_file}` : ""; }
     const sub = [s.error, ...(s.warnings || []), ...(s.notes || [])].filter(Boolean).join(" · ");
-    toast(label, failed && !s.cancelled ? "err" : "ok", sub || (s.kind ? String(s.kind) : ""));
+    toast(name, failed && !s.cancelled ? "err" : "ok", sub);
     try { await loadOverview(); } catch { /* keep the last view */ }
     if (S.study) openStudy(S.study, true);
   }
 
-  async function startRun(kind, onlyOverride) {
-    if (lockedNow()) return;
-    const onlyEl = $("#rp-only");
-    const only = onlyOverride !== undefined ? onlyOverride : (onlyEl ? onlyEl.value.trim() : "");
-    if (!only && kind !== "generate" && kind !== "study") {
-      const what = {
-        harmonizers: "every harmonizer and rewrite harmonization_mapping.xlsx",
-        reproducers: "every reproducer (can take hours) and rewrite reproduction_summary.xlsx",
-        dossier: "the reproduction dossier for every study",
-      }[kind];
-      if (what && !window.confirm(`Run ${what}?`)) return;
+  /* what the confirmation says: what runs, on how much, roughly how long */
+  function confirmText(kind, plan, keys) {
+    const n = plan.n_studies;
+    const one = n === 1 ? plan.studies[0] : "";
+    const who = one || plural(n, "study", "studies");
+    const what = {
+      reproducers: `Runs the reproduction script of ${who} and rewrites the reproduction summary for ${n === 1 ? "it" : "them"}.`,
+      harmonizers: `Runs the harmonizer of ${who}: the harmonised data and the variable mapping are rewritten.`,
+      dossier: `Rebuilds the stored result tables of ${who} and checks them.`,
+      generate: `Writes a new reproduction script for ${who}. Existing scripts are not touched.`,
+      study: `Runs the reproduction script of ${who}, then rebuilds ${n === 1 ? "its" : "their"} stored results.`,
+    }[kind];
+    let time;
+    if (plan.seconds !== null && plan.seconds !== undefined) {
+      time = `The last recorded run times add up to about ${fmtDuration(plan.seconds)}` +
+        (plan.n_timed < n ? ` (${plan.n_timed} of ${n} have a recorded time).` : ".") +
+        (kind === "study" ? " Rebuilding the results comes on top." : "");
+    } else if (kind === "generate") {
+      time = "This takes a few seconds.";
+    } else {
+      time = "No run time is recorded for this step" +
+        (n > 20 ? "; with this many studies it can take a long time." : ".");
     }
+    const lines = [what, time, "You can cancel while it runs."];
+    if (keys && plan.extra.length)
+      lines.push(`Also included, because their names contain a selected one: ${plan.extra.join(", ")}.`);
+    if (keys && plan.skipped.length)
+      lines.push(`${plural(plan.skipped.length, "selected study has", "selected studies have")} nothing to run and will be skipped.`);
+    return lines.join("\n\n");
+  }
+
+  async function startRun(kind, keys) {
+    if (S.runActive || S.planning || lockedNow()) return;
+    S.planning = true;
     try {
-      await postJSON("api/repro/run", { kind, only });
+      const plan = await postJSON("api/repro/run/plan", keys ? { kind, keys } : { kind });
+      if (!plan.n_studies) {
+        toast("Nothing to run", "ok", "No study in this selection has a script for this step.");
+        return;
+      }
+      const ok = await window.CS.confirmDialog(
+        { reproducers: "Run reproducers?", harmonizers: "Run harmonizers?",
+          dossier: "Update study details?", generate: "Create missing scripts?",
+          study: "Re-run this study?" }[kind],
+        confirmText(kind, plan, keys), "Run");
+      if (!ok) return;
+      const payload = { kind };
+      if (kind === "study") payload.only = keys[0];
+      else if (keys) payload.keys = keys.filter((k) => !plan.skipped.includes(k));
+      try {
+        await postJSON("api/repro/run", payload);
+      } catch (e) {
+        toast("Could not start the run", "err", String(e.message || e));
+        if (e.status === 409) { setRunning(true, "Running…"); startPolling(); }
+        return;
+      }
+      setRunning(true, KIND_LABEL[kind] || "Running…");
+      const body = $("#rp-runlog-body");
+      if (body) body.textContent = "starting…";
+      startPolling();
     } catch (e) {
-      toast("Could not start the run", "err", String(e.message || e));
-      if (e.status === 409) { setRunning(true, "Running…"); startPolling(); }
-      return;
+      toast("Could not prepare the run", "err", String(e.message || e));
+    } finally {
+      S.planning = false;
     }
-    setRunning(true, KIND_LABEL[kind] || "Running…");
-    const body = $("#rp-runlog-body");
-    if (body) body.textContent = "starting…";
-    startPolling();
   }
 
   async function cancelRun() {
@@ -254,129 +397,114 @@
     if (b) b.disabled = true;
     try {
       await postJSON("api/repro/run/cancel", {});
-      toast("Cancelling the run…", "ok", "the running step and its child processes are killed");
+      toast("Cancelling the run…", "ok", "the running step is being stopped");
     } catch (e) {
       if (b) b.disabled = false;
       toast("Could not cancel", "err", String(e.message || e));
     }
   }
 
-  // ---------------------------------------------------------------- overview
-  function renderKpis() {
-    const c = (S.overview && S.overview.counts) || {};
-    const dj = (S.overview && S.overview.dossier) || {};
-    const v = dj.validation || {};
-    const kpis = [
-      ["Studies", c.studies, "in the reproduction campaign"],
-      ["Dossiers", c.dossiers, "per-study dossier JSON"],
-      ["Reproduced", c.reproduced, "every checked contrast"],
-      ["Partial", c.partial, "some contrasts failed"],
-      ["Not reproduced", c.not_reproduced, "data present, checks failed"],
-      ["Not reproducible", c.not_reproducible, "no participant data"],
-      ["Durable logs", c.logs, "Results/repro_logs/"],
-      ["Validator", v.n_problems, (v.n_error || 0) + " error · " + (v.n_warning || 0) + " warning"],
-    ];
-    const host = $("#rp-kpis");
-    if (!host) return;
-    host.innerHTML = kpis.map(([k, val, s]) =>
-      `<div class="kpi"><div class="k">${esc(k)}</div><div class="v">${esc(fmtInt(val))}</div>` +
-      `<div class="s">${esc(s)}</div></div>`).join("");
-  }
-
-  function renderFilters() {
-    const c = (S.overview && S.overview.counts) || {};
-    const n = (f) => f === "all" ? (c.studies || 0) : (c[f] || 0);
-    const host = $("#rp-filters");
-    if (!host) return;
-    host.innerHTML = FILTERS.map((f) =>
-      `<button class="chip${S.filter === f ? " active" : ""}" data-rfilter="${f}">` +
-      `${esc(f === "all" ? "All" : statusMeta(f).label)} <span class="cnt">${n(f)}</span></button>`).join("");
-    $$("#rp-filters .chip").forEach((b) => b.addEventListener("click", () => {
-      S.filter = b.dataset.rfilter;
-      renderFilters();
-      renderTable();
+  // ---------------------------------------------------------------- list
+  function renderStatusBar() {
+    const host = $("#rp-statusbar");
+    if (!host || !S.overview) return;
+    const c = S.overview.counts || {};
+    const seg = ORDER.filter((s) => c[s]).map((s) =>
+      `<button type="button" class="rp-seg ${s}" data-rfilter="${s}" style="flex-grow:${c[s]}" ` +
+      `title="${esc(label(s))}: ${c[s]}" tabindex="-1" aria-hidden="true"></button>`).join("");
+    const chip = (f, text, n, dot) =>
+      `<button type="button" class="chip${S.filter === f ? " active" : ""}" data-rfilter="${f}" ` +
+      `aria-pressed="${S.filter === f}">${dot ? `<i class="rp-dot ${dot}"></i>` : ""}${esc(text)} ` +
+      `<span class="cnt">${n}</span></button>`;
+    host.innerHTML =
+      `<div class="rp-bar">${seg}</div>` +
+      `<div class="filters rp-legend">` + chip("all", "All studies", c.studies || 0) +
+      ORDER.map((s) => chip(s, label(s), c[s] || 0, s)).join("") +
+      `<span class="rp-legend-sep"></span>` +
+      chip("review", "⚑ Needs review", c.needs_review || 0) +
+      info(ORDER.map((s) => `${label(s)}: ${MEANING[s]}`).join("\n") +
+        "\nNeeds review: the automatic check and the written report disagree.") +
+      `</div>`;
+    $$("[data-rfilter]", host).forEach((b) => b.addEventListener("click", () => {
+      S.filter = b.dataset.rfilter === S.filter ? "all" : b.dataset.rfilter;
+      renderStatusBar();
+      renderList();
     }));
   }
+
+  const SORTS = {
+    name: () => 0,
+    status: (a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status),
+    results: (a, b) => (b.n_contrasts_dossier || 0) - (a.n_contrasts_dossier || 0),
+    open: (a, b) => (b.n_gaps_dossier || 0) - (a.n_gaps_dossier || 0),
+    run: (a, b) => String(b.last_run || "").localeCompare(String(a.last_run || "")),
+  };
 
   function filtered() {
     const rows = (S.overview && S.overview.studies) || [];
     const q = S.q.toLowerCase();
     return rows.filter((r) => {
-      if (S.filter !== "all" && r.status !== S.filter) return false;
-      if (q && !String(r.study_key).toLowerCase().includes(q)) return false;
-      return true;
-    });
+      if (S.filter === "review") { if (!r.needs_review) return false; }
+      else if (S.filter !== "all" && r.status !== S.filter) return false;
+      return !q || String(r.study_key).toLowerCase().includes(q);
+    }).sort((a, b) => (SORTS[S.sort] || SORTS.name)(a, b)
+      || String(a.study_key).localeCompare(String(b.study_key)));
   }
 
-  function sortRows(rows) {
-    const k = S.sortKey, dir = S.sortDir;
-    return rows.slice().sort((a, b) => {
-      let x = a[k], y = b[k];
-      if (typeof x === "boolean" || typeof y === "boolean") { x = x ? 1 : 0; y = y ? 1 : 0; }
-      if (x === null || x === undefined) x = "";
-      if (y === null || y === undefined) y = "";
-      if (typeof x === "number" && typeof y === "number") return (x - y) * dir;
-      return String(x).toLowerCase().localeCompare(String(y).toLowerCase()) * dir
-             || String(a.study_key).localeCompare(String(b.study_key));
-    });
+  function itemSub(r) {
+    const n = r.n_contrasts_dossier || 0;
+    const tally = [["n_reproduced_dossier", "reproduced"], ["n_partial", "partial"],
+                   ["n_not_reproduced", "not reproduced"], ["n_reported_only", "reported only"]]
+      .filter(([f]) => r[f]).map(([f, word]) => `${r[f]} ${word}`).join(", ");
+    const parts = [n ? plural(n, "result") + (tally ? `: ${tally}` : "") : "no coded result"];
+    if (r.n_gaps_dossier) parts.push(plural(r.n_gaps_dossier, "open item"));
+    parts.push(plural(r.n_files || 0, "file"));
+    return parts.join(" · ");
   }
 
-  function fileCounts(r) {
-    const seg = (n, cls, t) =>
-      `<span class="rp-fc ${cls}" title="${esc(t)}">${esc(fmtInt(n))}</span>`;
-    return `<span class="rp-fcs">${seg(r.n_files_raw, "raw", "raw data files")}` +
-      `${seg(r.n_files_scripts, "scr", "scripts (harmonizer / reproduction / prepare)")}` +
-      `${seg(r.n_files_products, "prd", "derived products + sidecars")}</span>`;
-  }
-
-  function renderTable() {
-    const rows = sortRows(filtered());
+  function renderList() {
     const host = $("#rp-table");
-    if (!host) return;
-    const th = (key, label, num) =>
-      `<th class="rp-sort${num ? " num" : ""}" data-sort="${key}" ` +
-      `title="Sort by ${esc(label)}">${esc(label)}${S.sortKey === key ? (S.sortDir > 0 ? " \u25b4" : " \u25be") : ""}</th>`;
-    const body = rows.map((r) => {
-      const st = statusPill(r.status);
-      const sel = r.study_key === S.study ? " class=\"sel\"" : "";
-      const log = r.log_present
-        ? `<span class="rp-flag on" title="durable run log present">✓</span>`
-        : `<span class="rp-flag" title="no durable run log">–</span>`;
-      return `<tr data-key="${esc(r.study_key)}"${sel}>` +
-        `<td class="rp-key">${esc(r.study_key)}${fwChip(r.fully_within)}</td>` +
-        `<td>${st}${r.dossier_present ? "" : ` <span class="rp-muted" title="no dossier JSON — a v0 is synthesized on demand">no dossier</span>`}</td>` +
-        `<td class="rp-files">${fileCounts(r)}</td>` +
-        `<td class="num">${esc(fmtInt(r.n_contrasts_dossier))}</td>` +
-        `<td class="num">${esc(fmtInt(r.n_reproduced_dossier))}</td>` +
-        `<td class="num">${esc(fmtInt(r.n_gaps_dossier))}</td>` +
-        `<td class="rp-log">${log}</td>` +
-        `<td class="rp-when">${esc(fmtStamp(r.last_run))}</td>` +
-        `</tr>`;
-    }).join("");
-    host.innerHTML =
-      `<table class="an-table rp-table"><thead><tr>` +
-      th("study_key", "Study") +
-      th("status", "Reproduction") +
-      `<th title="raw / scripts / products">Files <span class="rp-fcs"><span class="rp-fc raw">R</span><span class="rp-fc scr">S</span><span class="rp-fc prd">P</span></span></th>` +
-      th("n_contrasts_dossier", "k", true) +
-      th("n_reproduced_dossier", "Repro.", true) +
-      th("n_gaps_dossier", "Gaps", true) +
-      `<th title="durable run log present">Log</th>` +
-      th("last_run", "Last run") +
-      `</tr></thead><tbody>${body}</tbody></table>`;
-    $$("#rp-table th.rp-sort").forEach((h) => h.addEventListener("click", () => {
-      const k = h.dataset.sort;
-      if (S.sortKey === k) S.sortDir = -S.sortDir;
-      else { S.sortKey = k; S.sortDir = 1; }
-      renderTable();
-    }));
-    $$("#rp-table tbody tr").forEach((tr) => tr.addEventListener("click", () => {
-      openStudy(tr.dataset.key);
-    }));
+    if (!host || !S.overview) return;
+    const rows = filtered();
+    const top = host.scrollTop;
+    host.innerHTML = rows.map((r) =>
+      `<button type="button" class="rp-item${r.study_key === S.study ? " sel" : ""}" ` +
+      `data-key="${esc(r.study_key)}" aria-current="${r.study_key === S.study}">` +
+      `<span class="rp-item-top"><span class="rp-item-key">${esc(r.study_key)}</span>${pill(r.status)}</span>` +
+      `<span class="rp-item-sub">${r.needs_review ? `<span class="rp-item-flag" title="${esc(r.review_note)}">⚑ Needs review</span> · ` : ""}` +
+      `${esc(itemSub(r))}</span></button>`).join("")
+      || `<div class="rp-none">No study matches.</div>`;
+    host.scrollTop = top;
+    $$(".rp-item", host).forEach((b) => b.addEventListener("click", () => openStudy(b.dataset.key)));
     const note = $("#rp-note");
-    if (note) note.textContent = `${rows.length} of ${((S.overview && S.overview.studies) || []).length} studies` +
-      (S.filter !== "all" ? ` · filter: ${statusMeta(S.filter).label}` : "") +
-      ` · click a row for its reproduction dossier`;
+    if (note) note.textContent = `${rows.length} of ${S.overview.studies.length} studies`;
+    paintNav();
+  }
+
+  function markSelected(scroll) {
+    $$("#rp-table .rp-item").forEach((b) => {
+      const on = b.dataset.key === S.study;
+      b.classList.toggle("sel", on);
+      b.setAttribute("aria-current", String(on));
+      if (on && scroll) b.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function paintNav() {
+    const rows = filtered();
+    const i = rows.findIndex((r) => r.study_key === S.study);
+    const prev = $("#rp-prev"), next = $("#rp-next"), pos = $("#rp-pos");
+    if (prev) prev.disabled = i === 0 || !rows.length;
+    if (next) next.disabled = i === rows.length - 1 || !rows.length;
+    if (pos) pos.textContent = i >= 0 ? `${i + 1} of ${rows.length}` : "not in list";
+  }
+
+  function step(delta) {
+    const rows = filtered();
+    if (!rows.length) return;
+    const i = rows.findIndex((r) => r.study_key === S.study);
+    const j = i < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, i + delta));
+    if (rows[j].study_key !== S.study) openStudy(rows[j].study_key);
   }
 
   // ---------------------------------------------------------------- detail
@@ -386,522 +514,358 @@
     const body = $("#rp-detail-body");
     if (!empty || !body) return;
     if (!d) { empty.hidden = false; body.hidden = true; return; }
+    closeTip(false);
     empty.hidden = true;
     body.hidden = false;
 
-    const st = (d.staleness || {});
-    const val = (d.validation || {});
-    const valRows = d.validation_rows || [];
+    const v = d.verdict || {};
+    const st = d.staleness || {};
+    const nWarn = (d.validation_rows || []).length;
     const head =
-      `<div class="rp-detail-head">` +
-      `<div class="rp-detail-title"><h2>${esc(d.study_key)}</h2>${fwChip(d.fully_within)}` +
-      `${staleChip(st.stale, "dossier generated " + (st.generated_at || "?") + " but " + (st.newest_source || "a dataset file") + " changed " + (st.newest_source_mtime || ""))}` +
+      `<div class="rp-dhead">` +
+      `<div class="rp-nav"><button type="button" class="btn icon" id="rp-prev" title="Previous study in the list" aria-label="Previous study">‹</button>` +
+      `<span id="rp-pos" class="rp-muted"></span>` +
+      `<button type="button" class="btn icon" id="rp-next" title="Next study in the list" aria-label="Next study">›</button></div>` +
+      `<span class="grow"></span>` +
+      `<button type="button" class="btn" id="rp-open-paper"${d.has_paper ? "" : " disabled"}>Open paper</button>` +
+      `<button type="button" class="btn" id="rp-open-coding"${d.has_coding ? "" : " disabled"}>Open coding</button>` +
+      `<button type="button" class="btn" id="rp-rerun-btn"${S.runActive ? " disabled" : ""}>Re-run study…</button>` +
       `</div>` +
-      `<div class="rp-detail-pills">${statusPill(d.status)}` +
-      `<span class="pill" title="machine status from the reproducer">machine: ${esc(d.machine_status || "–")}</span>` +
-      `<span class="pill" title="documented status parsed from the report">documented: ${esc(d.documented_status || "–")}</span>` +
-      (d.synthesized ? `<span class="pill warn" title="${esc(d.note || "")}">synthesized v0</span>` : "") +
-      (val.n_problems ? `<span class="pill danger" title="validate_repro_dossier rows for this study">validation: ${val.n_problems}</span>`
-                      : `<span class="pill ok" title="validate_repro_dossier has no problems">validation ✓</span>`) +
-      `<span class="pill">generated ${esc(fmtStamp(d.generated_at))}</span>` +
-      `</div></div>`;
-
-    const tabs =
-      `<div class="an-tabbar">` +
-      `<div class="seg" id="rp-dtabs">` +
-      DTABS.map(([t, label]) =>
-        `<button class="${S.dtab === t ? "active" : ""}" data-rdtab="${t}">${esc(label)}` +
-        (t === "results" ? ` <span class="cnt">${(d.results || []).length}</span>` : "") +
-        (t === "files" ? ` <span class="cnt">${(S.files || d.file_inventory || []).length}</span>` : "") +
-        `</button>`).join("") +
-      `</div><span class="grow"></span>` +
-      `<button class="btn ghost" id="rp-rerun-btn" data-rerun="1"${S.runActive ? " disabled" : ""} ` +
-      `title="Re-run this study's reproducer and rebuild its dossier">Re-run study</button>` +
-      `<button class="btn ghost" id="rp-report-btn"${d.report_available ? "" : " disabled"}>` +
-      `Report${d.report_available ? " ▸" : " — none"}</button>` +
+      `<div class="rp-dtitle"><h2>${esc(d.study_key)}</h2>` +
+      (d.fully_within ? `<span class="pill">No control group</span>${info("Single-group design: everyone got the intervention. Left out of the pooled analysis by default.")}` : "") +
+      (st.stale ? `<span class="pill warn">Out of date</span>${info("A data file of this study changed after its stored results were built. Re-run the study to refresh them.")}` : "") +
+      (nWarn ? `<span class="pill warn">${esc(plural(nWarn, "consistency warning"))}</span>` : "") +
       `</div>`;
 
-    let panel;
-    if (S.dtab === "results") panel = resultsPanel(d);
-    else if (S.dtab === "files") panel = filesPanel(d);
-    else if (S.dtab === "exclusions") panel = exclusionsPanel(d);
-    else if (S.dtab === "run") panel = runPanel(d);
-    else panel = notesPanel(d);
+    const long = String(v.why || "").length > 280;
+    const source = (v.from === "report" ? "Verdict of the written reproduction report."
+      : v.from === "check" ? "Verdict of the automatic check." : "No verdict is on record.") +
+      (v.machine ? `\nAutomatic check: ${label(v.machine)}.` : "") +
+      (v.documented ? `\nWritten report: ${label(v.documented)}.` : "");
+    const verdict =
+      `<div class="rp-verdictbox ${v.status || ""}">` +
+      `<div class="rp-verdict-line">${pill(v.status)}${v.needs_review ? reviewFlag(v.review_note) : ""}${info(source)}</div>` +
+      `<p class="rp-why${long && !S.whyOpen ? " clamp" : ""}"><b>Why:</b> ${esc(v.why || "")}</p>` +
+      (long ? `<button type="button" class="rp-more" id="rp-why-more">${S.whyOpen ? "Show less" : "Show more"}</button>` : "") +
+      (v.needs_review ? `<p class="rp-reviewnote">${esc(v.review_note)}</p>` : "") +
+      `</div>`;
 
-    const drawer =
-      `<div class="rp-drawer" id="rp-drawer"${S.reportOpen ? "" : " hidden"}>` +
-      `<div class="rp-drawer-backdrop" data-rpclose="1"></div>` +
-      `<div class="rp-drawer-panel">` +
-      `<div class="rp-drawer-head"><span>Reproduction report — <span class="mono">${esc(d.study_key)}</span></span>` +
-      `<span class="grow"></span>` +
-      `<span class="rp-muted mono">${esc(d.report_path || "")}</span>` +
-      `<button class="btn ghost icon" data-rpclose="1" title="Close">✕</button></div>` +
-      `<div class="rp-drawer-body md">${renderMarkdown(d.report_markdown || "")}</div>` +
-      `</div></div>`;
+    const n = (d.counts || {}).total || 0;
+    const tabs =
+      `<div class="an-tabbar"><div class="seg" id="rp-dtabs">` +
+      DTABS.map(([t, name]) =>
+        `<button type="button" class="${S.dtab === t ? "active" : ""}" data-rdtab="${t}">${esc(name)}` +
+        (t === "results" ? ` <span class="cnt">${n}</span>` : "") + `</button>`).join("") +
+      `</div><span class="grow"></span>` +
+      (S.dtab === "results" && d.report_available
+        ? `<button type="button" class="btn ghost" id="rp-report-btn">Written report ↓</button>` : "") +
+      `</div>`;
 
-    body.innerHTML = head + `<div class="an-card rp-detail-card">${tabs}${panel}</div>` + drawer;
-    $$("#rp-dtabs button").forEach((b) => b.addEventListener("click", () => {
-      S.dtab = b.dataset.rdtab;
-      renderDetail();
-    }));
-    const rb = $("#rp-report-btn");
-    if (rb) rb.addEventListener("click", () => { S.reportOpen = true; renderDetail(); });
-    $$("[data-rpclose]").forEach((el) => el.addEventListener("click", () => {
-      S.reportOpen = false; renderDetail();
-    }));
+    const panel = S.dtab === "data" ? dataPanel(d)
+      : S.dtab === "log" ? logPanel(d) : resultsPanel(d);
+    body.innerHTML = head + verdict + `<div class="an-card rp-detail-card">${tabs}${panel}</div>`;
     wireDetail();
+    // "Show more" only where the three-line clamp really hides something
+    const why = $(".rp-why", body), more = $("#rp-why-more");
+    if (why && more && !S.whyOpen && why.scrollHeight <= why.clientHeight + 2) more.hidden = true;
+    decorateReport(d);
+    paintNav();
     paintLock();
   }
 
-  function rowMeta(r) {
-    const chips = [];
-    if (r.study_id) chips.push(`<span class="rp-tag">${esc(r.study_id)}</span>`);
-    if (r.dv_domain) chips.push(`<span class="rp-tag dom">${esc(r.dv_domain)}</span>`);
-    if (r.contrast_type !== null && r.contrast_type !== undefined && r.contrast_type !== "")
-      chips.push(`<span class="rp-tag">ct ${esc(r.contrast_type)}</span>`);
-    if (Number(r.eligible_primary) === 1) chips.push(`<span class="rp-tag elig">primary</span>`);
-    return chips.join("");
-  }
-
-  function renderOriginal(r) {
-    if (r.original_value === null || r.original_value === undefined) {
-      return `<span class="rp-muted">no coded original</span>`;
-    }
-    let ci = "";
-    if (r.original_ci_low != null && r.original_ci_high != null)
-      ci = `<div class="rp-muted">95% CI [${fmtNum(r.original_ci_low)}, ${fmtNum(r.original_ci_high)}]</div>`;
-    const p = (r.original_p != null) ? `<div class="rp-muted">p = ${fmtNum(r.original_p)}</div>` : "";
+  function originalCell(r) {
+    if (r.original_value === null || r.original_value === undefined)
+      return `<span class="rp-muted">not coded</span>`;
+    const metric = METRICS[r.original_metric] || r.original_metric || "";
+    const ci = (r.original_ci_low != null && r.original_ci_high != null)
+      ? `<div class="rp-muted">95% CI ${fmtNum(r.original_ci_low, 3)} to ${fmtNum(r.original_ci_high, 3)}</div>` : "";
+    const p = r.original_p != null ? `<div class="rp-muted">p = ${fmtNum(r.original_p)}</div>` : "";
     const n = (r.original_n1 != null || r.original_n2 != null)
       ? `<div class="rp-muted">n ${fmtInt(r.original_n1)} / ${fmtInt(r.original_n2)}</div>` : "";
     const loc = r.source_location
-      ? `<div class="rp-src">${esc(r.source_location)}</div>`
-      : `<div class="rp-src rp-missing">source location missing</div>`;
-    const quote = r.source_quote
-      ? `<div class="rp-quote">“${esc(r.source_quote)}”</div>` : "";
-    return `<div class="rp-val">${fmtNum(r.original_value)} ` +
-      `<span class="rp-metric-tag">${esc(r.original_metric || "")}</span></div>` +
-      ci + p + n + loc + quote;
+      ? `<div class="rp-src">${esc(shorten(r.source_location, 40))}</div>`
+      : (r.extra ? "" : `<div class="rp-src rp-missing">place in paper missing</div>`);
+    return `<div class="rp-val">${fmtNum(r.original_value)} <span class="rp-metric-tag">${esc(metric)}</span></div>` +
+      ci + p + n + loc;
   }
 
-  function renderReproduced(r) {
+  function recomputedCell(r) {
     const v = r.reproduced_value;
     const est = r.reproduced_estimand || r.reproduced_metric || "";
-    const main = (v === null || v === undefined)
-      ? `<div class="rp-muted">not reproduced numerically</div>`
-      : `<div class="rp-val">${fmtNum(v)}</div>`;
-    const estChip = est ? `<div class="rp-est">${esc(estLabel(est))}</div>` : "";
-    const n = r.reproduced_n_used != null
-      ? `<div class="rp-muted">n used ${fmtInt(r.reproduced_n_used)}</div>` : "";
-    const dr = r.domain_recalc_d != null
-      ? `<div class="rp-domrecalc" title="${esc(r.domain_recalc_metric || "domain-level mean difference, not the coded effect")}">` +
-        `domain mean-diff ${fmtNum(r.domain_recalc_d)}` +
-        (r.domain_recalc_n != null ? ` (n ${fmtInt(r.domain_recalc_n)})` : "") + `</div>`
-      : "";
-    return main + estChip + n + dr;
+    let main;
+    if (v !== null && v !== undefined && v !== "") main = `<div class="rp-val">${fmtNum(v)}</div>`;
+    else if (r.reproduced_text) main = `<div>${esc(shorten(r.reproduced_text, 60))}</div>`;
+    else main = `<span class="rp-muted">not recomputed</span>`;
+    const estChip = est ? `<div class="rp-muted">${esc(estLabel(est))}</div>` : "";
+    const n = r.reproduced_n_used != null ? `<div class="rp-muted">n ${fmtInt(r.reproduced_n_used)}</div>` : "";
+    const dom = r.domain_recalc_d != null
+      ? `<div class="rp-domrecalc">outcome-group gap ${fmtNum(r.domain_recalc_d)}` +
+        ` <span title="Mean(true) − mean(false) for the whole outcome group. Not the coded effect.">(not the coded effect)</span></div>` : "";
+    return main + estChip + n + dom;
   }
 
-  function renderDelta(r, gaps) {
-    if (r.delta_abs === null || r.delta_abs === undefined) {
-      if ((gaps || []).includes("different_estimand_not_differenced"))
-        return `<span class="rp-muted" title="the reproduced value is a different estimand and is not differenced against the coded effect">not differenced</span>`;
+  function deltaCell(r) {
+    if (r.delta_abs === null || r.delta_abs === undefined || r.delta_abs === "")
       return `<span class="rp-muted">–</span>`;
-    }
-    const rel = (r.delta_rel === null || r.delta_rel === undefined) ? ""
+    const rel = (r.delta_rel === null || r.delta_rel === undefined || r.delta_rel === "") ? ""
       : `<div class="rp-muted">${(r.delta_rel * 100).toFixed(1)}%</div>`;
-    const cls = Math.abs(r.delta_abs) < 1e-9 ? "rp-zero"
-      : (r.delta_abs > 0 ? "rp-pos" : "rp-neg");
-    return `<span class="${cls}">${signNum(r.delta_abs)}</span>${rel}`;
+    return `<span class="rp-delta-val">${signNum(r.delta_abs)}</span>${rel}`;
   }
 
-  function renderWoe(r) {
-    const est = String(r.without_exclusions_estimand || "");
-    const on = r.woe_d_on, off = r.woe_d_off;
-    if (on == null && off == null) {
-      return `<div class="rp-muted">${esc(est || "not computed")}</div>`;
-    }
-    const nOn = `${fmtInt(r.woe_n_treat_on)}/${fmtInt(r.woe_n_control_on)}`;
-    const nOff = `${fmtInt(r.woe_n_treat_off)}/${fmtInt(r.woe_n_control_off)}`;
-    return `<div class="rp-est">${esc(estLabel(est))}</div>` +
-      `<div class="rp-line"><span class="rp-k">ON</span> ${fmtNum(on)} ` +
-      `<span class="rp-arrow">→</span> <span class="rp-k">OFF</span> ${fmtNum(off)}</div>` +
-      `<div class="rp-line">Δ ${signNum(r.woe_delta)} ` +
-      `<span class="rp-muted">n ${nOn} → ${nOff}</span></div>`;
+  const hasWoe = (r) => r.woe_d_on != null || r.woe_d_off != null;
+  function woeCell(r) {
+    if (!hasWoe(r)) return `<span class="rp-muted">not computed</span>`;
+    return `<div class="rp-line">${fmtNum(r.woe_d_on)} <span class="rp-muted">with</span></div>` +
+      `<div class="rp-line">${fmtNum(r.woe_d_off)} <span class="rp-muted">without</span></div>`;
   }
 
-  function renderVerdict(r) {
-    if (r.verdict_override) {
-      return `<div>${verdictPill(r.verdict_override)} <span class="rp-coder">coder</span></div>` +
-        `<div class="rp-muted">machine: ${esc(r.verdict || "–")}</div>` +
-        (r.verdict_override_reason ? `<div class="rp-muted">${esc(r.verdict_override_reason)}</div>` : "");
-    }
-    return verdictPill(r.verdict) +
-      (r.verdict_basis ? `<div class="rp-muted">${esc(r.verdict_basis)}</div>` : "");
-  }
-
-  function renderHow(r, how, ex) {
-    const est = how.estimator || r.reproduced_estimand || r.reproduced_metric || "";
-    const rules = ex.rules || [];
-    let excl;
-    if (!rules.length) {
-      excl = `<div class="rp-muted">${esc(ex.note || "no exclusion rules")}</div>`;
-    } else {
-      const applied = rules.filter((x) => x.gates_this_domain);
-      excl = applied.map((x) => `<code class="rp-code">${esc(x.flag)}${esc(x.keep || "")}</code>`).join(" ") +
-        `<div class="rp-muted">${applied.length}/${rules.length} rules gate this domain</div>`;
-    }
-    const src = how.reproduced
-      ? `<div class="rp-muted" title="${esc(how.reproduced)}">src: ${esc(shorten(how.reproduced, 46))}</div>` : "";
-    return `<div class="rp-est">${esc(estLabel(est))}</div>` + excl + src;
+  function verdictCell(r) {
+    return pill(r.plain) +
+      (r.verdict_override ? ` <span class="rp-coder">corrected</span>` : "") +
+      (r.plain_note ? `<div class="rp-muted">${esc(r.plain_note)}</div>` : "") +
+      (r.verdict_override_reason ? `<div class="rp-muted">${esc(r.verdict_override_reason)}</div>` : "");
   }
 
   function resultsPanel(d) {
     const rows = d.results || [];
+    const coded = rows.filter((r) => !r.extra);
+    const extra = rows.filter((r) => r.extra);
+    const counts = d.counts || {};
     const q = S.varq.toLowerCase();
-    const shown = rows.filter((r) => !q ||
-      String(r.dv_name).toLowerCase().includes(q) ||
-      String(r.dv_domain).toLowerCase().includes(q) ||
-      String(r.verdict).toLowerCase().includes(q) ||
-      String(r.contrast_id).toLowerCase().includes(q));
-    const body = shown.map((r, i) => {
+    const shown = coded.filter((r) => !q || [r.dv_name, r.dv_domain, r.comparison_label, label(r.plain)]
+      .some((x) => String(x || "").toLowerCase().includes(q)));
+    const woe = coded.some(hasWoe);
+    const cols = woe ? 7 : 6;
+    const body = shown.map((r) => {
       const gaps = jparse(r.gaps_json, []);
-      const how = jparse(r.how, {});
-      const ex = jparse(r.exclusions_applied_json, {});
       const cid = String(r.contrast_id || "");
-      const idx = rows.indexOf(r);
       const open = !!S.expanded[cid];
-      const gapBadge = gaps.length
-        ? `<span class="rp-gapcount" title="${esc(gaps.join(", "))}">${gaps.length} gap${gaps.length > 1 ? "s" : ""}</span>` : "";
-      return `<tr class="rp-res${open ? " open" : ""}" data-idx="${idx}" data-cid="${esc(cid)}">` +
-        `<td class="rp-contrast"><div class="rp-dvname">${esc(r.dv_name || "(orphan reproduced row)")}</div>` +
-        `<div class="rp-meta">${rowMeta(r)}${gapBadge}</div></td>` +
-        `<td class="rp-metric mono">${esc(r.original_metric || "–")}</td>` +
-        `<td class="rp-orig">${renderOriginal(r)}</td>` +
-        `<td class="rp-repro">${renderReproduced(r)}</td>` +
-        `<td class="rp-delta">${renderDelta(r, gaps)}</td>` +
-        `<td class="rp-woe">${renderWoe(r)}</td>` +
-        `<td class="rp-verdict">${renderVerdict(r)}</td>` +
-        `<td class="rp-how">${renderHow(r, how, ex)}</td>` +
-        `<td class="rp-caret">${open ? "▾" : "▸"}</td>` +
+      const domain = String(r.dv_domain || "").replace(/;/g, ", ");
+      return `<tr class="rp-res${open ? " open" : ""}" data-cid="${esc(cid)}">` +
+        `<td class="rp-contrast"><button type="button" class="rp-toggle" aria-expanded="${open}">` +
+        `<span class="rp-caret">${open ? "▾" : "▸"}</span><span class="rp-dvname">${esc(r.dv_name || "(unnamed result)")}</span></button>` +
+        (r.comparison_label ? `<div class="rp-muted rp-cmp" title="${esc(r.comparison_label)}">${esc(shorten(r.comparison_label, 90))}</div>` : "") +
+        `<div class="rp-meta">${domain ? `<span class="rp-tag">${esc(domain)}</span>` : ""}` +
+        (gaps.length ? `<span class="rp-gapcount" title="${esc(gaps.map((g) => GAPS[g] || g).join("\n"))}">${esc(plural(gaps.length, "open item"))}</span>` : "") +
+        `</div></td>` +
+        `<td>${originalCell(r)}</td>` +
+        `<td>${recomputedCell(r)}</td>` +
+        `<td>${deltaCell(r)}</td>` +
+        (woe ? `<td>${woeCell(r)}</td>` : "") +
+        `<td>${verdictCell(r)}</td>` +
         `</tr>` +
-        `<tr class="rp-exp"${open ? "" : " hidden"}><td colspan="9">${expandedRow(r, gaps, how, ex)}</td></tr>`;
+        (open ? `<tr class="rp-exp"><td colspan="${cols - 1}">${expandedRow(r, gaps, d)}</td></tr>` : "");
     }).join("");
+    const tally = ORDER.filter((s) => counts[s]).map((s) =>
+      `<span class="rp-tally"><i class="rp-dot ${s}"></i>${counts[s]} ${esc(label(s).toLowerCase())}</span>`).join("");
+    const table = coded.length
+      ? `<div class="an-tablewrap rp-reswrap"><table class="an-table rp-res-table"><thead><tr>` +
+        `<th>Result</th><th>Paper</th><th>Recomputed</th><th>Difference</th>` +
+        (woe ? `<th>Discrimination with / without exclusions</th>` : "") +
+        `<th>Verdict</th></tr></thead><tbody>` +
+        (body || `<tr><td colspan="${cols - 1}" class="rp-none">No result matches the filter.</td></tr>`) +
+        `</tbody></table></div>`
+      : `<p class="rp-none">No primary result is coded for this study.</p>`;
+    const extraHtml = extra.length
+      ? `<details class="rp-extra"><summary>${esc(plural(extra.length, "recomputed value"))} not matched to a coded result</summary>` +
+        `<div class="an-tablewrap"><table class="an-table"><thead><tr><th>Value</th><th>Recorded</th><th>Recomputed</th><th>Verdict</th></tr></thead><tbody>` +
+        extra.map((r) => `<tr><td>${esc(r.dv_name)}</td><td>${r.original_value != null ? fmtNum(r.original_value) : "–"}</td>` +
+          `<td>${r.reproduced_value != null ? fmtNum(r.reproduced_value) : esc(r.reproduced_text || "–")}</td>` +
+          `<td>${verdictCell(r)}</td></tr>`).join("") +
+        `</tbody></table></div></details>`
+      : "";
+    const report = d.report_available
+      ? `<section class="rp-report" id="rp-report" tabindex="-1"><h3 class="rp-h">Written report</h3>` +
+        `<div class="rp-md">${window.CS.markdown(String(d.report_markdown || "").replace(/<!--[\s\S]*?-->/g, ""))}</div></section>`
+      : `<p class="an-note">There is no written report for this study.</p>`;
+    const verdict = (d.verdict || {}).status;
+    const unchecked = coded.length && counts.reported_only === coded.length
+      && ["reproduced", "partial", "not_reproduced"].includes(verdict);
     return `<div class="an-panel">` +
-      `<div class="rp-mini-kpis">` +
-      `<span class="pill">contrasts ${fmtInt(rows.length)}</span>` +
-      `<span class="pill ok">reproduced ${fmtInt((d.index || {}).n_reproduced)}</span>` +
-      `<span class="pill danger">not reproduced ${fmtInt((d.index || {}).n_not_reproduced)}</span>` +
-      `<span class="pill warn">gaps ${fmtInt((d.index || {}).n_gap_rows)}</span>` +
-      `<input class="input rp-varsearch" id="rp-varsearch" placeholder="Filter contrasts…" value="${esc(S.varq)}">` +
-      `</div>` +
-      `<div class="an-tablewrap rp-reswrap"><table class="an-table rp-res-table"><thead><tr>` +
-      `<th>Contrast</th><th>Metric</th><th>Original (paper)</th><th>Reproduced</th>` +
-      `<th>Δ</th><th>W/o exclusions</th><th>Verdict</th><th>How</th><th></th>` +
-      `</tr></thead><tbody>${body || `<tr><td colspan="9" class="rp-none">No coded contrast for this study.</td></tr>`}</tbody>` +
-      `</table></div>` +
-      `<p class="an-note">Original = the coded paper statistic; Reproduced = the recomputed value with its own ` +
-      `estimand label; <b>domain mean-diff</b> is a domain-level mean(true)−mean(false) recalculation and is ` +
-      `NOT the coded effect; Δ is only shown when the two sides are the same estimand. ` +
-      `W/o exclusions is the intervention-vs-control d′ ON→OFF.</p>` +
-      `</div>`;
+      (unchecked ? `<p class="rp-hint">The verdict above does not come from this table: no coded result could be checked one by one.${d.report_available ? " The written report below has the comparisons." : ""}</p>` : "") +
+      (coded.length ? `<div class="rp-mini-kpis">${tally}` +
+        info("Paper: the value coded from the paper. Recomputed: the value from the study's data. A difference is only shown when both are on the same scale.") +
+        (coded.length > 8 ? `<input class="input rp-varsearch" id="rp-varsearch" placeholder="Filter results…" value="${esc(S.varq)}">` : "") +
+        `</div>` : "") +
+      table + extraHtml + report + `</div>`;
   }
 
-  function expandedRow(r, gaps, how, ex) {
+  function ruleScope(applies) {
+    const list = applies || [];
+    if (!list.length || list.includes("*")) return "all outcomes";
+    return list.map((p) => p.startsWith("domain:") ? `${p.slice(7)} outcomes` : p).join(", ");
+  }
+
+  function expandedRow(r, gaps, d) {
     const cid = String(r.contrast_id || "");
-    const rules = ex.rules || [];
-    const applied = rules.filter((x) => x.gates_this_domain);
-    const ruleLines = rules.length
-      ? applied.map((x) => `<li><code class="rp-code">${esc(x.flag)}${esc(x.keep || "")}</code> ` +
-          `applies_to ${esc((x.applies_to || []).join(", "))} ${x.gates_this_domain ? "" : "(not this domain)"}</li>`).join("")
-      : `<li class="rp-muted">${esc(ex.note || "no exclusion rules")}</li>`;
-    const gapChips = gaps.length
-      ? gaps.map((g) => `<span class="rp-gap">${esc(g)}</span>`).join(" ")
-      : `<span class="rp-muted">no gap recorded</span>`;
-    const locVal = esc(r.source_location || "");
-    const quoteVal = esc(r.source_quote || "");
-    const overrideOpts = VERDICT_OPTIONS.map((v) =>
-      `<option value="${esc(v)}"${String(r.verdict_override || "") === v ? " selected" : ""}>${esc(v || "— no override —")}</option>`).join("");
-    return `<div class="rp-expand">` +
-      `<div class="rp-expand-cols">` +
-      `<div class="rp-expand-col">` +
-      `<h4>Provenance</h4>` +
-      `<div class="rp-kv"><span>extraction</span><code>${esc(r.extraction_ref || "–")}</code></div>` +
-      `<div class="rp-kv"><span>reproduced source</span><code>${esc(r.reproduced_source || "–")}</code></div>` +
-      `<div class="rp-kv"><span>without-exclusions</span><code>${esc(how.without_exclusions || "–")}</code></div>` +
-      `<div class="rp-kv"><span>estimator</span><code>${esc(how.estimator || "–")}</code></div>` +
-      `<h4>Exclusion rules gating this contrast</h4><ul class="rp-rules">${ruleLines}</ul>` +
-      `<h4>Gaps / reasons</h4><div class="rp-gaps">${gapChips}</div>` +
-      `</div>` +
-      `<div class="rp-expand-col rp-edit">` +
-      `<h4>Coder edits <span class="rp-coder-note">(written to the per-study results CSV, audited)</span></h4>` +
-      `<label class="rp-fld"><span>Source location</span>` +
-      `<input class="input" data-ef="source_location" value="${locVal}" placeholder="e.g. Table 2, p. 7"></label>` +
-      `<label class="rp-fld"><span>Source quote</span>` +
-      `<textarea class="input" data-ef="source_quote" rows="2" placeholder="verbatim statistic from the paper">${quoteVal}</textarea></label>` +
-      `<label class="rp-fld"><span>Verdict override</span>` +
-      `<select class="input" data-ef="verdict_override">${overrideOpts}</select></label>` +
-      `<label class="rp-fld"><span>Override reason</span>` +
-      `<input class="input" data-ef="verdict_override_reason" value="${esc(r.verdict_override_reason || "")}"></label>` +
-      `<label class="rp-fld"><span>Gap / failure note</span>` +
-      `<textarea class="input" data-ef="gap_note" rows="2">${esc(r.coder_gap_note || "")}</textarea></label>` +
-      `<div class="rp-edit-actions">` +
-      `<button class="btn primary" data-save="${esc(cid)}">Save coder edits</button>` +
-      `<span class="rp-muted" data-savemsg="${esc(cid)}">${r.coder_edit_at ? "last edit " + esc(fmtStamp(r.coder_edit_at)) : ""}</span>` +
-      `</div>` +
-      `</div></div></div>`;
+    const ex = jparse(r.exclusions_applied_json, {});
+    const applied = (ex.rules || []).filter((x) => x.gates_this_domain);
+    const rules = applied.length
+      ? `<ul class="rp-rules">${applied.map((x) => `<li><code class="rp-code">${esc(x.flag)} ${esc(x.keep || "")}</code> <span class="rp-muted">${esc(x.reason || "")}</span></li>`).join("")}</ul>`
+      : `<p class="rp-muted">No exclusion rule applies to this outcome.</p>`;
+    const open = gaps.length
+      ? `<div class="rp-gaps">${gaps.map((g) => `<span class="rp-gap">${esc(GAPS[g] || g)}</span>`).join("")}</div>`
+      : `<p class="rp-muted">Nothing open.</p>`;
+    const technical = [r.extraction_ref, r.reproduced_source].filter(Boolean);
+    let edit;
+    if (d.can_edit) {
+      const opts = OVERRIDES.map(([v, name]) =>
+        `<option value="${esc(v)}"${String(r.verdict_override || "") === v ? " selected" : ""}>${esc(name)}</option>`).join("");
+      edit = `<h4>Your notes and corrections</h4>` +
+        `<label class="rp-fld"><span>Place in the paper</span><input class="input" data-ef="source_location" value="${esc(r.source_location || "")}" placeholder="e.g. Table 2, p. 7"></label>` +
+        `<label class="rp-fld"><span>Quote from the paper</span><textarea class="input" data-ef="source_quote" rows="2">${esc(r.source_quote || "")}</textarea></label>` +
+        `<label class="rp-fld"><span>Corrected verdict</span><select class="input" data-ef="verdict_override">${opts}</select></label>` +
+        `<label class="rp-fld"><span>Reason for the correction</span><input class="input" data-ef="verdict_override_reason" value="${esc(r.verdict_override_reason || "")}"></label>` +
+        `<label class="rp-fld"><span>Note on what is missing</span><textarea class="input" data-ef="gap_note" rows="2">${esc(r.coder_gap_note || "")}</textarea></label>` +
+        `<div class="rp-edit-actions"><button type="button" class="btn primary" data-save="${esc(cid)}">Save</button>` +
+        (S.undo[cid] ? `<button type="button" class="btn" data-undo="${esc(cid)}">Undo last save</button>` : "") +
+        `<span class="rp-muted">${r.coder_edit_at ? "last saved " + esc(fmtStamp(r.coder_edit_at)) : ""}</span></div>`;
+    } else {
+      edit = `<h4>Your notes and corrections</h4><p class="rp-muted">They become available once this study's results have been stored (“Re-run study”).</p>`;
+    }
+    return `<div class="rp-expand"><div class="rp-expand-cols"><div>` +
+      (r.check_note ? `<h4>Note of the automatic check</h4><p>${esc(r.check_note)}</p>` : "") +
+      (r.source_quote ? `<h4>From the paper</h4><p class="rp-quote">“${esc(r.source_quote)}”</p>` : "") +
+      `<h4>Exclusion rules for this outcome</h4>${rules}<h4>Open items</h4>${open}` +
+      (technical.length ? `<details class="rp-tech"><summary>Where these values come from</summary>${technical.map((t) => `<code>${esc(t)}</code>`).join("<br>")}</details>` : "") +
+      `</div><div class="rp-edit">${edit}</div></div></div>`;
   }
 
-  function filesPanel(d) {
-    const rows = (S.files && S.files.length ? S.files : (d.file_inventory || []));
-    const q = S.fileq.toLowerCase();
-    const shown = rows.filter((f) => !q || String(f.file).toLowerCase().includes(q) ||
-      String(f.role).toLowerCase().includes(q));
-    const body = shown.map((f) => `<tr>` +
-      `<td class="mono rp-file">${esc(f.file)}</td>` +
-      `<td><span class="rp-role">${esc(f.role || "other")}</span></td>` +
-      `<td class="num">${esc(fmtBytes(f.size_bytes))}</td>` +
-      `<td class="mono">${esc(f.provenance || "")}</td>` +
-      `<td class="mono rp-readby">${esc(f.read_by || "")}</td>` +
-      `</tr>`).join("");
-    const src = (S.files && S.files.length) ? "live file scan" : "dossier snapshot";
-    return `<div class="an-panel rp-stack">` +
-      `<div class="rp-mini-kpis">` +
-      `<span class="pill">${esc(fmtInt(rows.length))} files</span>` +
-      `<span class="pill">${esc(src)}</span>` +
-      `<input class="input rp-varsearch" id="rp-fileq" placeholder="Filter files…" value="${esc(S.fileq)}">` +
-      `</div>` +
-      `<div class="an-tablewrap rp-fileswrap"><table class="an-table"><thead><tr>` +
-      `<th>File</th><th>Role</th><th class="num">Size</th><th>Provenance</th><th>Read by</th>` +
-      `</tr></thead><tbody>${body || `<tr><td colspan="5" class="rp-none">No dataset files (no Datasets/&lt;Key&gt;/ folder).</td></tr>`}</tbody>` +
-      `</table></div>` +
-      `<p class="an-note">Raw sources, codebooks, author scripts and our prepare/harmonizer/reproduction scripts ` +
-      `and products. “Read by” is the script that references the file.</p>` +
-      `</div>`;
-  }
-
-  function exclusionsPanel(d) {
+  function dataPanel(d) {
     const prov = d.exclusion_provenance || {};
     const rules = d.exclusion_rules || [];
-    if (!rules.length) {
-      return `<div class="an-panel rp-stack"><h3 class="rp-h">Exclusion provenance</h3>` +
-        `<p class="an-note">No author exclusion / attention-check rule for this study` +
-        (prov.reason ? ` (${esc(prov.reason)})` : "") + `.</p></div>`;
-    }
-    const cumByFlag = {};
-    (prov.cumulative || []).forEach((e) => { cumByFlag[(e.rule || {}).flag] = e; });
+    const cum = {};
+    (prov.cumulative || []).forEach((e) => { cum[(e.rule || {}).flag] = e; });
     const gated = {};
-    (d.results || []).forEach((r) => {
-      const ex = jparse(r.exclusions_applied_json, {});
-      (ex.rules || []).forEach((x) => {
-        if (x.gates_this_domain) (gated[x.flag] = gated[x.flag] || []).push(r);
+    (d.results || []).filter((r) => !r.extra).forEach((r) => {
+      (jparse(r.exclusions_applied_json, {}).rules || []).forEach((x) => {
+        if (x.gates_this_domain) gated[x.flag] = (gated[x.flag] || 0) + 1;
       });
     });
-    const body = rules.map((r) => {
-      const flag = r.flag;
-      const cum = cumByFlag[flag] || {};
-      const overall = cum.n_participants_removed;
-      const inCell = (cum.cells || []).reduce((a, c) => a + (Number(c.n_removed) || 0), 0);
-      const g = gated[flag] || [];
-      const gatedTxt = g.length
-        ? `<span class="rp-gated" title="${esc(g.map((x) => x.dv_name).join(" · "))}">${g.length} contrast${g.length > 1 ? "s" : ""}</span>`
-        : `<span class="rp-muted">none</span>`;
-      return `<tr>` +
-        `<td class="mono">${esc(flag)}</td>` +
-        `<td class="mono">${esc(r.keep || "")}</td>` +
-        `<td>${esc((r.applies_to || []).join(", "))}</td>` +
-        `<td>${esc(r.reason || "")}</td>` +
-        `<td class="num">${esc(fmtInt(overall))}</td>` +
-        `<td class="num">${esc(fmtInt(inCell))}</td>` +
-        `<td>${gatedTxt}</td>` +
-        `</tr>`;
-    }).join("");
-    const meta = `<div class="rp-mini-kpis">` +
-      `<span class="pill">${esc(fmtInt(rules.length))} rules</span>` +
-      `<span class="pill ${prov.computed ? "ok" : "warn"}">${prov.computed ? "provenance computed" : "not computed"}</span>` +
-      `<span class="pill" title="${esc(prov.source || "")}">source: ${esc(shorten(prov.source || "–", 40))}</span>` +
-      (prov.reason ? `<span class="pill warn">${esc(prov.reason)}</span>` : "") +
-      `</div>`;
-    return `<div class="an-panel rp-stack">${meta}` +
-      `<div class="an-tablewrap rp-exclwrap"><table class="an-table"><thead><tr>` +
-      `<th>Flag</th><th>Keep</th><th>Applies to</th><th>Reason</th>` +
-      `<th class="num" title="participants removed overall">Removed</th>` +
-      `<th class="num" title="rows removed inside the analysed cells">In-cell</th>` +
-      `<th>Gated results</th></tr></thead><tbody>${body}</tbody></table></div>` +
-      `<p class="an-note">Per-rule drop counts come from the re-analysis long frame ` +
-      `(cumulative and leave-one-rule-out); “gated results” are the dossier contrasts whose ` +
-      `DV domain the rule applies to.</p>` +
-      `</div>`;
-  }
+    const counted = Object.keys(cum).length > 0;
+    const excl = rules.length
+      ? `<div class="an-tablewrap rp-exclwrap"><table class="an-table"><thead><tr>` +
+        `<th>Rule</th><th>Applies to</th><th>Reason</th>` +
+        (counted ? `<th class="num">Participants removed</th>` : "") +
+        `<th class="num">Results affected</th></tr></thead><tbody>` +
+        rules.map((r) => `<tr><td><code class="rp-code">${esc(r.flag)} ${esc(r.keep || "")}</code></td>` +
+          `<td>${esc(ruleScope(r.applies_to))}</td><td>${esc(r.reason || "")}</td>` +
+          (counted ? `<td class="num">${esc(fmtInt((cum[r.flag] || {}).n_participants_removed))}</td>` : "") +
+          `<td class="num">${gated[r.flag] || 0}</td></tr>`).join("") +
+        `</tbody></table></div>` +
+        (counted ? "" : `<p class="an-note">How many participants each rule removes has not been computed.</p>`)
+      : `<p class="an-note">${d.exclusions_file ? "The study records no exclusion rule." : "No exclusion rules are recorded for this study."}</p>`;
 
-  function runPanel(d) {
-    const run = d.run || {};
-    const log = S.log;
-    const kv = (k, v, mono) => `<div class="rp-kv"><span>${esc(k)}</span>` +
-      `<code class="${mono ? "mono" : ""}">${esc(v || "–")}</code></div>`;
-    const logBlock = log
-      ? (log.exists
-        ? `<pre class="rp-logtail">${esc(log.tail || "(empty log)")}</pre>`
-        : `<p class="an-note">${esc(log.reason || "no log")}</p>`)
-      : `<button class="btn" id="rp-load-log">Load log tail</button>`;
-    return `<div class="an-panel rp-stack">` +
-      `<h3 class="rp-h">Run card</h3>` +
-      kv("command", run.command) +
-      kv("batch command", run.batch_command) +
-      kv("script", run.script) +
-      kv("exit code", run.exit_code === null || run.exit_code === undefined ? "" : String(run.exit_code)) +
-      kv("runtime (s)", run.runtime_s === null || run.runtime_s === undefined ? "" : String(run.runtime_s)) +
-      kv("participants", run.n_rows === null || run.n_rows === undefined ? "" : String(run.n_rows)) +
-      kv("status", run.status) +
-      kv("log path", run.log_path) +
-      `<div class="rp-logwrap">${logBlock}</div>` +
-      `</div>`;
-  }
+    const files = S.files && S.files.length ? S.files : (d.file_inventory || []);
+    const fq = S.fileq.toLowerCase();
+    const shown = files.filter((f) => !fq || `${f.file} ${ROLES[f.role] || f.role}`.toLowerCase().includes(fq));
+    const fileRows = shown.map((f) => `<tr><td class="mono rp-file">${esc(f.file)}</td>` +
+      `<td>${esc(ROLES[f.role] || f.role || "other")}</td><td class="num">${esc(fmtBytes(f.size_bytes))}</td>` +
+      `<td class="mono rp-readby">${esc(f.read_by || "")}</td></tr>`).join("");
+    const nScripts = files.filter((f) => /\.py$/i.test(f.file)).length;
+    const nRaw = files.filter((f) => f.role === "raw data" && !/\.py$/i.test(f.file)).length;
 
-  function notesPanel(d) {
-    const idx = d.index || {};
-    const prep = String(d.preparations || "");
     const failures = String(d.failures || "").split(" | ").map((s) => s.trim()).filter(Boolean);
     const gaps = d.study_gaps || [];
-    const gapCounts = {};
-    (d.results || []).forEach((r) => {
-      jparse(r.gaps_json, []).forEach((g) => { gapCounts[g] = (gapCounts[g] || 0) + 1; });
-    });
-    const reportBtn = d.report_available
-      ? `<button class="btn ghost" data-open-report="1">Open report ▸</button>`
-      : `<span class="rp-muted">no Reproduction/&lt;Key&gt;.md</span>`;
-    const failList = failures.length
-      ? `<ul class="rp-bullets">${failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>`
-      : `<p class="an-note">No discrepancy recorded.</p>`;
-    const gapChips = Object.keys(gapCounts).sort().map((g) =>
-      `<span class="rp-gap">${esc(g)} <b>${gapCounts[g]}</b></span>`).join(" ");
+    const warnings = d.validation_rows || [];
+    const problems = [
+      failures.length ? `<h3 class="rp-h">Discrepancies noted in the report</h3><ul class="rp-bullets">${failures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : "",
+      gaps.length ? `<ul class="rp-bullets">${gaps.map((g) => `<li>${esc(GAPS[g] || g)}</li>`).join("")}</ul>` : "",
+      warnings.length ? `<h3 class="rp-h">Consistency warnings</h3><ul class="rp-bullets">${warnings.map((x) => `<li><b>${esc(x.check)}</b> ${esc(x.detail || "")}</li>`).join("")}</ul>` : "",
+    ].join("");
+
     return `<div class="an-panel rp-stack">` +
-      `<h3 class="rp-h">Preparations (d)</h3>` +
-      `<div class="rp-mini-kpis">` +
-      `<span class="pill ${prep.includes("yes") ? "ok" : "warn"}">${esc(prep || "unknown")}</span>` +
-      `<span class="pill" title="report path">${esc(idx.report_path || d.report_path || "–")}</span>` +
-      reportBtn + `</div>` +
-      `<h3 class="rp-h">Failures / discrepancies (e)</h3>` +
-      `<div class="rp-mini-kpis"><span class="pill ${failures.length ? "warn" : ""}">${esc(fmtInt(d.discrepancy_count || failures.length))} recorded</span></div>` +
-      failList +
-      (gaps.length ? `<h3 class="rp-h">Study gaps</h3><ul class="rp-bullets">${gaps.map((g) => `<li><code>${esc(g)}</code></li>`).join("")}</ul>` : "") +
-      `<h3 class="rp-h">Result-level gap reasons</h3>` +
-      `<div class="rp-gaps">${gapChips || `<span class="rp-muted">no gap reasons</span>`}</div>` +
-      (d.validation_rows && d.validation_rows.length
-        ? `<h3 class="rp-h">Validator findings</h3><ul class="rp-bullets">` +
-          d.validation_rows.map((x) => `<li><b>${esc(x.check)}</b> ${esc(x.detail || "")} <span class="rp-muted">${esc(x.contrast_id || "")}</span></li>`).join("") +
-          `</ul>`
-        : "") +
-      `</div>`;
+      `<h3 class="rp-h">Exclusion rules <span class="cnt">${rules.length}</span>${info("The authors' attention and quality checks. A rule keeps the participants that satisfy it.")}</h3>` +
+      excl +
+      `<h3 class="rp-h">Files <span class="cnt">${files.length}</span></h3>` +
+      `<div class="rp-mini-kpis"><span class="rp-muted">${esc(plural(nRaw, "raw data file"))} · ${esc(plural(nScripts, "script"))} · ${esc(plural(files.length - nRaw - nScripts, "other file"))}</span>` +
+      (files.length > 8 ? `<input class="input rp-varsearch" id="rp-fileq" placeholder="Filter files…" value="${esc(S.fileq)}">` : "") +
+      `</div>` +
+      (files.length
+        ? `<div class="an-tablewrap rp-fileswrap"><table class="an-table"><thead><tr><th>File</th><th>What it is</th><th class="num">Size</th><th>Used by</th></tr></thead><tbody>${fileRows}</tbody></table></div>`
+        : `<p class="an-note">No data files for this study.</p>`) +
+      problems + `</div>`;
   }
 
-  // ---------------------------------------------------------------- markdown
-  function inlineMd(s) {
-    return s
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-      .replace(/(^|[\s(])_([^_\n]+)_/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  function logPanel(d) {
+    const run = d.run || {};
+    const log = S.log;
+    const rows = [
+      ["Finished", run.exit_code === null || run.exit_code === undefined || run.exit_code === "" ? "–"
+        : (Number(run.exit_code) === 0 ? "without errors" : `with an error (code ${run.exit_code})`)],
+      ["Run time", run.runtime_s === null || run.runtime_s === undefined || run.runtime_s === "" ? "–" : `${fmtNum(run.runtime_s, 1)} s`],
+      ["Rows analysed", fmtInt(run.n_rows)],
+      ["Script", run.script === "wrapper" ? "standard check" : run.script === "bespoke" ? "written for this study" : (run.script || "–")],
+    ];
+    const logBlock = !log ? `<p class="rp-muted">Loading the log…</p>`
+      : log.exists ? `<p class="rp-muted">Saved ${esc(fmtStamp(log.modified))}</p><pre class="rp-logtail">${esc(log.tail || "(empty log)")}</pre>`
+      : `<p class="an-note">${esc(log.reason || "No run log is stored for this study.")}</p>`;
+    return `<div class="an-panel rp-stack"><h3 class="rp-h">Last recorded run</h3>` +
+      rows.map(([k, v]) => `<div class="rp-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("") +
+      (run.command ? `<details class="rp-tech"><summary>Command</summary><code>${esc(run.command)}</code></details>` : "") +
+      `<h3 class="rp-h">Log</h3>${logBlock}</div>`;
   }
 
-  function renderMarkdown(src) {
-    const lines = esc(String(src).replace(/\r\n?/g, "\n")).split("\n");
-    const out = [];
-    let i = 0;
-    const isSep = (t) => /^\s*\|?[\s:|-]*-[\s:|-]*\|?\s*$/.test(t) && t.includes("-");
-    const cells = (t) => t.replace(/^\s*\|/, "").replace(/\|\s*$/, "").split("|").map((c) => c.trim());
-    const isList = (t) => /^\s*([-*+]|\d+\.)\s+/.test(t);
-    const isSpecial = (t) => /^(#{1,6})\s+/.test(t) || isList(t) ||
-      t.trimStart().startsWith(">") || t.trimStart().startsWith("|");
-    while (i < lines.length) {
-      const line = lines[i];
-      if (!line.trim()) { i += 1; continue; }
-      let m;
-      if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
-        out.push(`<h${m[1].length}>${inlineMd(m[2])}</h${m[1].length}>`);
-        i += 1; continue;
-      }
-      if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push("<hr>"); i += 1; continue; }
-      if (line.trimStart().startsWith(">")) {
-        const buf = [];
-        while (i < lines.length && lines[i].trimStart().startsWith(">")) {
-          buf.push(lines[i].replace(/^\s*>\s?/, "")); i += 1;
-        }
-        out.push(`<blockquote>${inlineMd(buf.join(" "))}</blockquote>`); continue;
-      }
-      if (line.trimStart().startsWith("|")) {
-        const tbl = [];
-        while (i < lines.length && lines[i].trimStart().startsWith("|")) { tbl.push(lines[i]); i += 1; }
-        if (tbl.length > 1 && isSep(tbl[1])) {
-          const head = cells(tbl[0]);
-          const rows = tbl.slice(2).map(cells).filter((r) => r.some((c) => c !== ""));
-          out.push("<table><thead><tr>" + head.map((h) => `<th>${inlineMd(h)}</th>`).join("") +
-            "</tr></thead><tbody>" + rows.map((r) =>
-              "<tr>" + r.map((c) => `<td>${inlineMd(c)}</td>`).join("") + "</tr>").join("") +
-            "</tbody></table>");
-        } else {
-          out.push(`<p>${inlineMd(tbl.join(" "))}</p>`);
-        }
-        continue;
-      }
-      if (isList(line)) {
-        const ordered = /^\s*\d+\./.test(line);
-        const items = [];
-        while (i < lines.length && isList(lines[i])) {
-          items.push(lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, "")); i += 1;
-        }
-        out.push(`<${ordered ? "ol" : "ul"}>` +
-          items.map((t) => `<li>${inlineMd(t)}</li>`).join("") + `</${ordered ? "ol" : "ul"}>`);
-        continue;
-      }
-      const buf = [];
-      while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) { buf.push(lines[i]); i += 1; }
-      out.push(`<p>${inlineMd(buf.join(" "))}</p>`);
-    }
-    return out.join("\n");
+  /* put the plain verdict next to the report's own "Match?" wording */
+  function decorateReport(d) {
+    const map = d.match_cells || {};
+    $$("#rp-report table").forEach((table) => {
+      const col = $$("thead th", table).findIndex((th) => /^match/i.test(th.textContent.trim()));
+      if (col < 0) return;
+      $$("tbody tr", table).forEach((tr) => {
+        const td = tr.children[col];
+        if (!td) return;
+        const st = map[td.textContent.replace(/[*`]/g, "").trim()];
+        if (st) td.insertAdjacentHTML("afterbegin", pill(st) + " ");
+      });
+    });
   }
 
   // ---------------------------------------------------------------- wiring
+  function openInCoding(key, pdf) {
+    const tab = document.querySelector('.viewtab[data-view="coding"]');
+    if (tab) tab.click();
+    window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key, pdf } }));
+  }
+
+  function refocus(id) {
+    const el = $("#" + id);
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
+
   function wireDetail() {
-    const rr = $("#rp-rerun-btn");
-    if (rr) rr.addEventListener("click", () => {
-      if (!S.study) return;
-      if (!window.confirm(`Re-run ${S.study} and rebuild its dossier?`)) return;
-      startRun("study", S.study);
+    const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener("click", fn); };
+    on("#rp-prev", () => step(-1));
+    on("#rp-next", () => step(1));
+    on("#rp-open-paper", () => openInCoding(S.study, true));
+    on("#rp-open-coding", () => openInCoding(S.study, false));
+    on("#rp-rerun-btn", () => { if (S.study) startRun("study", [S.study]); });
+    on("#rp-why-more", () => { S.whyOpen = !S.whyOpen; renderDetail(); });
+    on("#rp-report-btn", () => {
+      const el = $("#rp-report");
+      if (el) { el.scrollIntoView({ block: "start" }); el.focus({ preventScroll: true }); }
     });
-    const vs = $("#rp-varsearch");
-    if (vs) {
-      vs.addEventListener("input", () => {
-        S.varq = vs.value;
-        renderDetail();
-        const el = $("#rp-varsearch");
-        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-      });
-    }
-    const fq = $("#rp-fileq");
-    if (fq) {
-      fq.addEventListener("input", () => {
-        S.fileq = fq.value;
-        renderDetail();
-        const el = $("#rp-fileq");
-        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-      });
-    }
-    const ll = $("#rp-load-log");
-    if (ll) ll.addEventListener("click", loadLog);
-    $$("[data-open-report]").forEach((b) => b.addEventListener("click", () => {
-      S.reportOpen = true; renderDetail();
+    $$("#rp-dtabs button").forEach((b) => b.addEventListener("click", () => {
+      S.dtab = b.dataset.rdtab;
+      renderDetail();
+      if (S.dtab === "log" && !S.log) loadLog();
     }));
+    [["rp-varsearch", "varq"], ["rp-fileq", "fileq"]].forEach(([id, field]) => {
+      const el = $("#" + id);
+      if (el) el.addEventListener("input", () => { S[field] = el.value; renderDetail(); refocus(id); });
+    });
     $$("#rp-detail-body tr.rp-res").forEach((tr) => tr.addEventListener("click", (ev) => {
-      if (ev.target.closest(".rp-edit")) return;
+      if (window.getSelection && String(window.getSelection())) return;   // selecting text
       const cid = tr.dataset.cid;
       S.expanded[cid] = !S.expanded[cid];
       renderDetail();
+      if (ev.detail === 0) {                                            // keyboard: keep focus
+        const row = $$("#rp-detail-body tr.rp-res").find((x) => x.dataset.cid === cid);
+        if (row) $(".rp-toggle", row).focus();
+      }
     }));
-    $$("[data-save]").forEach((b) => b.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      saveEdits(b.dataset.save, b);
-    }));
+    $$("#rp-detail-body [data-save]").forEach((b) => b.addEventListener("click", () => saveEdits(b.dataset.save, b)));
+    $$("#rp-detail-body [data-undo]").forEach((b) => b.addEventListener("click", () => undoEdit(b.dataset.undo, b)));
   }
 
   function editPayload(cid) {
@@ -913,68 +877,91 @@
       return el ? el.value : "";
     };
     return {
-      key: S.study,
-      contrast_id: cid,
       source_location: val("source_location"),
       source_quote: val("source_quote"),
       verdict_override: val("verdict_override"),
       verdict_override_reason: val("verdict_override_reason"),
       gap_note: val("gap_note"),
-      coder: localStorage.getItem("cs.coder") || "coder",
     };
   }
 
-  async function saveEdits(cid, btn) {
-    const payload = editPayload(cid);
-    if (!payload) return;
-    if (lockedNow()) return;
+  async function writeEdit(cid, fields, btn) {
+    if (lockedNow()) return null;
+    const key = S.study;
     btn.disabled = true;
-    let res;
     try {
-      res = await api("api/repro/dossier/edit", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    } catch (e) {
-      btn.disabled = false;
-      toast("Could not save the edit", "err", String(e.message || e));
-      return;
-    }
-    btn.disabled = false;
-    if (res && res.ok === false) { toast("Could not save the edit", "err", res.error || ""); return; }
-    const msg = $$("#rp-detail-body [data-savemsg]").find((el) => el.dataset.savemsg === cid);
-    if (msg) msg.textContent = "saved " + (res.changed || 0) + " field(s)";
-    toast("Saved coder edits", "ok", (res.changed || 0) + " field(s) written to the results CSV");
-    // refresh the merged row so the table shows the override
-    if (S.dossier) {
+      const res = await postJSON("api/repro/dossier/edit",
+        { key, contrast_id: cid, coder: localStorage.getItem("cs.coder") || "coder", ...fields });
+      if (S.study !== key) return res;
       const r = (S.dossier.results || []).find((x) => String(x.contrast_id) === cid);
       if (r && res.row) {
         ["source_location", "source_quote", "verdict_override", "verdict_override_reason",
-         "coder_gap_note", "coder_edit_at", "coder"].forEach((f) => {
+         "coder_gap_note", "coder_edit_at", "coder", "plain", "plain_note"].forEach((f) => {
           if (res.row[f] !== undefined) r[f] = res.row[f];
         });
       }
+      return res;
+    } catch (e) {
+      toast("Could not save", "err", String(e.message || e));
+      return null;
+    } finally {
+      btn.disabled = false;
     }
+  }
+
+  async function refreshAfterWrite() {
+    const key = S.study;
+    try {
+      const [d] = await Promise.all([
+        api("api/repro/study/" + encodeURIComponent(key) + "/dossier"), loadOverview()]);
+      if (S.study === key) { S.dossier = d; renderDetail(); }
+    } catch { renderDetail(); }
+  }
+
+  async function saveEdits(cid, btn) {
+    const fields = editPayload(cid);
+    if (!fields) return;
+    const res = await writeEdit(cid, fields, btn);
+    if (!res) return;
+    if (res.changed) {
+      const previous = {};
+      (res.changes || []).forEach((c) => {
+        previous[c.field === "coder_gap_note" ? "gap_note" : c.field] = c.old;
+      });
+      S.undo[cid] = previous;
+    }
+    toast(res.changed ? "Saved" : "Nothing to change", "ok");
+    await refreshAfterWrite();
+  }
+
+  async function undoEdit(cid, btn) {
+    const previous = S.undo[cid];
+    if (!previous) return;
+    if (!await writeEdit(cid, previous, btn)) return;
+    delete S.undo[cid];
+    toast("Undone", "ok");
+    await refreshAfterWrite();
   }
 
   async function loadLog() {
-    if (!S.study) return;
-    const wrap = document.querySelector(".rp-logwrap");
-    if (wrap) wrap.innerHTML = `<span class="rp-muted">loading log…</span>`;
+    const key = S.study;
+    if (!key) return;
+    let log;
     try {
-      S.log = await api("api/repro/dossier/log/" + encodeURIComponent(S.study));
+      log = await api("api/repro/dossier/log/" + encodeURIComponent(key));
     } catch (e) {
-      if (wrap) wrap.innerHTML = `<span class="rp-muted">could not load the log: ${esc(String(e.message || e))}</span>`;
-      return;
+      log = { exists: false, reason: "Could not load the log: " + String(e.message || e) };
     }
-    renderDetail();
+    if (S.study !== key) return;
+    S.log = log;
+    if (S.dtab === "log") renderDetail();
   }
 
   // ------------------------------------------------------ online edit lock
-  /* The dossier writes the study's Results/repro_dossier rows and the run writes
-     Datasets/<Key>/ through the reproducer, so an online project holds the
-     study's edit lock while its panel is open.  Local projects: inert. */
-  const LOCK_OFF = "#rp-gen, #rp-harm, #rp-repro";
+  /* Edits write the study's stored results and a run writes Datasets/<Key>/, so
+     an online project holds the study's edit lock while it is open.  Local
+     projects: inert. */
+  const LOCK_OFF = "#rp-run-btn, #rp-rerun-btn";
   const lockHost = () => $("#rp-detail-body");
 
   function paintLock() {
@@ -1014,15 +1001,20 @@
   }
 
   async function openStudy(key, quiet) {
+    const changed = key !== S.study;
     S.study = key;
-    S.dtab = "results";
-    S.varq = "";
-    S.fileq = "";
-    S.expanded = {};
+    if (changed) {
+      S.varq = ""; S.fileq = ""; S.expanded = {}; S.undo = {}; S.whyOpen = false;
+    }
     S.log = null;
-    S.reportOpen = false;
+    markSelected(!quiet);
     const empty = $("#rp-detail-empty");
-    if (empty) empty.textContent = `Loading ${key}…`;
+    const body = $("#rp-detail-body");
+    if (changed && empty && body) {
+      empty.textContent = `Loading ${key}…`;
+      empty.hidden = false;
+      body.hidden = true;
+    }
     let dossier, files;
     try {
       [dossier, files] = await Promise.all([
@@ -1030,65 +1022,50 @@
         api("api/repro/dossier/files/" + encodeURIComponent(key)).catch(() => null),
       ]);
     } catch (e) {
-      if (empty) empty.textContent = `Could not load ${key}: ${String(e.message || e)}`;
+      if (S.study !== key) return;
       S.dossier = null;
+      if (empty) { empty.textContent = `Could not load ${key}: ${String(e.message || e)}`; empty.hidden = false; }
+      if (body) body.hidden = true;
       return;
     }
+    if (S.study !== key) return;           // a faster click has moved on
     S.dossier = dossier;
     S.files = (files && files.files) || dossier.file_inventory || [];
-    S.filesKey = key;
     renderDetail();
+    if (changed) { const pane = $("#rp-detail"); if (pane) pane.scrollTop = 0; }
+    if (S.dtab === "log") loadLog();
     holdStudyLock(key);
-    if (!quiet) {
-      const el = $("#rp-detail");
-      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+  }
+
+  function showProgress() {
+    const host = $("#rp-table");
+    let done = false;
+    const tick = async () => {
+      if (done) return;
+      try {
+        const p = await api("api/repro/overview/progress");
+        if (!done && p.building && p.total && host) {
+          host.innerHTML = `<div class="rp-progress"><div>${p.phase === "folders" ? "Reading data folders" : "Reading studies"}… ` +
+            `${p.done} of ${p.total}</div><progress max="${p.total}" value="${p.done}"></progress>` +
+            `<div class="rp-muted">Only the first visit takes this long.</div></div>`;
+        }
+      } catch { /* the overview request reports errors */ }
+      if (!done) setTimeout(tick, 600);
+    };
+    setTimeout(tick, 1000);
+    return () => { done = true; };
   }
 
   async function loadOverview() {
-    const d = await api("api/repro/overview");
+    const stop = S.overview ? null : showProgress();
+    let d;
+    try { d = await api("api/repro/overview"); }
+    finally { if (stop) stop(); }
     S.overview = d;
-    // Say where the verdicts come from.  The workbook is the campaign's own
-    // summary; without it the tab reads each study's repro_facts.json, and a
-    // reader should not have to guess that from the numbers.
-    const sub = $("#rp-sub");
-    if (sub) {
-      if (!sub.dataset.base) sub.dataset.base = sub.innerHTML;
-      sub.innerHTML = sub.dataset.base + (d.reproduction_available ? "" :
-        " <b>reproduction_summary.xlsx</b> is not in this project, so the verdicts " +
-        "are read from each study's <code>repro_facts.json</code> and its report.");
-    }
-    renderKpis();
-    renderFilters();
-    renderTable();
-    const runbar = $("#rp-runbar");
-    const sa = d.scripts_available || {};
-    const gb = $("#rp-gen");
-    if (gb) {
-      gb.disabled = !d.generator_available;
-      gb.title = d.generator_available
-        ? "Generate the missing per-study reproduction wrappers (never overwrites an existing script; honours the filter)"
-        : "Generator not available — Scripts/generate_repro_wrappers.py is missing";
-    }
-    // The runners need a Python with pandas; a packaged app has none of its own
-    // and says so here instead of failing after the click.
-    const pyOk = d.python_available !== false;
-    const pyWhy = pyOk ? "" : (d.python_note || "no Python with pandas found");
-    const runBtn = (el, present, missing) => {
-      if (!el) return;
-      if (el.dataset.baseTitle === undefined) el.dataset.baseTitle = el.title || "";
-      el.disabled = !present || !pyOk;
-      el.title = !present ? missing : (pyWhy || el.dataset.baseTitle);
-    };
-    runBtn($("#rp-harm"), sa.harmonizers, "Scripts/analysis/run_harmonizers.py is missing");
-    runBtn($("#rp-repro"), sa.reproducers, "Scripts/analysis/run_reproducers.py is missing");
-    runBtn($("#rp-dossier"), sa.dossier, "Scripts/build_repro_dossier.py is missing");
-    ["rp-harm", "rp-repro", "rp-dossier"].forEach((id) => {
-      const b = $("#" + id);
-      if (b) b.dataset.unavailable = b.disabled ? "1" : "";
-    });
-    if (!pyOk && !S.pyWarned) { S.pyWarned = true; toast("Harmonizers/reproducers cannot run", "err", pyWhy); }
-    if (runbar) runbar.title = `dossier index: ${(d.dossier || {}).index_present ? "yes" : "no"} · mapping: ${d.mapping_xlsx ? "yes" : "no"} · summary: ${d.reproduction_xlsx ? "yes" : "no"}`;
+    renderStatusBar();
+    renderList();
+    const run = $("#rp-run-btn");
+    if (run) run.disabled = S.runActive;
     if (d.run && d.run.running && !S.polling) {
       setRunning(true, KIND_LABEL[d.run.kind] || "Running…");
       startPolling();
@@ -1101,39 +1078,68 @@
       let t = null;
       search.addEventListener("input", () => {
         clearTimeout(t);
-        t = setTimeout(() => { S.q = search.value.trim(); renderTable(); }, 150);
+        t = setTimeout(() => { S.q = search.value.trim(); renderList(); }, 150);
       });
     }
+    const sort = $("#rp-sort");
+    if (sort) sort.addEventListener("change", () => { S.sort = sort.value; renderList(); });
     const close = $("#rp-runlog-close");
     if (close) close.addEventListener("click", () => { $("#rp-runlog").hidden = true; });
-    const only = $("#rp-only");
-    if (only) only.addEventListener("keydown", (e) => { if (e.key === "Enter") startRun("reproducers"); });
-    mkRunButtons();
-  }
+    const runBtn = $("#rp-run-btn");
+    if (runBtn) runBtn.addEventListener("click", toggleMenu);
+    const cancel = $("#rp-cancel");
+    if (cancel) cancel.addEventListener("click", cancelRun);
 
-  function mkRunButtons() {
-    const g = $("#rp-gen"); if (g) g.onclick = () => startRun("generate");
-    const h = $("#rp-harm"); if (h) h.onclick = () => startRun("harmonizers");
-    const r = $("#rp-repro"); if (r) r.onclick = () => startRun("reproducers");
-    const d = $("#rp-dossier"); if (d) d.onclick = () => startRun("dossier");
-    const c = $("#rp-cancel"); if (c) c.onclick = () => cancelRun();
+    document.addEventListener("click", (e) => {
+      const tip = e.target.closest && e.target.closest("#view-reproduction .rp-i");
+      if (tip) { e.preventDefault(); openTip(tip); return; }
+      closeTip(false);
+      // a re-rendered menu item is no longer attached: that click was inside
+      if (e.target.isConnected && !e.target.closest(".rp-menu-wrap")) closeMenu(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (window.CS.currentView() !== "reproduction") return;
+      if (e.key === "Escape") {
+        if (closeTip(true) || closeMenu(true)) e.preventDefault();
+        return;
+      }
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.closest
+          && e.target.closest("#rp-table")) {
+        e.preventDefault();
+        step(e.key === "ArrowDown" ? 1 : -1);
+        const sel = $("#rp-table .rp-item.sel");
+        if (sel) sel.focus();
+      }
+    });
+    window.addEventListener("scroll", () => closeTip(false), true);
   }
 
   async function ensureStarted() {
-    if (S.started) return;
-    S.started = true;
-    try { await loadOverview(); }
-    catch (e) {
+    if (S.loading) return;
+    S.loading = true;
+    try {
+      await loadOverview();     // cached server-side: coming back shows current data
+      S.started = true;
+    } catch (e) {
       const host = $("#rp-table");
       if (host) host.innerHTML = `<div class="an-empty">Could not load the reproduction overview: ${esc(e.message || e)}</div>`;
+    } finally {
+      S.loading = false;
     }
   }
 
   function boot() {
     wire();
     document.addEventListener("cs:view", (e) => {
-      if (e.detail === "reproduction") ensureStarted();
-      else if (S.lockKey) releaseStudyLock();     // leaving the study's edit session
+      if (e.detail === "reproduction") {
+        ensureStarted().then(() => {
+          if (S.study && window.CS.currentView() === "reproduction") openStudy(S.study, true);
+        });
+        return;
+      }
+      closeTip(false);
+      closeMenu(false);
+      if (S.lockKey) releaseStudyLock();     // leaving the study's edit session
     });
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
