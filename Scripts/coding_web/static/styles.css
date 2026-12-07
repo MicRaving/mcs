@@ -719,11 +719,13 @@ body.view-analysis #coder-mode { display: none !important; }
   font-size: 12px; line-height: 1.3; text-align: left; cursor: pointer;
 }
 .choice-btn:hover { border-color: var(--accent); }
+/* pressed is filled: it must read at a glance, also on the black dark theme */
 .choice-btn[aria-pressed="true"] {
-  background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink);
+  background: var(--accent); border-color: var(--accent); color: var(--panel);
   font-weight: 700;
 }
 .choice-btn.unlisted { border-style: dashed; color: var(--warn); }
+.choice-btn.unlisted[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); color: var(--panel); }
 .choice-btn.choice-add { border-style: dashed; color: var(--muted); }
 .choice-input { width: 150px; min-height: 28px; padding: 3px 8px; font-size: 12px; }
 .choice-btn:focus-visible, .combo-btn:focus-visible, .combo-add:focus-visible, .help-btn:focus-visible {
@@ -1275,8 +1277,7 @@ body.coder-mode .field.manual { display: none !important; }
   outline-offset: 1px; border-radius: var(--r);
   background: var(--accent-soft);
 }
-/* the row itself is tinted: the pressed option has to stand out against it */
-.field.coder-focus .choice-btn[aria-pressed="true"] { background: var(--accent); color: var(--panel); }
+
 .coder-hint {
   position: sticky; top: 0; z-index: 2; margin: 0 0 8px;
   padding: 6px 10px; border-radius: var(--r); background: var(--accent-soft);
