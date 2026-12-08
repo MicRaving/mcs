@@ -2760,8 +2760,9 @@ def start_background_run(kind="essential", force=False, include_fully_within=Non
     # (or CODING_STUDIO_RUN_ANALYSIS=1) opts back in for a full offline copy.
     if S.online and not run_analysis_locally():
         now = datetime.now().isoformat(timespec="seconds")
-        message = ("this is an online project: its analysis runs on the studio server "
-                   "(enable 'run analysis locally' to run the pipeline here)")
+        message = ("this project lives on a studio server, which does not run the analysis; "
+                   "to run it on this computer, set \"run_analysis_locally\": true in "
+                   "codingstudio.config.json (the run then downloads the files it needs)")
         _analysis_run.update(running=False, kind=kind, ok=False, error=message,
                              log="! " + message + "\n", cached=False,
                              started=now, finished=now)

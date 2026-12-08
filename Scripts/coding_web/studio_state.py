@@ -205,6 +205,20 @@ def save_config(updates):
 RUN_ANALYSIS_KEY = "run_analysis_locally"
 
 
+def online_project_has_server():
+    """Whether the open online project is served by a studio server.
+
+    A Nextcloud or Sync+Share project is a shared folder with no server
+    behind it; a local folder has none either.  Only a studio-server project
+    can run its analysis remotely.
+    """
+    store = getattr(S, "store", None) if getattr(S, "online", False) else None
+    if store is None:
+        return False
+    client = getattr(store, "client", None)
+    return getattr(client, "backend", None) != "nextcloud"
+
+
 def run_analysis_locally():
     """Whether the analysis pipeline may run on this machine.
 
@@ -215,6 +229,10 @@ def run_analysis_locally():
     user who took the whole project offline.
     """
     if os.environ.get("CODING_STUDIO_RUN_ANALYSIS") == "1":
+        return True
+    # A Nextcloud / Sync+Share project has no studio server to run it on:
+    # its analysis always runs here (the run fetches the files it needs).
+    if not online_project_has_server():
         return True
     try:
         return bool(load_config().get(RUN_ANALYSIS_KEY))
