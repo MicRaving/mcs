@@ -591,6 +591,11 @@ def apply_campaign_overrides(payload):
     # coding - the field names, types and values stay as they are.
     for f in payload.get("dv_fields") or []:
         name = f.get("name")
+        f["label"] = DRL.FIELD_LABELS.get(name) or f.get("label") or name
+        for option in f.get("options") or []:
+            label = DRL.OPTION_LABELS.get(name, {}).get(option.get("value"))
+            if label:
+                option["label"] = label
         f["layer"] = DRL.layer_of(name)
         f["advanced"] = DRL.is_advanced(name)
     return payload

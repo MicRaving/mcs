@@ -2383,8 +2383,8 @@
       "string",
       "null"
      ],
-     "title": "DV Name",
-     "description": "DV Name — Name/label of the dependent variable. — Name the dependent variable as the paper names it, e.g. 'Accuracy (true minus false headlines)'. One row per distinct contrast x outcome x timepoint, so the name may repeat across rows; keep it recognisable.",
+     "title": "Outcome name",
+     "description": "Outcome name — Name/label of the dependent variable. — Name the dependent variable as the paper names it, e.g. 'Accuracy (true minus false headlines)'. One row per distinct contrast x outcome x timepoint, so the name may repeat across rows; keep it recognisable.",
      "x-role": "dv_name"
     },
     "dv_domain": {
@@ -2411,8 +2411,8 @@
       ],
       "type": "string"
      },
-     "title": "DV Domains",
-     "description": "DV Domains — The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
+     "title": "Domains",
+     "description": "Domains — The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
      "x-role": "dv_domain"
     },
     "score_types": {
@@ -2446,8 +2446,8 @@
       ],
       "type": "string"
      },
-     "title": "Score Types",
-     "description": "Score Types — How the score is computed (choose all).\nseparate_true - Separate true: true items scored alone\nseparate_false - Separate false: false items scored alone\nseparate_manipulative - Separate manipulative: manipulative items scored alone\nseparate_nonmanipulative - Separate non-manipulative: clean items scored alone\ndiscernment_difference - Discernment difference: true minus false\ncomposite - Composite: items pooled into one score\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As — Controlled list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. Use separate_true / separate_false when the paper reports a score per stimulus veracity, and discernment_difference when the DV is the difference between them. The veracity component decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse.",
+     "title": "Score types",
+     "description": "Score types — How the score is computed (choose all).\nseparate_true - Separate true: true items scored alone\nseparate_false - Separate false: false items scored alone\nseparate_manipulative - Separate manipulative: manipulative items scored alone\nseparate_nonmanipulative - Separate non-manipulative: clean items scored alone\ndiscernment_difference - Discernment difference: true minus false\ncomposite - Composite: items pooled into one score\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As — Controlled list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. Use separate_true / separate_false when the paper reports a score per stimulus veracity, and discernment_difference when the DV is the difference between them. The veracity component decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse.",
      "x-role": "score_types"
     },
     "discernment_defined_as": {
@@ -2455,8 +2455,8 @@
       "string",
       "null"
      ],
-     "title": "Discernment Defined As",
-     "description": "Discernment Defined As — How a difference/discernment score is computed, e.g. \"manipulative minus non-manipulative\", or null. — Write how the difference/discernment score is computed, e.g. 'manipulative minus non-manipulative'. Null when the DV is not a difference score. The veracity of the two components decides the sign of dv_polarity.",
+     "title": "How discernment is defined",
+     "description": "How discernment is defined — How a difference/discernment score is computed, e.g. \"manipulative minus non-manipulative\", or null. — Write how the difference/discernment score is computed, e.g. 'manipulative minus non-manipulative'. Null when the DV is not a difference score. The veracity of the two components decides the sign of dv_polarity.",
      "x-role": "discernment"
     },
     "dv_polarity": {
@@ -2469,8 +2469,8 @@
       1,
       null
      ],
-     "title": "DV Polarity",
-     "description": "DV Polarity — Direction of a good score (per DV, never assumed).\n1 - higher score is better/protective: more discernment or accuracy\n0 - higher score is worse: more misinformation belief or sharing\n(empty = not applicable) — 1 = higher is better/protective, 0 = higher is worse, null = not applicable. Derive it per DV, never assume it: more discernment, more credibility for TRUE news, LESS sharing of FALSE news and more analytic processing are better (1). A rating where higher means more belief in or sharing of false information is 0. The polarity depends on the domain and on the stimulus veracity, so read dv_domain and score_types before answering.",
+     "title": "Better if",
+     "description": "Better if — Direction of a good score (per DV, never assumed).\n1 - higher score is better/protective: more discernment or accuracy\n0 - higher score is worse: more misinformation belief or sharing\n(empty = not applicable) — 1 = higher is better/protective, 0 = higher is worse, null = not applicable. Derive it per DV, never assume it: more discernment, more credibility for TRUE news, LESS sharing of FALSE news and more analytic processing are better (1). A rating where higher means more belief in or sharing of false information is 0. The polarity depends on the domain and on the stimulus veracity, so read dv_domain and score_types before answering.",
      "x-role": "polarity"
     },
     "scale_type": {
@@ -2488,8 +2488,8 @@
       7,
       null
      ],
-     "title": "Scale Type",
-     "description": "Scale Type — The response scale's form.\n1 - Limited Likert: fixed points (e.g. 1-7)\n2 - Slider/continuous: any value in a range\n3 - Proportion/percentage: 0-100 share\n4 - Count: a number of instances\n5 - Signal-detection index: d', AUC or c\n6 - Dichotomous: two values\n7 - Other: say which — 1 = limited Likert, 2 = slider/continuous, 3 = proportion/percentage, 4 = count, 5 = signal-detection index, 6 = dichotomous, 7 = other.",
+     "title": "Scale type",
+     "description": "Scale type — The response scale's form.\n1 - Limited Likert: fixed points (e.g. 1-7)\n2 - Slider/continuous: any value in a range\n3 - Proportion/percentage: 0-100 share\n4 - Count: a number of instances\n5 - Signal-detection index: d', AUC or c\n6 - Dichotomous: two values\n7 - Other: say which — 1 = limited Likert, 2 = slider/continuous, 3 = proportion/percentage, 4 = count, 5 = signal-detection index, 6 = dichotomous, 7 = other.",
      "x-role": "scale_type"
     },
     "scale_points": {
@@ -2497,8 +2497,8 @@
       "integer",
       "null"
      ],
-     "title": "Scale Points",
-     "description": "Scale Points — Number of response scale points, if applicable. — The number of response-scale points the DV used (e.g. 7 for a 7-point Likert). Null when the DV is not a scale. Code only if scale_type is not_empty.",
+     "title": "Scale points",
+     "description": "Scale points — Number of response scale points, if applicable. — The number of response-scale points the DV used (e.g. 7 for a 7-point Likert). Null when the DV is not a scale. Code only if scale_type is not_empty.",
      "x-role": "scale_points"
     },
     "scale_min": {
@@ -2506,8 +2506,8 @@
       "number",
       "null"
      ],
-     "title": "Scale Min",
-     "description": "Scale Min — Minimum possible score/value. — The minimum possible score or value of the DV. Code only if scale_type is not_empty.",
+     "title": "Scale minimum",
+     "description": "Scale minimum — Minimum possible score/value. — The minimum possible score or value of the DV. Code only if scale_type is not_empty.",
      "x-role": "scale_min"
     },
     "scale_max": {
@@ -2515,8 +2515,8 @@
       "number",
       "null"
      ],
-     "title": "Scale Max",
-     "description": "Scale Max — Maximum possible score/value. — The maximum possible score or value of the DV. Code only if scale_type is not_empty.",
+     "title": "Scale maximum",
+     "description": "Scale maximum — Maximum possible score/value. — The maximum possible score or value of the DV. Code only if scale_type is not_empty.",
      "x-role": "scale_max"
     },
     "comparison_label": {
@@ -2524,8 +2524,8 @@
       "string",
       "null"
      ],
-     "title": "Comparison Label",
-     "description": "Comparison Label — Label of the specific contrast and timepoint, e.g. \"Good Bad Vaxx vs Control (post)\". — Label the specific contrast and timepoint, e.g. 'Good Bad Vaxx vs Control (post)'.",
+     "title": "Comparison",
+     "description": "Comparison — Label of the specific contrast and timepoint, e.g. \"Good Bad Vaxx vs Control (post)\". — Label the specific contrast and timepoint, e.g. 'Good Bad Vaxx vs Control (post)'.",
      "x-role": "comparison_label"
     },
     "group1_label": {
@@ -2533,8 +2533,8 @@
       "string",
       "null"
      ],
-     "title": "Group 1 Label",
-     "description": "Group 1 Label — First group name in the comparison. — The name of the first group in the comparison, as the paper names it - the group the n1i/m1i/sd1i values and the t/F statistics belong to.",
+     "title": "Group 1",
+     "description": "Group 1 — First group name in the comparison. — The name of the first group in the comparison, as the paper names it - the group the n1i/m1i/sd1i values and the t/F statistics belong to.",
      "x-role": "group1_label"
     },
     "group2_label": {
@@ -2542,8 +2542,8 @@
       "string",
       "null"
      ],
-     "title": "Group 2 Label",
-     "description": "Group 2 Label — Second group name in the comparison. — The name of the second group in the comparison, as the paper names it - the control arm for an eligible primary contrast.",
+     "title": "Group 2",
+     "description": "Group 2 — Second group name in the comparison. — The name of the second group in the comparison, as the paper names it - the control arm for an eligible primary contrast.",
      "x-role": "group2_label"
     },
     "contrast_type": {
@@ -2567,8 +2567,8 @@
       13,
       null
      ],
-     "title": "Contrast Type",
-     "description": "Contrast Type — Which two cells this contrast compares.\n1 - Primary treatment vs no-treatment control\n2 - Treatment vs active/placebo control\n3 - Dose-response: different doses compared\n4 - Within-person: the same people, pre vs post\n5 - Factorial main effect: one factor's average\n6 - Simple effect: one cell of a factorial\n7 - Other: describe it\n8 - Misinformation vs no misinformation\n9 - Informative message vs control\n10 - Factorial interaction: factors jointly\n11 - Omnibus model term: a whole-model test - never the eligible primary effect\n12 - Moderator main effect: a moderator's average\n13 - Non-intervention factor: a factor that is not the intervention, 8=Misinformation vs no misinformation, 9=Informative message vs control, 10=Factorial interaction, 11=Omnibus model term, 12=Moderator main effect, 13=Non-intervention factor. — 1 = primary treatment vs no-treatment control, 2 = treatment vs active/placebo control, 3 = dose-response, 4 = within-person, 5 = factorial main effect, 6 = simple effect, 7 = other, 8 = misinformation vs no misinformation, 9 = informative message vs control, 10 = factorial interaction, 11 = omnibus model term (never eligible), 12 = moderator main effect, 13 = non-intervention factor.",
+     "title": "Type of comparison",
+     "description": "Type of comparison — Which two cells this contrast compares.\n1 - Primary treatment vs no-treatment control\n2 - Treatment vs active/placebo control\n3 - Dose-response: different doses compared\n4 - Within-person: the same people, pre vs post\n5 - Factorial main effect: one factor's average\n6 - Simple effect: one cell of a factorial\n7 - Other: describe it\n8 - Misinformation vs no misinformation\n9 - Informative message vs control\n10 - Factorial interaction: factors jointly\n11 - Omnibus model term: a whole-model test - never the eligible primary effect\n12 - Moderator main effect: a moderator's average\n13 - Non-intervention factor: a factor that is not the intervention, 8=Misinformation vs no misinformation, 9=Informative message vs control, 10=Factorial interaction, 11=Omnibus model term, 12=Moderator main effect, 13=Non-intervention factor. — 1 = primary treatment vs no-treatment control, 2 = treatment vs active/placebo control, 3 = dose-response, 4 = within-person, 5 = factorial main effect, 6 = simple effect, 7 = other, 8 = misinformation vs no misinformation, 9 = informative message vs control, 10 = factorial interaction, 11 = omnibus model term (never eligible), 12 = moderator main effect, 13 = non-intervention factor.",
      "x-role": "contrast_type"
     },
     "eligible_primary": {
@@ -2581,8 +2581,8 @@
       1,
       null
      ],
-     "title": "Eligible Primary",
-     "description": "Eligible Primary — Is this the contrast the meta-analysis pools?\n1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention\n0 - not primary: any other contrast — 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible.",
+     "title": "Primary result",
+     "description": "Primary result — Is this the contrast the meta-analysis pools?\n1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention\n0 - not primary: any other contrast — 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible.",
      "x-role": "eligible_primary"
     },
     "timepoint_1": {
@@ -2590,8 +2590,8 @@
       "string",
       "null"
      ],
-     "title": "Timepoint 1",
-     "description": "Timepoint 1 — First timepoint label, e.g. \"post\", \"followup_4w\", \"pre\". — Put the measured timepoint in timepoint_1: 'post' for the immediate posttest, 'pre' for a pretest, 'followup_<n>' for a later measurement. Never pool a follow-up as an immediate posttest and never treat a pretest row as an outcome.",
+     "title": "Time",
+     "description": "Time — First timepoint label, e.g. \"post\", \"followup_4w\", \"pre\". — Put the measured timepoint in timepoint_1: 'post' for the immediate posttest, 'pre' for a pretest, 'followup_<n>' for a later measurement. Never pool a follow-up as an immediate posttest and never treat a pretest row as an outcome.",
      "x-role": "timepoint_1"
     },
     "timepoint_2": {
@@ -2599,8 +2599,8 @@
       "string",
       "null"
      ],
-     "title": "Timepoint 2",
-     "description": "Timepoint 2 — Second timepoint label, or null for cross-sectional single-time contrasts. — The comparison timepoint when the contrast is a change (e.g. 'post' when timepoint_1 = 'pre'), null for a cross-sectional single-time contrast. A pretest row is not an outcome: use it only as a pre-post change.",
+     "title": "Second time",
+     "description": "Second time — Second timepoint label, or null for cross-sectional single-time contrasts. — The comparison timepoint when the contrast is a change (e.g. 'post' when timepoint_1 = 'pre'), null for a cross-sectional single-time contrast. A pretest row is not an outcome: use it only as a pre-post change.",
      "x-role": "timepoint_2"
     },
     "posttest_type": {
@@ -2616,8 +2616,8 @@
       5,
       null
      ],
-     "title": "Posttest Type",
-     "description": "Posttest Type — When the outcome is measured.\n1 - Immediate: right after the intervention\n2 - Delayed: at a follow-up\n3 - Both: immediate and delayed\n4 - Cross-sectional: one shot, no post\n5 - Other: say which — 1 = immediate, 2 = delayed, 3 = both, 4 = cross-sectional, 5 = other.",
+     "title": "Posttest timing",
+     "description": "Posttest timing — When the outcome is measured.\n1 - Immediate: right after the intervention\n2 - Delayed: at a follow-up\n3 - Both: immediate and delayed\n4 - Cross-sectional: one shot, no post\n5 - Other: say which — 1 = immediate, 2 = delayed, 3 = both, 4 = cross-sectional, 5 = other.",
      "x-role": "posttest_type"
     },
     "delay_weeks": {
@@ -2634,8 +2634,8 @@
       "integer",
       "null"
      ],
-     "title": "N Pre Group 1",
-     "description": "N Pre Group 1 — Pre-test sample size group 1. — The pretest sample size of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives (n1i_pre, m1i_pre, sd1i_pre, n2i_pre, m2i_pre, sd2i_pre) and the six posttest ones; that pair is the 'descriptives' effect route - the preferred, always poolable one.",
+     "title": "N before, group 1",
+     "description": "N before, group 1 — Pre-test sample size group 1. — The pretest sample size of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives (n1i_pre, m1i_pre, sd1i_pre, n2i_pre, m2i_pre, sd2i_pre) and the six posttest ones; that pair is the 'descriptives' effect route - the preferred, always poolable one.",
      "x-role": "n1_pre"
     },
     "m1i_pre": {
@@ -2643,8 +2643,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Pre Group 1",
-     "description": "Mean Pre Group 1 — Pre-test mean group 1. — The pretest mean of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "Mean before, group 1",
+     "description": "Mean before, group 1 — Pre-test mean group 1. — The pretest mean of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "m1_pre"
     },
     "sd1i_pre": {
@@ -2652,8 +2652,8 @@
       "number",
       "null"
      ],
-     "title": "SD Pre Group 1",
-     "description": "SD Pre Group 1 — Pre-test SD group 1. — The pretest SD of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "SD before, group 1",
+     "description": "SD before, group 1 — Pre-test SD group 1. — The pretest SD of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "sd1_pre"
     },
     "n2i_pre": {
@@ -2661,8 +2661,8 @@
       "integer",
       "null"
      ],
-     "title": "N Pre Group 2",
-     "description": "N Pre Group 2 — Pre-test sample size group 2. — The pretest sample size of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "N before, group 2",
+     "description": "N before, group 2 — Pre-test sample size group 2. — The pretest sample size of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "n2_pre"
     },
     "m2i_pre": {
@@ -2670,8 +2670,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Pre Group 2",
-     "description": "Mean Pre Group 2 — Pre-test mean group 2. — The pretest mean of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "Mean before, group 2",
+     "description": "Mean before, group 2 — Pre-test mean group 2. — The pretest mean of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "m2_pre"
     },
     "sd2i_pre": {
@@ -2679,8 +2679,8 @@
       "number",
       "null"
      ],
-     "title": "SD Pre Group 2",
-     "description": "SD Pre Group 2 — Pre-test SD group 2. — The pretest SD of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "SD before, group 2",
+     "description": "SD before, group 2 — Pre-test SD group 2. — The pretest SD of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "sd2_pre"
     },
     "n1i_post": {
@@ -2688,8 +2688,8 @@
       "integer",
       "null"
      ],
-     "title": "N Post Group 1",
-     "description": "N Post Group 1 — Post-test sample size group 1. — The posttest sample size of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route - the preferred, always poolable one.",
+     "title": "N after, group 1",
+     "description": "N after, group 1 — Post-test sample size group 1. — The posttest sample size of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route - the preferred, always poolable one.",
      "x-role": "n1_post"
     },
     "m1i_post": {
@@ -2697,8 +2697,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Post Group 1",
-     "description": "Mean Post Group 1 — Post-test mean group 1. — The posttest mean of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "Mean after, group 1",
+     "description": "Mean after, group 1 — Post-test mean group 1. — The posttest mean of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "m1_post"
     },
     "sd1i_post": {
@@ -2706,8 +2706,8 @@
       "number",
       "null"
      ],
-     "title": "SD Post Group 1",
-     "description": "SD Post Group 1 — Post-test SD group 1. — The posttest SD of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "SD after, group 1",
+     "description": "SD after, group 1 — Post-test SD group 1. — The posttest SD of group 1, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "sd1_post"
     },
     "n2i_post": {
@@ -2715,8 +2715,8 @@
       "integer",
       "null"
      ],
-     "title": "N Post Group 2",
-     "description": "N Post Group 2 — Post-test sample size group 2. — The posttest sample size of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "N after, group 2",
+     "description": "N after, group 2 — Post-test sample size group 2. — The posttest sample size of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "n2_post"
     },
     "m2i_post": {
@@ -2724,8 +2724,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Post Group 2",
-     "description": "Mean Post Group 2 — Post-test mean group 2. — The posttest mean of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "Mean after, group 2",
+     "description": "Mean after, group 2 — Post-test mean group 2. — The posttest mean of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "m2_post"
     },
     "sd2i_post": {
@@ -2733,8 +2733,8 @@
       "number",
       "null"
      ],
-     "title": "SD Post Group 2",
-     "description": "SD Post Group 2 — Post-test SD group 2. — The posttest SD of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
+     "title": "SD after, group 2",
+     "description": "SD after, group 2 — Post-test SD group 2. — The posttest SD of group 2, read from the table cell that reports it. A pre-post row carries the six pretest descriptives and the six posttest ones; that pair is the 'descriptives' effect route.",
      "x-role": "sd2_post"
     },
     "n1i": {
@@ -2742,8 +2742,8 @@
       "integer",
       "null"
      ],
-     "title": "N Group 1",
-     "description": "N Group 1 — Sample size group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i): a DV row that carries all six is poolable on its own, and this is the PREFERRED route. The sample size of group 1 at the tested timepoint.",
+     "title": "N, group 1",
+     "description": "N, group 1 — Sample size group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i): a DV row that carries all six is poolable on its own, and this is the PREFERRED route. The sample size of group 1 at the tested timepoint.",
      "x-role": "n1"
     },
     "m1i": {
@@ -2751,8 +2751,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Group 1",
-     "description": "Mean Group 1 — Mean group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The mean of group 1 at the tested timepoint.",
+     "title": "Mean, group 1",
+     "description": "Mean, group 1 — Mean group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The mean of group 1 at the tested timepoint.",
      "x-role": "m1"
     },
     "sd1i": {
@@ -2760,8 +2760,8 @@
       "number",
       "null"
      ],
-     "title": "SD Group 1",
-     "description": "SD Group 1 — SD group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The SD of group 1 at the tested timepoint.",
+     "title": "SD, group 1",
+     "description": "SD, group 1 — SD group 1 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The SD of group 1 at the tested timepoint.",
      "x-role": "sd1"
     },
     "n2i": {
@@ -2769,8 +2769,8 @@
       "integer",
       "null"
      ],
-     "title": "N Group 2",
-     "description": "N Group 2 — Sample size group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The sample size of group 2 at the tested timepoint (the control arm for an eligible primary contrast).",
+     "title": "N, group 2",
+     "description": "N, group 2 — Sample size group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The sample size of group 2 at the tested timepoint (the control arm for an eligible primary contrast).",
      "x-role": "n2"
     },
     "m2i": {
@@ -2778,8 +2778,8 @@
       "number",
       "null"
      ],
-     "title": "Mean Group 2",
-     "description": "Mean Group 2 — Mean group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The mean of group 2 at the tested timepoint.",
+     "title": "Mean, group 2",
+     "description": "Mean, group 2 — Mean group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The mean of group 2 at the tested timepoint.",
      "x-role": "m2"
     },
     "sd2i": {
@@ -2787,8 +2787,8 @@
       "number",
       "null"
      ],
-     "title": "SD Group 2",
-     "description": "SD Group 2 — SD group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The SD of group 2 at the tested timepoint.",
+     "title": "SD, group 2",
+     "description": "SD, group 2 — SD group 2 for the tested timepoint (metafor alias). — Part of the 'descriptives' effect route (n1i, m1i, sd1i, n2i, m2i, sd2i) - the preferred, always poolable route. The SD of group 2 at the tested timepoint.",
      "x-role": "sd2"
     },
     "t_val": {
@@ -2796,8 +2796,8 @@
       "number",
       "null"
      ],
-     "title": "t Statistic",
-     "description": "t Statistic — Exact t-test statistic. — Part of the 't' effect route: t_val + (n1i and n2i, or n_total). A balanced two-arm design may give only n_total (n1 = n2 = n_total / 2).",
+     "title": "t statistic",
+     "description": "t statistic — Exact t-test statistic. — Part of the 't' effect route: t_val + (n1i and n2i, or n_total). A balanced two-arm design may give only n_total (n1 = n2 = n_total / 2).",
      "x-role": "t"
     },
     "F_val": {
@@ -2805,8 +2805,8 @@
       "number",
       "null"
      ],
-     "title": "F Statistic",
-     "description": "F Statistic — Exact F-statistic. — Part of the '1-df F' effect route: F_val + df_num + df_den + (n1i and n2i, or n_total). Only df_num == 1 is a two-arm contrast.",
+     "title": "F statistic",
+     "description": "F statistic — Exact F-statistic. — Part of the '1-df F' effect route: F_val + df_num + df_den + (n1i and n2i, or n_total). Only df_num == 1 is a two-arm contrast.",
      "x-role": "F"
     },
     "df_num": {
@@ -2814,8 +2814,8 @@
       "number",
       "null"
      ],
-     "title": "df Numerator",
-     "description": "df Numerator — Numerator df for F-tests. — The numerator df of the F test - part of the '1-df F' effect route. df_num > 1 means a multi-df omnibus: it compares more than two cells at once, cannot be signed, and must never be converted into a single two-arm d nor be the eligible primary effect.",
+     "title": "df numerator",
+     "description": "df numerator — Numerator df for F-tests. — The numerator df of the F test - part of the '1-df F' effect route. df_num > 1 means a multi-df omnibus: it compares more than two cells at once, cannot be signed, and must never be converted into a single two-arm d nor be the eligible primary effect.",
      "x-role": "df_num"
     },
     "df_den": {
@@ -2823,8 +2823,8 @@
       "number",
       "null"
      ],
-     "title": "df Denominator",
-     "description": "df Denominator — Denominator df for F-tests. — The denominator df of the F test - part of the '1-df F' effect route (F_val + df_num + df_den + n).",
+     "title": "df denominator",
+     "description": "df denominator — Denominator df for F-tests. — The denominator df of the F test - part of the '1-df F' effect route (F_val + df_num + df_den + n).",
      "x-role": "df_den"
     },
     "z_val": {
@@ -2832,8 +2832,8 @@
       "number",
       "null"
      ],
-     "title": "z Statistic",
-     "description": "z Statistic — Exact z statistic (e.g. logistic/ordinal regression). — The exact z statistic the paper reports (e.g. logistic or ordinal regression). It is not one of the eight effect routes on its own: report it, but the row still needs a route it can be pooled by.",
+     "title": "z statistic",
+     "description": "z statistic — Exact z statistic (e.g. logistic/ordinal regression). — The exact z statistic the paper reports (e.g. logistic or ordinal regression). It is not one of the eight effect routes on its own: report it, but the row still needs a route it can be pooled by.",
      "x-role": "z"
     },
     "chi2_val": {
@@ -2841,8 +2841,8 @@
       "number",
       "null"
      ],
-     "title": "Chi-square Statistic",
-     "description": "Chi-square Statistic — Exact chi-square statistic. — The exact chi-square statistic the paper reports. A multi-df chi2 is an omnibus: it is never the eligible primary effect and must not be converted into a single two-arm effect.",
+     "title": "Chi-square statistic",
+     "description": "Chi-square statistic — Exact chi-square statistic. — The exact chi-square statistic the paper reports. A multi-df chi2 is an omnibus: it is never the eligible primary effect and must not be converted into a single two-arm effect.",
      "x-role": "chi2"
     },
     "r_val": {
@@ -2850,8 +2850,8 @@
       "number",
       "null"
      ],
-     "title": "r Correlation",
-     "description": "r Correlation — Exact correlation coefficient. — Part of the 'r' effect route: r_val + n_total.",
+     "title": "Correlation r",
+     "description": "Correlation r — Exact correlation coefficient. — Part of the 'r' effect route: r_val + n_total.",
      "x-role": "r"
     },
     "n_total": {
@@ -2868,8 +2868,8 @@
       "number",
       "null"
      ],
-     "title": "Regression Beta",
-     "description": "Regression Beta — Unstandardized or standardized regression coefficient (state which in conversion_method). — Part of the 'regression coefficient' effect route: beta_val + (beta_se, sei or vi) or n_total.",
+     "title": "Regression beta",
+     "description": "Regression beta — Unstandardized or standardized regression coefficient (state which in conversion_method). — Part of the 'regression coefficient' effect route: beta_val + (beta_se, sei or vi) or n_total.",
      "x-role": "beta"
     },
     "beta_se": {
@@ -2877,8 +2877,8 @@
       "number",
       "null"
      ],
-     "title": "Regression Beta SE",
-     "description": "Regression Beta SE — Standard error of the regression coefficient. — The standard error of the regression coefficient - part of the 'regression coefficient' effect route.",
+     "title": "Regression beta, standard error",
+     "description": "Regression beta, standard error — Standard error of the regression coefficient. — The standard error of the regression coefficient - part of the 'regression coefficient' effect route.",
      "x-role": "beta_se"
     },
     "log_odds": {
@@ -2886,8 +2886,8 @@
       "number",
       "null"
      ],
-     "title": "Log Odds",
-     "description": "Log Odds — Log-odds coefficient. — The log-odds coefficient the paper reports.",
+     "title": "Log odds",
+     "description": "Log odds — Log-odds coefficient. — The log-odds coefficient the paper reports.",
      "x-role": "log_odds"
     },
     "odds_ratio": {
@@ -2895,8 +2895,8 @@
       "number",
       "null"
      ],
-     "title": "Odds Ratio",
-     "description": "Odds Ratio — Odds ratio. — Part of the 'odds ratio' effect route: odds_ratio + or_ci_low + or_ci_high.",
+     "title": "Odds ratio",
+     "description": "Odds ratio — Odds ratio. — Part of the 'odds ratio' effect route: odds_ratio + or_ci_low + or_ci_high.",
      "x-role": "or"
     },
     "or_ci_low": {
@@ -2904,8 +2904,8 @@
       "number",
       "null"
      ],
-     "title": "Odds Ratio CI Low",
-     "description": "Odds Ratio CI Low — Lower bound of the odds-ratio confidence interval. — The lower bound of the odds-ratio confidence interval - part of the 'odds ratio' effect route.",
+     "title": "Odds ratio CI, lower",
+     "description": "Odds ratio CI, lower — Lower bound of the odds-ratio confidence interval. — The lower bound of the odds-ratio confidence interval - part of the 'odds ratio' effect route.",
      "x-role": "or_ci_low"
     },
     "or_ci_high": {
@@ -2913,8 +2913,8 @@
       "number",
       "null"
      ],
-     "title": "Odds Ratio CI High",
-     "description": "Odds Ratio CI High — Upper bound of the odds-ratio confidence interval. — The upper bound of the odds-ratio confidence interval - part of the 'odds ratio' effect route.",
+     "title": "Odds ratio CI, upper",
+     "description": "Odds ratio CI, upper — Upper bound of the odds-ratio confidence interval. — The upper bound of the odds-ratio confidence interval - part of the 'odds ratio' effect route.",
      "x-role": "or_ci_high"
     },
     "risk_ratio": {
@@ -2922,8 +2922,8 @@
       "number",
       "null"
      ],
-     "title": "Risk Ratio",
-     "description": "Risk Ratio — Risk ratio. — The risk ratio the paper reports.",
+     "title": "Risk ratio",
+     "description": "Risk ratio — Risk ratio. — The risk ratio the paper reports.",
      "x-role": "rr"
     },
     "p_val": {
@@ -2931,8 +2931,8 @@
       "number",
       "null"
      ],
-     "title": "p Value",
-     "description": "p Value — Exact p-value, or the reported bound when censored. — The exact p-value, or the reported bound when the p-value is censored. A p-value alone is not an effect: leave the effect empty and record the reason in missing_metrics_reason unless the p-value came with a usable statistic.",
+     "title": "p value",
+     "description": "p value — Exact p-value, or the reported bound when censored. — The exact p-value, or the reported bound when the p-value is censored. A p-value alone is not an effect: leave the effect empty and record the reason in missing_metrics_reason unless the p-value came with a usable statistic.",
      "x-role": "p"
     },
     "p_censored": {
@@ -2945,8 +2945,8 @@
       1,
       null
      ],
-     "title": "p Censored",
-     "description": "p Censored — Is the p-value an inequality?\n0 - exact value\n1 - reported as an inequality (e.g. p<.001) — 1 = the p-value was reported as an inequality (e.g. p < .001), 0 = an exact value.",
+     "title": "p value given as",
+     "description": "p value given as — Is the p-value an inequality?\n0 - exact value\n1 - reported as an inequality (e.g. p<.001) — 1 = the p-value was reported as an inequality (e.g. p < .001), 0 = an exact value.",
      "x-role": "p_censored"
     },
     "eta2_p": {
@@ -2954,8 +2954,8 @@
       "number",
       "null"
      ],
-     "title": "Partial Eta Squared",
-     "description": "Partial Eta Squared — Partial eta-squared for ANOVA effects. — The partial eta-squared the paper reports. A multi-df eta2 is an omnibus: it is never the eligible primary effect and must not be converted into a single two-arm effect.",
+     "title": "Partial eta squared",
+     "description": "Partial eta squared — Partial eta-squared for ANOVA effects. — The partial eta-squared the paper reports. A multi-df eta2 is an omnibus: it is never the eligible primary effect and must not be converted into a single two-arm effect.",
      "x-role": "eta2p"
     },
     "eta2_p_ci_low": {
@@ -2963,8 +2963,8 @@
       "number",
       "null"
      ],
-     "title": "Partial Eta Squared CI Low",
-     "description": "Partial Eta Squared CI Low — Lower bound of the partial eta-squared CI. — The lower bound of the partial eta-squared confidence interval.",
+     "title": "Partial eta squared CI, lower",
+     "description": "Partial eta squared CI, lower — Lower bound of the partial eta-squared CI. — The lower bound of the partial eta-squared confidence interval.",
      "x-role": "eta2p_ci_low"
     },
     "eta2_p_ci_high": {
@@ -2972,8 +2972,8 @@
       "number",
       "null"
      ],
-     "title": "Partial Eta Squared CI High",
-     "description": "Partial Eta Squared CI High — Upper bound of the partial eta-squared CI. — The upper bound of the partial eta-squared confidence interval.",
+     "title": "Partial eta squared CI, upper",
+     "description": "Partial eta squared CI, upper — Upper bound of the partial eta-squared CI. — The upper bound of the partial eta-squared confidence interval.",
      "x-role": "eta2p_ci_high"
     },
     "d_val": {
@@ -2999,8 +2999,8 @@
       "number",
       "null"
      ],
-     "title": "d CI Low",
-     "description": "d CI Low — Lower CI bound for d. — The lower confidence bound the paper reports for d.",
+     "title": "d CI, lower",
+     "description": "d CI, lower — Lower CI bound for d. — The lower confidence bound the paper reports for d.",
      "x-role": "d_ci_low"
     },
     "d_ci_high": {
@@ -3008,8 +3008,8 @@
       "number",
       "null"
      ],
-     "title": "d CI High",
-     "description": "d CI High — Upper CI bound for d. — The upper confidence bound the paper reports for d.",
+     "title": "d CI, upper",
+     "description": "d CI, upper — Upper CI bound for d. — The upper confidence bound the paper reports for d.",
      "x-role": "d_ci_high"
     },
     "g_ci_low": {
@@ -3017,8 +3017,8 @@
       "number",
       "null"
      ],
-     "title": "g CI Low",
-     "description": "g CI Low — Lower CI bound for g. — The lower confidence bound the paper reports for g.",
+     "title": "g CI, lower",
+     "description": "g CI, lower — Lower CI bound for g. — The lower confidence bound the paper reports for g.",
      "x-role": "g_ci_low"
     },
     "g_ci_high": {
@@ -3026,8 +3026,8 @@
       "number",
       "null"
      ],
-     "title": "g CI High",
-     "description": "g CI High — Upper CI bound for g. — The upper confidence bound the paper reports for g.",
+     "title": "g CI, upper",
+     "description": "g CI, upper — Upper CI bound for g. — The upper confidence bound the paper reports for g.",
      "x-role": "g_ci_high"
     },
     "d_se": {
@@ -3035,8 +3035,8 @@
       "number",
       "null"
      ],
-     "title": "d SE",
-     "description": "d SE — Standard error for d. — The standard error the paper reports for d.",
+     "title": "d, standard error",
+     "description": "d, standard error — Standard error for d. — The standard error the paper reports for d.",
      "x-role": "d_se"
     },
     "g_se": {
@@ -3044,8 +3044,8 @@
       "number",
       "null"
      ],
-     "title": "g SE",
-     "description": "g SE — Standard error for g. — The standard error the paper reports for g.",
+     "title": "g, standard error",
+     "description": "g, standard error — Standard error for g. — The standard error the paper reports for g.",
      "x-role": "g_se"
     },
     "yi": {
@@ -3053,8 +3053,8 @@
       "number",
       "null"
      ],
-     "title": "Effect Size (yi)",
-     "description": "Effect Size (yi) — Standardized effect size estimate used for meta-analysis. — Part of the 'reported effect' effect route: yi + (vi or sei).",
+     "title": "Effect size",
+     "description": "Effect size — Standardized effect size estimate used for meta-analysis. — Part of the 'reported effect' effect route: yi + (vi or sei).",
      "x-role": "yi"
     },
     "vi": {
@@ -3062,8 +3062,8 @@
       "number",
       "null"
      ],
-     "title": "Effect Size Variance (vi)",
-     "description": "Effect Size Variance (vi) — Variance of the effect size. — The variance of the effect size - part of the 'reported effect' effect route (yi + vi or sei).",
+     "title": "Effect size variance",
+     "description": "Effect size variance — Variance of the effect size. — The variance of the effect size - part of the 'reported effect' effect route (yi + vi or sei).",
      "x-role": "vi"
     },
     "sei": {
@@ -3071,8 +3071,8 @@
       "number",
       "null"
      ],
-     "title": "Effect Size SE (sei)",
-     "description": "Effect Size SE (sei) — Standard error of the effect size. — The standard error of the effect size - part of the 'reported effect' effect route (yi + vi or sei).",
+     "title": "Effect size standard error",
+     "description": "Effect size standard error — Standard error of the effect size. — The standard error of the effect size - part of the 'reported effect' effect route (yi + vi or sei).",
      "x-role": "sei"
     },
     "effect_size_type_reported": {
@@ -3105,8 +3105,8 @@
       "g_val",
       null
      ],
-     "title": "Effect Size Type Reported",
-     "description": "Effect Size Type Reported — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
+     "title": "Reported effect size",
+     "description": "Reported effect size — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
      "x-role": "effect_type_reported"
     },
     "effect_favors": {
@@ -3114,8 +3114,8 @@
       "string",
       "null"
      ],
-     "title": "Effect Favors",
-     "description": "Effect Favors — Which group/condition the sign favors (e.g. \"treatment\", \"control\", \"group1\"). — Which group/condition the sign favours, e.g. 'treatment', 'control', 'group1'.",
+     "title": "Effect favors",
+     "description": "Effect favors — Which group/condition the sign favors (e.g. \"treatment\", \"control\", \"group1\"). — Which group/condition the sign favours, e.g. 'treatment', 'control', 'group1'.",
      "x-role": "effect_favors"
     },
     "effect_direction_meaning": {
@@ -3123,8 +3123,8 @@
       "string",
       "null"
      ],
-     "title": "Effect Direction Meaning",
-     "description": "Effect Direction Meaning — Interpretation of a positive sign (e.g. \"positive = treatment reduced misinformation beliefs\"). — What a positive sign means, e.g. 'positive = treatment reduced misinformation beliefs'.",
+     "title": "What the direction means",
+     "description": "What the direction means — Interpretation of a positive sign (e.g. \"positive = treatment reduced misinformation beliefs\"). — What a positive sign means, e.g. 'positive = treatment reduced misinformation beliefs'.",
      "x-role": "effect_direction_meaning"
     },
     "conversion_method": {
@@ -3132,8 +3132,8 @@
       "string",
       "null"
      ],
-     "title": "Conversion Method",
-     "description": "Conversion Method — How yi/vi were obtained, e.g. \"reported d\", \"t+n to d\", \"d to vi formula\". — How yi and vi were obtained, e.g. 'reported d', 't+n to d', 'd to vi formula'. State any assumption and its size here when a value had to be estimated (an imputed SD, an F with df_num > 1, a p-value-only result), and only enter the effect when the leeway is small (<= 10%).",
+     "title": "Conversion method",
+     "description": "Conversion method — How yi/vi were obtained, e.g. \"reported d\", \"t+n to d\", \"d to vi formula\". — How yi and vi were obtained, e.g. 'reported d', 't+n to d', 'd to vi formula'. State any assumption and its size here when a value had to be estimated (an imputed SD, an F with df_num > 1, a p-value-only result), and only enter the effect when the leeway is small (<= 10%).",
      "x-role": "conversion_method"
     },
     "conversion_inputs": {
@@ -3141,8 +3141,8 @@
       "object",
       "null"
      ],
-     "title": "Conversion Inputs",
-     "description": "Conversion Inputs — Inputs used for conversion, e.g. {\"n1i\":181,\"n2i\":199,\"t_val\":9.2}. — The inputs used for the conversion, e.g. {\"n1i\": 181, \"n2i\": 199, \"t_val\": 9.2}.",
+     "title": "Conversion inputs",
+     "description": "Conversion inputs — Inputs used for conversion, e.g. {\"n1i\":181,\"n2i\":199,\"t_val\":9.2}. — The inputs used for the conversion, e.g. {\"n1i\": 181, \"n2i\": 199, \"t_val\": 9.2}.",
      "x-role": "conversion_inputs"
     },
     "cell_descriptives": {
@@ -3186,8 +3186,8 @@
       },
       "additionalProperties": true
      },
-     "title": "Cell Descriptives",
-     "description": "Cell Descriptives — Array of objects, one per group-time cell, each {\"group\": string, \"timepoint\": string, \"n\": number|null, \"mean\": number|null, \"sd\": number|null}. — One entry per group-time cell: {\"group\": string, \"timepoint\": string, \"n\": number|null, \"mean\": number|null, \"sd\": number|null}.",
+     "title": "Descriptives per group and time",
+     "description": "Descriptives per group and time — Array of objects, one per group-time cell, each {\"group\": string, \"timepoint\": string, \"n\": number|null, \"mean\": number|null, \"sd\": number|null}. — One entry per group-time cell: {\"group\": string, \"timepoint\": string, \"n\": number|null, \"mean\": number|null, \"sd\": number|null}.",
      "x-role": "cell_descriptives"
     },
     "missing_metrics_reason": {
@@ -3195,8 +3195,8 @@
       "string",
       "null"
      ],
-     "title": "Missing Metrics Reason",
-     "description": "Missing Metrics Reason — Short explanation when no full descriptives or fallback statistics are available; empty string otherwise. — Required when the row carries no usable effect: say concretely what is missing and name the paragraph or table you searched, e.g. 'only an omnibus F (df = 2, 3) is reported in the results paragraph; no pairwise statistics in Table 3'. Never use it for a label such as 'insufficient reporting'. Leave it empty when the row has a usable effect.",
+     "title": "Why numbers are missing",
+     "description": "Why numbers are missing — Short explanation when no full descriptives or fallback statistics are available; empty string otherwise. — Required when the row carries no usable effect: say concretely what is missing and name the paragraph or table you searched, e.g. 'only an omnibus F (df = 2, 3) is reported in the results paragraph; no pairwise statistics in Table 3'. Never use it for a label such as 'insufficient reporting'. Leave it empty when the row has a usable effect.",
      "x-role": "missing_reason"
     },
     "source_location": {
@@ -3204,8 +3204,8 @@
       "string",
       "null"
      ],
-     "title": "Source Location",
-     "description": "Source Location — Where the statistic is reported in the paper, e.g. \"Table 2, p. 7\", \"Fig. 1\", \"Sect. 3.2\"; empty string when truly absent. — Where the statistic is reported in the paper, e.g. 'Table 2, p. 7', 'Fig. 1', 'Sect. 3.2'. Empty string only when the source is truly absent.",
+     "title": "Source location",
+     "description": "Source location — Where the statistic is reported in the paper, e.g. \"Table 2, p. 7\", \"Fig. 1\", \"Sect. 3.2\"; empty string when truly absent. — Where the statistic is reported in the paper, e.g. 'Table 2, p. 7', 'Fig. 1', 'Sect. 3.2'. Empty string only when the source is truly absent.",
      "x-role": "source_location"
     },
     "source_quote": {
@@ -3213,8 +3213,8 @@
       "string",
       "null"
      ],
-     "title": "Source Quote",
-     "description": "Source Quote — Verbatim statistic from the paper, e.g. \"d = 0.31, 95% CI [0.12, 0.50]\"; must be findable in Text/<Key>.txt after whitespace normalisation. — The verbatim statistic from the paper, e.g. 'd = 0.31, 95% CI [0.12, 0.50]'. Copy it word for word from the paper or Text/<Key>.txt - do not paraphrase it; it must be findable in the text after whitespace normalisation. If the quote cannot be found, shorten it to a contiguous phrase and retry; if it crosses a page break or sits in an image-only table, quote the table caption or the sentence that introduces the table.",
+     "title": "Source quote",
+     "description": "Source quote — Verbatim statistic from the paper, e.g. \"d = 0.31, 95% CI [0.12, 0.50]\"; must be findable in Text/<Key>.txt after whitespace normalisation. — The verbatim statistic from the paper, e.g. 'd = 0.31, 95% CI [0.12, 0.50]'. Copy it word for word from the paper or Text/<Key>.txt - do not paraphrase it; it must be findable in the text after whitespace normalisation. If the quote cannot be found, shorten it to a contiguous phrase and retry; if it crosses a page break or sits in an image-only table, quote the table caption or the sentence that introduces the table.",
      "x-role": "source_quote"
     },
     "source_span": {

@@ -1576,7 +1576,7 @@
  "dv_fields": [
   {
    "name": "dv_name",
-   "label": "DV Name",
+   "label": "Outcome name",
    "group": "Other",
    "type": "string",
    "base_type": "string",
@@ -1590,7 +1590,7 @@
   },
   {
    "name": "dv_domain",
-   "label": "DV Domains",
+   "label": "Domains",
    "group": "Other",
    "type": "list",
    "base_type": "list",
@@ -1615,7 +1615,7 @@
   },
   {
    "name": "score_types",
-   "label": "Score Types",
+   "label": "Score types",
    "group": "Other",
    "type": "list",
    "base_type": "list",
@@ -1651,7 +1651,7 @@
   },
   {
    "name": "discernment_defined_as",
-   "label": "Discernment Defined As",
+   "label": "How discernment is defined",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1665,7 +1665,7 @@
   },
   {
    "name": "dv_polarity",
-   "label": "DV Polarity",
+   "label": "Better if",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1677,11 +1677,11 @@
    "options": [
     {
      "value": 0,
-     "label": "higher score is worse"
+     "label": "Lower score"
     },
     {
      "value": 1,
-     "label": "higher score is better/protective"
+     "label": "Higher score"
     }
    ],
    "layer": "outcome",
@@ -1689,7 +1689,7 @@
   },
   {
    "name": "scale_type",
-   "label": "Scale Type",
+   "label": "Scale type",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1733,7 +1733,7 @@
   },
   {
    "name": "scale_points",
-   "label": "Scale Points",
+   "label": "Scale points",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1747,7 +1747,7 @@
   },
   {
    "name": "scale_min",
-   "label": "Scale Min",
+   "label": "Scale minimum",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -1761,7 +1761,7 @@
   },
   {
    "name": "scale_max",
-   "label": "Scale Max",
+   "label": "Scale maximum",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -1775,7 +1775,7 @@
   },
   {
    "name": "comparison_label",
-   "label": "Comparison Label",
+   "label": "Comparison",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1789,7 +1789,7 @@
   },
   {
    "name": "group1_label",
-   "label": "Group 1 Label",
+   "label": "Group 1",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1803,7 +1803,7 @@
   },
   {
    "name": "group2_label",
-   "label": "Group 2 Label",
+   "label": "Group 2",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1817,7 +1817,7 @@
   },
   {
    "name": "contrast_type",
-   "label": "Contrast Type",
+   "label": "Type of comparison",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1885,7 +1885,7 @@
   },
   {
    "name": "eligible_primary",
-   "label": "Eligible Primary",
+   "label": "Primary result",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1909,7 +1909,7 @@
   },
   {
    "name": "timepoint_1",
-   "label": "Timepoint 1",
+   "label": "Time",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1923,7 +1923,7 @@
   },
   {
    "name": "timepoint_2",
-   "label": "Timepoint 2",
+   "label": "Second time",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -1937,7 +1937,7 @@
   },
   {
    "name": "posttest_type",
-   "label": "Posttest Type",
+   "label": "Posttest timing",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -1987,7 +1987,7 @@
   },
   {
    "name": "n1i_pre",
-   "label": "N Pre Group 1",
+   "label": "N before, group 1",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2001,7 +2001,7 @@
   },
   {
    "name": "m1i_pre",
-   "label": "Mean Pre Group 1",
+   "label": "Mean before, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2015,7 +2015,7 @@
   },
   {
    "name": "sd1i_pre",
-   "label": "SD Pre Group 1",
+   "label": "SD before, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2029,7 +2029,7 @@
   },
   {
    "name": "n2i_pre",
-   "label": "N Pre Group 2",
+   "label": "N before, group 2",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2043,7 +2043,7 @@
   },
   {
    "name": "m2i_pre",
-   "label": "Mean Pre Group 2",
+   "label": "Mean before, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2057,7 +2057,7 @@
   },
   {
    "name": "sd2i_pre",
-   "label": "SD Pre Group 2",
+   "label": "SD before, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2071,7 +2071,7 @@
   },
   {
    "name": "n1i_post",
-   "label": "N Post Group 1",
+   "label": "N after, group 1",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2085,7 +2085,7 @@
   },
   {
    "name": "m1i_post",
-   "label": "Mean Post Group 1",
+   "label": "Mean after, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2099,7 +2099,7 @@
   },
   {
    "name": "sd1i_post",
-   "label": "SD Post Group 1",
+   "label": "SD after, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2113,7 +2113,7 @@
   },
   {
    "name": "n2i_post",
-   "label": "N Post Group 2",
+   "label": "N after, group 2",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2127,7 +2127,7 @@
   },
   {
    "name": "m2i_post",
-   "label": "Mean Post Group 2",
+   "label": "Mean after, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2141,7 +2141,7 @@
   },
   {
    "name": "sd2i_post",
-   "label": "SD Post Group 2",
+   "label": "SD after, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2155,7 +2155,7 @@
   },
   {
    "name": "n1i",
-   "label": "N Group 1",
+   "label": "N, group 1",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2169,7 +2169,7 @@
   },
   {
    "name": "m1i",
-   "label": "Mean Group 1",
+   "label": "Mean, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2183,7 +2183,7 @@
   },
   {
    "name": "sd1i",
-   "label": "SD Group 1",
+   "label": "SD, group 1",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2197,7 +2197,7 @@
   },
   {
    "name": "n2i",
-   "label": "N Group 2",
+   "label": "N, group 2",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2211,7 +2211,7 @@
   },
   {
    "name": "m2i",
-   "label": "Mean Group 2",
+   "label": "Mean, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2225,7 +2225,7 @@
   },
   {
    "name": "sd2i",
-   "label": "SD Group 2",
+   "label": "SD, group 2",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2239,7 +2239,7 @@
   },
   {
    "name": "t_val",
-   "label": "t Statistic",
+   "label": "t statistic",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2253,7 +2253,7 @@
   },
   {
    "name": "F_val",
-   "label": "F Statistic",
+   "label": "F statistic",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2267,7 +2267,7 @@
   },
   {
    "name": "df_num",
-   "label": "df Numerator",
+   "label": "df numerator",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2281,7 +2281,7 @@
   },
   {
    "name": "df_den",
-   "label": "df Denominator",
+   "label": "df denominator",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2295,7 +2295,7 @@
   },
   {
    "name": "z_val",
-   "label": "z Statistic",
+   "label": "z statistic",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2309,7 +2309,7 @@
   },
   {
    "name": "chi2_val",
-   "label": "Chi-square Statistic",
+   "label": "Chi-square statistic",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2323,7 +2323,7 @@
   },
   {
    "name": "r_val",
-   "label": "r Correlation",
+   "label": "Correlation r",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2351,7 +2351,7 @@
   },
   {
    "name": "beta_val",
-   "label": "Regression Beta",
+   "label": "Regression beta",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2365,7 +2365,7 @@
   },
   {
    "name": "beta_se",
-   "label": "Regression Beta SE",
+   "label": "Regression beta, standard error",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2379,7 +2379,7 @@
   },
   {
    "name": "log_odds",
-   "label": "Log Odds",
+   "label": "Log odds",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2393,7 +2393,7 @@
   },
   {
    "name": "odds_ratio",
-   "label": "Odds Ratio",
+   "label": "Odds ratio",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2407,7 +2407,7 @@
   },
   {
    "name": "or_ci_low",
-   "label": "Odds Ratio CI Low",
+   "label": "Odds ratio CI, lower",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2421,7 +2421,7 @@
   },
   {
    "name": "or_ci_high",
-   "label": "Odds Ratio CI High",
+   "label": "Odds ratio CI, upper",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2435,7 +2435,7 @@
   },
   {
    "name": "risk_ratio",
-   "label": "Risk Ratio",
+   "label": "Risk ratio",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2449,7 +2449,7 @@
   },
   {
    "name": "p_val",
-   "label": "p Value",
+   "label": "p value",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2463,7 +2463,7 @@
   },
   {
    "name": "p_censored",
-   "label": "p Censored",
+   "label": "p value given as",
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
@@ -2487,7 +2487,7 @@
   },
   {
    "name": "eta2_p",
-   "label": "Partial Eta Squared",
+   "label": "Partial eta squared",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2501,7 +2501,7 @@
   },
   {
    "name": "eta2_p_ci_low",
-   "label": "Partial Eta Squared CI Low",
+   "label": "Partial eta squared CI, lower",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2515,7 +2515,7 @@
   },
   {
    "name": "eta2_p_ci_high",
-   "label": "Partial Eta Squared CI High",
+   "label": "Partial eta squared CI, upper",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2557,7 +2557,7 @@
   },
   {
    "name": "d_ci_low",
-   "label": "d CI Low",
+   "label": "d CI, lower",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2571,7 +2571,7 @@
   },
   {
    "name": "d_ci_high",
-   "label": "d CI High",
+   "label": "d CI, upper",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2585,7 +2585,7 @@
   },
   {
    "name": "g_ci_low",
-   "label": "g CI Low",
+   "label": "g CI, lower",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2599,7 +2599,7 @@
   },
   {
    "name": "g_ci_high",
-   "label": "g CI High",
+   "label": "g CI, upper",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2613,7 +2613,7 @@
   },
   {
    "name": "d_se",
-   "label": "d SE",
+   "label": "d, standard error",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2627,7 +2627,7 @@
   },
   {
    "name": "g_se",
-   "label": "g SE",
+   "label": "g, standard error",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2641,7 +2641,7 @@
   },
   {
    "name": "yi",
-   "label": "Effect Size (yi)",
+   "label": "Effect size",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2655,7 +2655,7 @@
   },
   {
    "name": "vi",
-   "label": "Effect Size Variance (vi)",
+   "label": "Effect size variance",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2669,7 +2669,7 @@
   },
   {
    "name": "sei",
-   "label": "Effect Size SE (sei)",
+   "label": "Effect size standard error",
    "group": "Other",
    "type": "number|null",
    "base_type": "number",
@@ -2683,7 +2683,7 @@
   },
   {
    "name": "effect_size_type_reported",
-   "label": "Effect Size Type Reported",
+   "label": "Reported effect size",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -2743,7 +2743,7 @@
   },
   {
    "name": "effect_favors",
-   "label": "Effect Favors",
+   "label": "Effect favors",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -2757,7 +2757,7 @@
   },
   {
    "name": "effect_direction_meaning",
-   "label": "Effect Direction Meaning",
+   "label": "What the direction means",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -2771,7 +2771,7 @@
   },
   {
    "name": "conversion_method",
-   "label": "Conversion Method",
+   "label": "Conversion method",
    "group": "Other",
    "type": "string|null",
    "base_type": "string",
@@ -2785,7 +2785,7 @@
   },
   {
    "name": "conversion_inputs",
-   "label": "Conversion Inputs",
+   "label": "Conversion inputs",
    "group": "Other",
    "type": "object|null",
    "base_type": "object",
@@ -2799,7 +2799,7 @@
   },
   {
    "name": "cell_descriptives",
-   "label": "Cell Descriptives",
+   "label": "Descriptives per group and time",
    "group": "Other",
    "type": "list",
    "base_type": "list",
@@ -2835,7 +2835,7 @@
   },
   {
    "name": "missing_metrics_reason",
-   "label": "Missing Metrics Reason",
+   "label": "Why numbers are missing",
    "group": "Other",
    "type": "string",
    "base_type": "string",
@@ -2849,7 +2849,7 @@
   },
   {
    "name": "source_location",
-   "label": "Source Location",
+   "label": "Source location",
    "group": "Other",
    "type": "string",
    "base_type": "string",
@@ -2863,7 +2863,7 @@
   },
   {
    "name": "source_quote",
-   "label": "Source Quote",
+   "label": "Source quote",
    "group": "Other",
    "type": "string",
    "base_type": "string",
