@@ -2473,6 +2473,21 @@
      "description": "Better if — Direction of a good score (per DV, never assumed).\n1 - higher score is better/protective: more discernment or accuracy\n0 - higher score is worse: more misinformation belief or sharing\n(empty = not applicable) — 1 = higher is better/protective, 0 = higher is worse, null = not applicable. Derive it per DV, never assume it: more discernment, more credibility for TRUE news, LESS sharing of FALSE news and more analytic processing are better (1). A rating where higher means more belief in or sharing of false information is 0. The polarity depends on the domain and on the stimulus veracity, so read dv_domain and score_types before answering.",
      "x-role": "polarity"
     },
+    "outcome_scope": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "core",
+      "transfer",
+      "unrelated",
+      null
+     ],
+     "title": "Outcome scope",
+     "description": "Outcome scope — Which outcome family this result measures.\ncore - misinformation susceptibility: belief, credibility or accuracy judgements, discernment, sharing of (mis)information, verification behaviour\ntransfer - related but peripheral: metacognition or confidence, attitudes or intentions the misinformation targets, media-literacy self-efficacy, related knowledge. Code Primary result 0, and use it only for a comparison that would otherwise qualify (intervention vs control, not a part of a total)\nunrelated - not an outcome of the question: well-being, screen time, favourability, language skills, manipulation checks, mediators\n(empty = not judged yet: the row counts as before) — core = misinformation susceptibility (belief, credibility or accuracy judgements, discernment, sharing of (mis)information, verification behaviour). transfer = related but peripheral (metacognition or confidence, attitudes or intentions the misinformation targets, media-literacy self-efficacy, related knowledge): code eligible_primary 0, set dv_polarity, and use it only for a comparison that would otherwise qualify (intervention vs control, not a part of a total). unrelated = anything else (well-being, screen time, favourability, manipulation checks, mediators). Empty = not judged yet.",
+     "x-role": "outcome_scope"
+    },
     "scale_type": {
      "type": [
       "integer",

@@ -1688,6 +1688,34 @@
    "advanced": false
   },
   {
+   "name": "outcome_scope",
+   "label": "Outcome scope",
+   "group": "Other",
+   "type": "string|null",
+   "base_type": "string",
+   "description": "Which outcome family this result measures.\ncore - misinformation susceptibility: belief, credibility or accuracy judgements, discernment, sharing of (mis)information, verification behaviour\ntransfer - related but peripheral: metacognition or confidence, attitudes or intentions the misinformation targets, media-literacy self-efficacy, related knowledge. Code Primary result 0, and use it only for a comparison that would otherwise qualify (intervention vs control, not a part of a total)\nunrelated - not an outcome of the question: well-being, screen time, favourability, language skills, manipulation checks, mediators\n(empty = not judged yet: the row counts as before)",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "editor": "select",
+   "options": [
+    {
+     "value": "core",
+     "label": "Core"
+    },
+    {
+     "value": "transfer",
+     "label": "Transfer"
+    },
+    {
+     "value": "unrelated",
+     "label": "Unrelated"
+    }
+   ],
+   "layer": "outcome",
+   "advanced": false
+  },
+  {
    "name": "scale_type",
    "label": "Scale type",
    "group": "Other",
