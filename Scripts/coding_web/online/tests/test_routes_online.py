@@ -170,6 +170,33 @@ def test_done_works_for_an_online_project(client, make_node, server):
     assert any(r["key"] == "K1" and r["tag"] == "A" and r["stage"] == "coding" for r in rows)
 
 
+def test_done_mark_can_be_taken_back_in_a_local_project(client, tmp_path):
+    local = tmp_path / "local-project"
+    (local / "Papers").mkdir(parents=True)
+    (local / "Text").mkdir()
+    S.configure(str(local))
+    for tag in ("A", "B"):
+        client.post("/api/online/done", json={"key": "K1", "stage": "coding", "tag": tag})
+    resp = client.delete("/api/online/done", json={"key": "K1", "stage": "coding", "tag": "A"})
+    assert resp.status_code == 200, resp.get_json()
+    rows = client.get("/api/online/done").get_json()["done"]
+    assert rows == [{"key": "K1", "stage": "coding", "tag": "B"}]
+    assert client.delete("/api/online/done", json={"key": "K1"}).status_code == 400
+
+
+def test_only_the_owner_reopens_a_paper_online(client, make_node, server):
+    node = make_node("a")
+    _open(client, node)
+    client.post("/api/online/done", json={"key": "K1", "stage": "coding", "tag": "A"})
+    resp = client.delete("/api/online/done", json={"key": "K1", "stage": "coding", "tag": "A"})
+    assert resp.status_code == 403, resp.get_json()
+    assert ("A", "K1", "coding") in server.projects[PID]["done"]
+    server.projects[PID]["members"]["a"].role = "owner"
+    resp = client.delete("/api/online/done", json={"key": "K1", "stage": "coding", "tag": "A"})
+    assert resp.status_code == 200, resp.get_json()
+    assert ("A", "K1", "coding") not in server.projects[PID]["done"]
+
+
 def test_done_offline_answers_ok_lists_the_mark_and_sends_it_on_reconnect(client, make_node, server):
     """Finish paper works offline: 200, the mark is listed, and it lands later."""
     node = make_node("a")

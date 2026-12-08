@@ -1485,6 +1485,39 @@ def api_done_mark():
     return jsonify({"ok": True, **row})
 
 
+@bp.delete("/api/online/done")
+def api_done_reopen():
+    """Take a "finished" mark back ("Mark unfinished" on the Coding tab).
+
+    In an online project only the owner may do that (a finished mark lifts the
+    blinding of the study), which the server / share enforces.
+    """
+    payload = request.get_json(force=True, silent=True) or {}
+    key = str(payload.get("key") or "").strip()
+    stage = str(payload.get("stage") or "").strip()
+    tag = str(payload.get("tag") or "").strip()
+    if not key or not stage or not tag:
+        return _err("bad_request", "key, stage and tag are required", 400)
+    if stage not in protocol.STAGES:
+        return _err("bad_request", f"stage must be one of {', '.join(protocol.STAGES)}", 400)
+    if S.online and _STORE is not None:
+        try:
+            _STORE.reopen_done(key, stage, tag)
+        except ForbiddenError as exc:
+            return _err("forbidden", str(exc), 403)
+        except OfflineError as exc:
+            return _err("offline", str(exc), 503)
+        except OnlineError as exc:
+            return _err("error", str(exc), 502)
+        return jsonify({"ok": True, "key": key, "stage": stage, "tag": tag})
+    with _LOCAL_DONE_LOCK:
+        marks = _local_done_read()
+        kept = [r for r in marks if r != {"key": key, "stage": stage, "tag": tag}]
+        if len(kept) != len(marks):
+            _local_done_write(kept)
+    return jsonify({"ok": True, "key": key, "stage": stage, "tag": tag})
+
+
 @bp.get("/api/online/done")
 def api_done_list():
     stage = (request.args.get("stage") or "").strip() or None

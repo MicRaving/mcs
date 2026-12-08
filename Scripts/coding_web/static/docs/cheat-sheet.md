@@ -67,7 +67,7 @@ analysis need the codings to be finished first.
 |---|---|
 | `Ctrl+K` | jump to the search box (papers, abstracts) |
 | `Ctrl+S` | save now (the coding form also saves by itself) |
-| `Ctrl+Enter` or `Insert` | next paper |
+| `Ctrl+Enter` or `Insert` | Later: save and open the next paper (it stays unfinished; **Finish paper** has no key) |
 | `Ctrl+B` | blind mode on / off |
 | `Tab` / `Shift+Tab` | in coder mode, next / previous variable |
 | `1`–`9`, then a second digit | in coder mode, pick that option of a closed field; for 10 and up type both digits within 0.6 s |

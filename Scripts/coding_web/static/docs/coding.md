@@ -126,8 +126,19 @@ The label at the top says where you stand:
 
 Just opening a paper never creates a file.
 
-**Next** opens the next paper. **Finish paper** saves, marks the paper as finished
-for you and opens the next one.
+## Finishing a paper
+
+The top bar says whether the open paper is **Finished** or **Not finished** for you.
+
+* **Finish paper** - you are done with it: saves, marks it finished and opens the
+  next one. Finished papers count towards your progress and leave your queue.
+* **Later** (`Ctrl+Enter` or `Insert`) - saves and opens the next paper; this one
+  stays unfinished.
+* **Mark unfinished** takes the mark back. In a shared online project only the
+  project owner can do that. On a finished paper the main button reads **Next paper**.
+
+**Clear form**, above the form, empties the form of the open paper. Your saved
+coding is not changed until you enter something new and confirm.
 
 ## Coder mode and blind mode
 

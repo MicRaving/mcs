@@ -789,6 +789,20 @@ class OnlineStore:
         syncer.kick()               # the visibility epoch changed: full manifest next round
         return res
 
+    def reopen_done(self, key: str, stage: str, tag: str) -> None:
+        """Take a finished mark back; a mark still queued is simply dropped."""
+        client, mirror, syncer = self._require()
+        row = {"key": str(key), "stage": str(stage), "tag": str(tag)}
+        queued = row in syncer.done_pending()
+        syncer.drop_done(key, stage, tag)
+        try:
+            client.reopen_done(mirror.state["project_id"], key, stage, tag)
+        except OfflineError:
+            if not queued:
+                raise               # the server has it: nothing was reopened
+            return
+        syncer.kick()               # the visibility epoch changed
+
     def presence(self, key: str | None = None, tab: str | None = None) -> list[dict]:
         client, mirror, _s = self._require()
         return client.presence(mirror.state["project_id"], mirror.state["client_id"], key, tab, self.app_version)

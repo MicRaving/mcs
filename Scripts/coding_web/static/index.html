@@ -137,26 +137,31 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye" id="blind-icon"/></svg>
       <span class="btn-label" id="blind-label">Blind</span>
     </button>
-    <button class="btn danger" id="clear-btn" data-compact="3" title="Clear the form for this paper (your saved coding is not changed)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-broom"/></svg>
-      <span class="btn-label" id="clear-label">Clear</span>
-    </button>
     <!-- Screening and Summary save with this button; the coding view saves by itself -->
     <button class="btn" id="save-btn" title="Save (Ctrl+S)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-save"/></svg>
       <span class="btn-label">Save</span>
     </button>
-    <button class="btn" id="shuffle-btn" data-compact="3" aria-pressed="false" title="Shuffle — jump to a random paper you have not coded yet; while on, Next picks at random">
+    <button class="btn" id="shuffle-btn" data-compact="3" aria-pressed="false" title="Shuffle — jump to a random paper you have not coded yet; while on, Later and Finish pick at random">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shuffle"/></svg>
       <span class="btn-label">Shuffle</span>
     </button>
-    <button class="btn" id="next-btn" title="Open the next paper (Ctrl+Enter or Insert)">
-      <span class="btn-label">Next</span>
+    <!-- the open paper: is it finished for you?  "Later" leaves it as it is -->
+    <span class="paper-state" id="paper-state" data-compact="2" data-done="0" role="status" hidden>
+      <span class="paper-state-dot" aria-hidden="true"></span>
+      <span class="btn-label" id="paper-state-label">Not finished</span>
+    </span>
+    <button class="btn ghost" id="reopen-btn" type="button" hidden title="Mark unfinished — put this paper back in your queue">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-undo"/></svg>
+      <span class="btn-label">Mark unfinished</span>
+    </button>
+    <button class="btn" id="next-btn" title="Later — save and open the next paper; this one stays unfinished (Ctrl+Enter or Insert)">
+      <span class="btn-label">Later</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-next"/></svg>
     </button>
     <button class="btn primary" id="finish-btn" title="Finish paper — save, mark it finished for you, and open the next one">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>
-      <span class="btn-label">Finish paper</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check" id="finish-icon"/></svg>
+      <span class="btn-label" id="finish-label">Finish paper</span>
     </button>
     <button class="btn" id="merge-btn" hidden title="Merge your abstract-screening decisions into master_dataset.xlsx">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>

@@ -775,7 +775,68 @@
       state.doneTag = tag;
       state.doneAt = Date.now();
     }
+    renderDoneState();
     return state.done;
+  }
+
+  /* The top bar says whether the open paper is finished for this coder.
+     Unfinished: "Later" (leave it) and "Finish paper".  Finished: "Mark
+     unfinished" and "Next paper" (there is nothing left to finish). */
+  function renderDoneState() {
+    const chip = $("#paper-state");
+    if (!chip) return;
+    const known = !!state.key && !!(state.coder || "").trim() && !isOriginalSource();
+    const done = known && state.done.has(state.key);
+    chip.hidden = !known;
+    chip.dataset.done = done ? "1" : "0";
+    const label = done ? "Finished" : "Not finished";
+    $("#paper-state-label").textContent = label;
+    chip.title = done
+      ? `You (${state.coder}) marked this paper finished.`
+      : "This paper is not marked finished. Your answers are saved either way.";
+    const reopen = $("#reopen-btn");
+    reopen.hidden = !done;
+    const locked = done && onlineActive() && !onlineOwner();
+    reopen.disabled = locked;
+    reopen.title = locked
+      ? "Only the project owner can reopen a finished paper."
+      : "Mark unfinished — put this paper back in your queue";
+    $("#next-btn").hidden = done;
+    $("#finish-label").textContent = done ? "Next paper" : "Finish paper";
+    $("#finish-icon").setAttribute("href", done ? "#i-next" : "#i-check");
+    $("#finish-btn").title = done
+      ? "Save and open the next paper; this one stays finished"
+      : "Finish paper — save, mark it finished for you, and open the next one";
+    window.CS.fitTopbar?.();
+  }
+
+  function onlineOwner() {
+    const me = window.CSOnline && window.CSOnline.me ? window.CSOnline.me() : null;
+    return !!me && String(me.role || "") === "owner";
+  }
+
+  async function reopenPaper() {
+    const key = state.key;
+    const tag = (state.coder || "").trim();
+    if (!key || !tag) return false;
+    try {
+      const r = await fetch("api/online/done", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, stage: "coding", tag }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || (d && d.ok === false)) throw new Error((d && (d.message || d.error)) || `HTTP ${r.status}`);
+      state.done.delete(key);
+      state.doneAt = Date.now();
+      renderDoneState();
+      renderPaperList();
+      toast("Marked unfinished", "ok", `${tag} · ${key}`);
+      return true;
+    } catch (err) {
+      toast("Could not reopen the paper", "err", String(err.message || err));
+      return false;
+    }
   }
 
   async function markDone(key) {
@@ -2518,6 +2579,13 @@
     bar.appendChild(el("span", "form-tools-note"));
     mk("Expand all", () => setAllSections(true));
     mk("Collapse all", () => setAllSections(false));
+    // Clear acts on this form only, so it lives with the form, not in the top bar
+    const clear = el("button", "linkish form-clear", "Clear form");
+    clear.type = "button";
+    clear.id = "clear-btn";
+    clear.title = "Clear the form for this paper (your saved coding is not changed)";
+    clear.addEventListener("click", () => clearCoding());
+    bar.appendChild(clear);
     return bar;
   }
 
@@ -6771,6 +6839,7 @@
 
   function updateDirty() {
     renderSaveStatus();
+    renderDoneState();
     document.title = `${state.dirty ? "• " : ""}${state.key || "Coding Studio"}`;
   }
 
@@ -7080,8 +7149,8 @@
     return conflicted ? resolveConflict() : false;
   }
 
-  /* ---------------------------------------------------------- advance (Next / Finish) */
-  /* One advance rule behind Next and Finish: with shuffle on, a recency-aware
+  /* ---------------------------------------------------------- advance (Later / Finish) */
+  /* One advance rule behind Later and Finish: with shuffle on, a recency-aware
      random pick among the pool's unfinished papers (pickUncoded / shuffleRecent);
      with shuffle off, the next paper in list order that is not finished yet.
      `isDone` says what "unfinished" means — a saved coding file for Next, a
@@ -7644,7 +7713,10 @@
       if (screeningView()) window.dispatchEvent(new CustomEvent("cs:screening-merge"));
     });
     /* Finish = save + done mark + advance; see finishPaper(). */
-    $("#finish-btn")?.addEventListener("click", () => { finishPaper(); });
+    $("#finish-btn")?.addEventListener("click", () => {
+      if (state.done.has(state.key)) goNext();
+      else finishPaper();
+    });
     /* Done marks and assignments belong to the coder: refresh them when the
        coder changes, and draw the list again so the "done" badges follow.
        (app.js dispatches cs:coder on window, not on document.) */
@@ -7737,7 +7809,7 @@
     });
     $("#save-status").addEventListener("click", clickSaveStatus);
     $("#next-btn").addEventListener("click", () => goNext());
-    $("#clear-btn").addEventListener("click", () => clearCoding());
+    $("#reopen-btn")?.addEventListener("click", () => { reopenPaper(); });
     $("#blind-btn").addEventListener("click", () => {
       if (screeningView()) window.dispatchEvent(new CustomEvent("cs:screening-blind"));
       else toggleBlind();
@@ -8166,8 +8238,6 @@
     });
     // Keep the shared top-bar actions in sync with the active view.
     document.addEventListener("cs:view", (e) => {
-      const lbl = $("#clear-label");
-      if (lbl) lbl.textContent = "Clear";
       if (e.detail !== "coding") {
         if (state.dirty) autosave();
         return;
