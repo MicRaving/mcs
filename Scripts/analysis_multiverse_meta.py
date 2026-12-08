@@ -856,16 +856,14 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                             _row_ref(key, o.get("Study_ID"), i + 1, dv), detail=_reason)
                     continue
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
-                # Confidence / certainty / metacognition is a SEPARATE strand and must
-                # never enter the susceptibility primary pool (or the SDT pool).  The
-                # name match also hits belief measures ("discernment with certainty"):
-                # a row coded outcome_scope core is a core outcome whatever its name.
-                confidence = DR.is_non_outcome(dom) or SC.is_metacognition(dom, dv.get("dv_name"))
-                if (confidence and not transfer
-                        and (DR.is_non_outcome(dom) or CT.outcome_scope(dv) != "core")):
+                # Confidence / metacognition is a SEPARATE strand and never a core
+                # outcome.  It is what the coding says it is (the domain here,
+                # outcome_scope above), never a word in the DV name.
+                confidence = DR.is_non_outcome(dom)
+                if confidence and not transfer:
                     METACOG_DROPPED.append({"study_key": key, "Study_ID": o.get("Study_ID"),
                                             "dv_name": dv.get("dv_name"), "dv_domain": dom})
-                    _refuse("confidence/metacognition strand (never pooled)",
+                    _refuse("domain confidence (metacognition): not a core outcome",
                             _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 is_post, is_follow, spans = timing(dv)

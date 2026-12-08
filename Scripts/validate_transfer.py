@@ -73,6 +73,23 @@ def pooled_rows(coded):
     return out
 
 
+def check_names(extraction):
+    """A reading list, not a rule: pooled rows whose name mentions confidence.
+
+    Pooling goes by the domain and ``outcome_scope`` only; a coder decides what
+    these rows measure.
+    """
+    coded = AM.load_contrasts(verbose=False, force=True)[0]
+    if not len(coded):
+        return []
+    named = coded[(coded["outcome_scope"] == "") & coded["dv_name"].map(
+        lambda n: bool(SC.is_metacognition("", n)))]
+    names = sorted({(r.study_key, str(r.dv_name)) for r in named.itertuples()})
+    print(f"  info {len(names)} eligible outcome(s) without an outcome_scope mention confidence, "
+          f"certainty or metacognition (core or transfer? code outcome_scope)")
+    return names
+
+
 def check_pools(extraction):
     """The coding-level checks; returns the number of rows coded ``transfer``."""
     scopes = coded_scopes(extraction)
@@ -95,6 +112,7 @@ def check_pools(extraction):
                   if k in outside and dv.get("eligible_primary") == 1)
     print(f"  info {len(both)} row(s) coded transfer/unrelated still say eligible_primary = 1 "
           f"(kept out of the core pools)" + (f": {both[:5]}" if both else ""))
+    check_names(extraction)
     return len(wanted)
 
 

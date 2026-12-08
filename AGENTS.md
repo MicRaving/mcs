@@ -187,7 +187,12 @@ organisational authors are expected non-"canonical" matches).
    `r`.  A raw coefficient (`beta_val`) is never an effect; `F` is not converted by the pipeline.
    Arm sizes are the row's own; an `n_total` is halved only when it can belong to the two compared
    arms (`stat_core.split_arm_size`), with equal arms it is `N / n_arms`, otherwise the row is
-   refused.  **One cell feeds a question once**: the study's own row for a question wins over a
+   refused.  **Change effects are on the raw-score scale**: a value coded
+   `effect_standardiser = change_score` or `model_residual` is converted with the row's
+   `prepost_r`, else `contract.DEFAULT_PREPOST_R` (.6), which is also the r of the derived
+   differences in differences; r = .3 / .7 are the sensitivity values.  **Confidence and
+   metacognition** are the domain `confidence` or `outcome_scope = transfer`, never a word in
+   the DV name.  **One cell feeds a question once**: the study's own row for a question wins over a
    row borrowed from the other kind (`suite_common.borrowed_duplicates`).  Every eligible row
    that is not pooled is logged with its reason (`rows_refused`).
    **Three separate questions are reported, never pooled together:** (1) immediate posttest
