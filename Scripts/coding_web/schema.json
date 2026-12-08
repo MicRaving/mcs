@@ -1584,7 +1584,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "dv_domain",
@@ -1607,7 +1609,9 @@
     "media_literacy_attitudes",
     "critical_thinking",
     "other"
-   ]
+   ],
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "score_types",
@@ -1641,7 +1645,9 @@
     "behavioral_intention",
     "change_score",
     "signal_detection_other"
-   ]
+   ],
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "discernment_defined_as",
@@ -1653,7 +1659,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "textarea"
+   "editor": "textarea",
+   "layer": "outcome",
+   "advanced": true
   },
   {
    "name": "dv_polarity",
@@ -1675,7 +1683,9 @@
      "value": 1,
      "label": "higher score is better/protective"
     }
-   ]
+   ],
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "scale_type",
@@ -1717,7 +1727,9 @@
      "value": 7,
      "label": "Other"
     }
-   ]
+   ],
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "scale_points",
@@ -1729,7 +1741,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "scale_min",
@@ -1741,7 +1755,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "scale_max",
@@ -1753,7 +1769,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "outcome",
+   "advanced": false
   },
   {
    "name": "comparison_label",
@@ -1765,7 +1783,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "textarea"
+   "editor": "textarea",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "group1_label",
@@ -1777,7 +1797,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "group2_label",
@@ -1789,7 +1811,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "contrast_type",
@@ -1855,7 +1879,9 @@
      "value": 13,
      "label": "Non-intervention factor"
     }
-   ]
+   ],
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "eligible_primary",
@@ -1877,7 +1903,9 @@
      "value": 1,
      "label": "eligible primary meta-analytic contrast (intervention vs no-inoculation control)"
     }
-   ]
+   ],
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "timepoint_1",
@@ -1889,7 +1917,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "timepoint_2",
@@ -1901,7 +1931,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "posttest_type",
@@ -1935,7 +1967,9 @@
      "value": 5,
      "label": "Other"
     }
-   ]
+   ],
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "delay_weeks",
@@ -1947,7 +1981,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "contrast",
+   "advanced": false
   },
   {
    "name": "n1i_pre",
@@ -1959,7 +1995,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "m1i_pre",
@@ -1971,7 +2009,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "sd1i_pre",
@@ -1983,7 +2023,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "n2i_pre",
@@ -1995,7 +2037,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "m2i_pre",
@@ -2007,7 +2051,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "sd2i_pre",
@@ -2019,7 +2065,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "n1i_post",
@@ -2031,7 +2079,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "m1i_post",
@@ -2043,7 +2093,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "sd1i_post",
@@ -2055,7 +2107,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "n2i_post",
@@ -2067,7 +2121,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "m2i_post",
@@ -2079,7 +2135,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "sd2i_post",
@@ -2091,7 +2149,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "n1i",
@@ -2103,7 +2163,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "m1i",
@@ -2115,7 +2177,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "sd1i",
@@ -2127,7 +2191,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "n2i",
@@ -2139,7 +2205,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "m2i",
@@ -2151,7 +2219,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "sd2i",
@@ -2163,7 +2233,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "t_val",
@@ -2175,7 +2247,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "F_val",
@@ -2187,7 +2261,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "df_num",
@@ -2199,7 +2275,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "df_den",
@@ -2211,7 +2289,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "z_val",
@@ -2223,7 +2303,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "chi2_val",
@@ -2235,7 +2317,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "r_val",
@@ -2247,7 +2331,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "n_total",
@@ -2259,7 +2345,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "beta_val",
@@ -2271,7 +2359,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "beta_se",
@@ -2283,7 +2373,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "log_odds",
@@ -2295,7 +2387,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "odds_ratio",
@@ -2307,7 +2401,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "or_ci_low",
@@ -2319,7 +2415,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "or_ci_high",
@@ -2331,7 +2429,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "risk_ratio",
@@ -2343,7 +2443,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "p_val",
@@ -2355,7 +2457,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "p_censored",
@@ -2377,7 +2481,9 @@
      "value": 1,
      "label": "reported as an inequality (e.g. p<.001)"
     }
-   ]
+   ],
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "eta2_p",
@@ -2389,7 +2495,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "eta2_p_ci_low",
@@ -2401,7 +2509,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "eta2_p_ci_high",
@@ -2413,7 +2523,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "d_val",
@@ -2425,7 +2537,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "g_val",
@@ -2437,7 +2551,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "d_ci_low",
@@ -2449,7 +2565,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "d_ci_high",
@@ -2461,7 +2579,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "g_ci_low",
@@ -2473,7 +2593,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "g_ci_high",
@@ -2485,7 +2607,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "d_se",
@@ -2497,7 +2621,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "g_se",
@@ -2509,7 +2635,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": true
   },
   {
    "name": "yi",
@@ -2521,7 +2649,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "vi",
@@ -2533,7 +2663,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "sei",
@@ -2545,7 +2677,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "number"
+   "editor": "number",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "effect_size_type_reported",
@@ -2603,7 +2737,9 @@
      "value": "other",
      "label": "Other (describe in Conversion Method)"
     }
-   ]
+   ],
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "effect_favors",
@@ -2615,7 +2751,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "effect_direction_meaning",
@@ -2627,7 +2765,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "textarea"
+   "editor": "textarea",
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "conversion_method",
@@ -2639,7 +2779,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "textarea"
+   "editor": "textarea",
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "conversion_inputs",
@@ -2651,7 +2793,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "json"
+   "editor": "json",
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "cell_descriptives",
@@ -2685,7 +2829,9 @@
      "name": "sd",
      "type": "number"
     }
-   ]
+   ],
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "missing_metrics_reason",
@@ -2697,7 +2843,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "textarea"
+   "editor": "textarea",
+   "layer": "numbers",
+   "advanced": false
   },
   {
    "name": "source_location",
@@ -2709,7 +2857,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "detail",
+   "advanced": false
   },
   {
    "name": "source_quote",
@@ -2721,7 +2871,9 @@
    "required": false,
    "derived": false,
    "module": null,
-   "editor": "text"
+   "editor": "text",
+   "layer": "detail",
+   "advanced": false
   }
  ],
  "modules": {

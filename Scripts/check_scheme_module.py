@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import dv_row_layout as DRL
 import project_context as PC  # noqa: E402
 import scheme_instructions as SI  # noqa: E402
 import scheme_legacy as LEG  # noqa: E402
@@ -228,6 +229,44 @@ def test_nullable_survives():
     check("a plain type is not nullable", field.get("nullable") is False)
 
 
+def test_display_layers():
+    section("result-row display properties (layer / advanced)")
+    problems = DRL.problems()
+    check("the campaign's table has no structural problems", not problems,
+          "; ".join(problems))
+    check("the layer ids are the library's",
+          set(DRL.ROW_LAYERS) == set(SL.FIELD_LAYERS))
+
+    plain = SL.normalise_field({"name": "X"}, "DV_Metrics", "metric")
+    check("an absent layer means no layer", plain.get("layer") is None)
+    check("an absent advanced flag means false", plain.get("advanced") is False)
+    labelled = SL.normalise_field(
+        {"name": "X", "layer": " Outcome ", "advanced": "yes"}, "DV_Metrics", "metric")
+    check("a known layer is normalised", labelled.get("layer") == "outcome")
+    check("the advanced flag is coerced to a boolean",
+          labelled.get("advanced") is True)
+
+    scheme = LEG.convert_to_normalised(_load_legacy())
+    metric = (scheme.get("metrics") or {}).get("fields") or []
+    check("every DV field declares a row layer",
+          all(f.get("layer") in SL.FIELD_LAYERS for f in metric),
+          str([f["name"] for f in metric if f.get("layer") not in SL.FIELD_LAYERS][:5]))
+    check("the table names exactly the scheme's DV fields",
+          set(DRL.LAYER_BY_NAME) == {f["name"] for f in metric},
+          str(sorted(set(DRL.LAYER_BY_NAME) ^ {f["name"] for f in metric})[:5]))
+    check("no study field claims a row layer",
+          not any(f.get("layer") for f in scheme.get("fields") or []))
+
+    bad = SL.normalise_scheme({
+        "id": "t", "name": "t", "groups": [{"name": "Study", "label": "Study"}],
+        "fields": [{"name": "Study_ID", "group": "Study"}],
+        "metrics": {"enabled": True, "group": "DV_Metrics",
+                    "fields": [{"name": "dv_name", "layer": "mood"}]},
+    })
+    codes = {p["code"] for p in SL.validate_scheme(bad) if p["level"] == "error"}
+    check("an unknown layer is a validation error", "invalid_layer" in codes)
+
+
 def test_field_aliases():
     section("field aliases")
     scheme = LEG.convert_to_normalised(_load_legacy())
@@ -351,7 +390,7 @@ def main():
                  test_normalise_is_idempotent, test_legacy_conversion,
                  test_field_instructions,
                  test_nullable_survives, test_field_aliases, test_blocks,
-                 test_validator_catches_defects, test_visibility, test_effective_values):
+                 test_display_layers, test_validator_catches_defects, test_visibility, test_effective_values):
         test()
     print()
     if FAILURES:

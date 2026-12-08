@@ -16,6 +16,8 @@ import sys
 
 import yaml
 
+import dv_row_layout as DRL
+
 B = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(B, "Scripts", "coding_web", "schema.json")
 
@@ -581,6 +583,16 @@ def apply_campaign_overrides(payload):
 
     # Schema v3.1 (D8): every coded variable carries its provenance.
     ensure_source_fields(payload)
+
+    # Result-row layout (optional display data): where each DV field sits in
+    # the coding form's result row, and whether the form folds it away behind
+    # "More" by default.  The table lives in ``dv_row_layout`` so this build
+    # and the scheme conversion cannot disagree.  It never changes a stored
+    # coding - the field names, types and values stay as they are.
+    for f in payload.get("dv_fields") or []:
+        name = f.get("name")
+        f["layer"] = DRL.layer_of(name)
+        f["advanced"] = DRL.is_advanced(name)
     return payload
 
 

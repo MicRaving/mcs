@@ -29,6 +29,15 @@
   const EDITORS = ["text", "textarea", "number", "boolean", "select", "multiselect",
     "date", "json", "objectlist", "kv", "chips", "module-select"];
   const SCOPES = ["study", "metric", "module"];
+  /* Where a result-row (metric) field appears in the coding form's row.  An
+     optional display property: "not set" is the default and is valid. */
+  const ROW_LAYERS = ["outcome", "contrast", "numbers", "detail"];
+  const ROW_LAYER_LABEL = {
+    outcome: "Outcome",
+    contrast: "Comparison",
+    numbers: "Numbers",
+    detail: "Details",
+  };
   const OPS = ["in", "not_in", "equals", "not_equals", "not_empty", "empty",
     "gt", "gte", "lt", "lte", "contains"];
   const OP_LABEL = {
@@ -204,6 +213,13 @@
         ? f.columns.map((c) => ({ name: String(c.name || ""), type: String(c.type || "string") }))
         : [],
       role: f.role || null,
+      // Optional result-row display properties: where the field sits in a
+      // result row and whether the form folds it away behind "More".  Both
+      // are display-only - the stored coding is untouched.  A layer the
+      // vocabulary does not know is kept, so the editor never silently drops
+      // a value the server can still report.
+      layer: f.layer ? String(f.layer).toLowerCase() : null,
+      advanced: !!f.advanced,
       required: !!f.required,
       derived: !!f.derived,
       moderator: f.moderator === undefined ? true : !!f.moderator,
@@ -2203,6 +2219,34 @@
       f.moderator = v;
       changed();
     })));
+
+    /* Result-row layout.  Only a result-row (metric) field is laid out in a
+       row, so only it declares where it appears; both properties are optional
+       display data and never touch a stored value. */
+    if (scope === "metric") {
+      const layerOptions = [{ value: "", label: "— not set —" }]
+        .concat(ROW_LAYERS.map((l) => ({ value: l, label: ROW_LAYER_LABEL[l] })));
+      if (f.layer && ROW_LAYERS.indexOf(f.layer) < 0) {
+        layerOptions.push({ value: f.layer, label: `${f.layer} (not a known layer)` });
+      }
+      grid.appendChild(labelled("Shown in a result row as", selectBox(
+        layerOptions, f.layer || "", (v) => {
+          f.layer = v || null;
+          changed();
+        })));
+
+      grid.appendChild(labelled("Advanced", checkbox(
+        "Fold away behind More by default", !!f.advanced, (v) => {
+          f.advanced = v;
+          changed();
+        })));
+
+      const hint = el("div", "scheme-field wide");
+      hint.appendChild(el("span", "scheme-field-hint",
+        "Optional: where this field sits in a result row. “Not set” leaves it "
+        + "to the form's own layout."));
+      grid.appendChild(hint);
+    }
 
     /* required if / show if */
     const reqCond = el("div", "scheme-cond");
