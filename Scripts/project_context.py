@@ -721,11 +721,12 @@ def _atomic_write(path, payload):
 HISTORY_LIMIT = 20
 
 
-def _snapshot(path, folder):
+def _snapshot(path, folder, prune=True):
     """Keep the previous version of a document under ``folder``.
 
     The stamp carries microseconds, so two saves within one second keep two
-    snapshots instead of the second overwriting the first.
+    snapshots instead of the second overwriting the first.  ``prune=False``
+    keeps every older snapshot (restoring a version must delete nothing).
     """
     if not os.path.exists(path):
         return ""
@@ -742,7 +743,7 @@ def _snapshot(path, folder):
             (os.path.join(folder, name) for name in os.listdir(folder)
              if name.startswith(stem + "-") and name.endswith(".json")),
             key=lambda p: os.path.getmtime(p), reverse=True)
-        for stale in entries[HISTORY_LIMIT:]:
+        for stale in entries[HISTORY_LIMIT:] if prune else []:
             try:
                 os.unlink(stale)
             except OSError:
@@ -801,7 +802,7 @@ def _mirror_to_project(scheme_id, root=None):
     return written
 
 
-def write_scheme(doc, scheme_id=None, root=None):
+def write_scheme(doc, scheme_id=None, root=None, prune=True):
     """Write a scheme (after validating it) into ``Schemes/<id>/scheme.json``.
 
     The previous version is kept under the scheme's ``history/`` so a scheme
@@ -815,7 +816,7 @@ def write_scheme(doc, scheme_id=None, root=None):
     with WRITE_LOCK:
         folder = _writable_scheme_dir(sid)
         path = os.path.join(folder, SCHEME_FILENAME)
-        _snapshot(path, os.path.join(folder, "history"))
+        _snapshot(path, os.path.join(folder, "history"), prune)
         _atomic_write(path, normalised)
         _mirror_to_project(sid, root)
     return path
@@ -831,7 +832,7 @@ def write_scheme_manifest(doc, scheme_id=None):
         return _atomic_write(os.path.join(folder, SCHEME_MANIFEST_FILENAME), doc)
 
 
-def write_criteria(doc, scheme_id=None, root=None):
+def write_criteria(doc, scheme_id=None, root=None, prune=True):
     """Write a scheme's criteria (after normalising them)."""
     import criteria_lib
     sid = str(scheme_id or active_scheme_id(root) or "")
@@ -841,7 +842,7 @@ def write_criteria(doc, scheme_id=None, root=None):
     with WRITE_LOCK:
         folder = _writable_scheme_dir(sid)
         path = os.path.join(folder, CRITERIA_FILENAME)
-        _snapshot(path, os.path.join(folder, "history"))
+        _snapshot(path, os.path.join(folder, "history"), prune)
         _atomic_write(path, normalised)
         _mirror_to_project(sid, root)
     return path

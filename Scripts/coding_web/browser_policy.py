@@ -246,12 +246,18 @@ CLASSIFICATION: dict[str, str] = {
     "scheme.api_scheme_blocks_edit": DESKTOP_ONLY,
     "scheme.api_scheme_bundle": ALLOW,
     "scheme.api_scheme_field_delete": DESKTOP_ONLY,
+    "scheme.api_scheme_history": DESKTOP_ONLY,        # versions of the local library
+    "scheme.api_scheme_history_one": DESKTOP_ONLY,
+    "scheme.api_scheme_history_restore": DESKTOP_ONLY,
     "scheme.api_scheme_fields": DESKTOP_ONLY,
     "scheme.api_scheme_import": DESKTOP_ONLY,
     "scheme.api_scheme_kind_delete": DESKTOP_ONLY,
     "scheme.api_scheme_kinds": DESKTOP_ONLY,
+    "scheme.api_scheme_prompt": ALLOW,                # renders a payload, writes nothing
+    "scheme.api_scheme_prompt_line": ALLOW,
     "scheme.api_scheme_roles": ALLOW,
     "scheme.api_scheme_source": ALLOW,
+    "scheme.api_scheme_usage": DESKTOP_ONLY,          # reads every local coding file
     "scheme.api_scheme_validate": ALLOW,              # validates a payload, writes nothing
     "scheme.api_scheme_vocabularies": ALLOW,
 

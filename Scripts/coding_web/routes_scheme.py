@@ -22,6 +22,7 @@ scheme itself.
 
 import json
 import os
+import re
 import sys
 
 from flask import Blueprint, jsonify, request
@@ -194,6 +195,18 @@ def api_scheme():
     return jsonify(_scheme())
 
 
+def _keep_floats(new, old):
+    """A browser writes ``5.0`` back as ``5``: keep the stored spelling where
+    the number did not change, so an edit changes only what was edited."""
+    if isinstance(old, float) and type(new) is int and new == old:
+        return old
+    if isinstance(new, dict) and isinstance(old, dict):
+        return {k: _keep_floats(v, old.get(k)) for k, v in new.items()}
+    if isinstance(new, list) and isinstance(old, list) and len(new) == len(old):
+        return [_keep_floats(n, o) for n, o in zip(new, old)]
+    return new
+
+
 @bp.put("/api/scheme")
 def api_put_scheme():
     """Replace the whole scheme.
@@ -210,6 +223,7 @@ def api_put_scheme():
     except Exception as exc:  # noqa: BLE001
         return _fail(f"the scheme could not be read: {exc}", 400)
     with project_context.WRITE_LOCK:
+        normalised = _keep_floats(normalised, _scheme())
         failure = _save(normalised)
     if failure:
         return failure
@@ -686,6 +700,8 @@ def _source_payload():
         "schemes": project_context.schemes(),
         "library": project_context.library_dirs(),
         "writable_library": project_context.writable_schemes_dir(),
+        "scheme_dir": project_context.scheme_dir(project_context.active_scheme_id(root))
+        if project_context.active_scheme_id(root) else "",
     }
 
 
@@ -812,6 +828,278 @@ def api_scheme_assign():
     out = _source_payload()
     out["scheme_id"] = sid
     return jsonify(out)
+
+
+# --------------------------------------------------------------------------- #
+# how the corpus uses the fields
+# --------------------------------------------------------------------------- #
+
+#: How many different answers per field the usage report lists.
+MAX_VALUES = 60
+
+_USAGE = {"stamp": None, "payload": None}
+
+
+def _canon(value):
+    """One answer as the text the editor compares with a choice's code."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (dict, list)):
+        return ""
+    return str(value).strip()
+
+
+def _answered(value):
+    return value is not None and value != "" and value != [] and value != {}
+
+
+def _json_files(folder):
+    """``[(path, mtime_ns, size), ...]`` of the coding files in ``folder``."""
+    out = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".json") or " - harmonizer - " in name:
+                    continue
+                stat = entry.stat()
+                out.append((entry.path, stat.st_mtime_ns, stat.st_size))
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def _records(path):
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    items = data if isinstance(data, list) else [data]
+    return [r for r in items if isinstance(r, dict)]
+
+
+def field_usage(scheme, extraction_files, coder_files):
+    """How often each field is answered, in the corpus and in coder files.
+
+    The corpus is ``Extraction/`` (one record per experiment); a result-row
+    field is counted per row.  An intervention's override counts for its
+    record.  Returns ``{name: {...}}`` plus the totals.
+    """
+    metrics = scheme.get("metrics") or {}
+    rows_key = metrics.get("group") or scheme_lib.DEFAULT_METRICS_GROUP
+    row_names = [f["name"] for f in metrics.get("fields") or []]
+    record_names = [f["name"] for f in scheme.get("fields") or []]
+    for mod in (scheme.get("modules") or {}).values():
+        record_names.extend(f["name"] for f in mod.get("fields") or [])
+    aliases = scheme_lib.alias_map(scheme)
+    stats = {n: {"unit": "results" if n in row_names else "experiments",
+                 "n": 0, "values": {}, "numbers": [], "coder_n": 0,
+                 "coder_files": 0}
+             for n in row_names + record_names}
+    totals = {"experiments": 0, "results": 0, "coder_experiments": 0,
+              "coder_results": 0, "files": len(extraction_files),
+              "coder_files": len(coder_files)}
+
+    def count(name, values, corpus, seen):
+        values = [v for v in values if _answered(v)]
+        if not values:
+            return
+        entry = stats[name]
+        seen.add(name)
+        if not corpus:
+            entry["coder_n"] += 1
+            return
+        entry["n"] += 1
+        codes = set()
+        for value in values:
+            for item in value if isinstance(value, list) else [value]:
+                text = _canon(item)
+                if text:
+                    codes.add(text)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                entry["numbers"].append(value)
+        for code in codes:
+            entry["values"][code] = entry["values"].get(code, 0) + 1
+
+    for corpus, files in ((True, extraction_files), (False, coder_files)):
+        prefix = "" if corpus else "coder_"
+        for path in files:
+            seen = set()
+            for record in _records(path):
+                totals[prefix + "experiments"] += 1
+                arms = [a.get("overrides") for a in record.get("Interventions") or []
+                        if isinstance(a, dict) and isinstance(a.get("overrides"), dict)]
+                for name in record_names:
+                    values = [scheme_lib.value_by_name(record, name, aliases)]
+                    values.extend(a.get(name) for a in arms)
+                    count(name, values, corpus, seen)
+                rows = record.get(rows_key)
+                for row in rows if isinstance(rows, list) else []:
+                    if not isinstance(row, dict):
+                        continue
+                    totals[prefix + "results"] += 1
+                    for name in row_names:
+                        count(name, [row.get(name)], corpus, seen)
+            if not corpus:
+                for name in seen:
+                    stats[name]["coder_files"] += 1
+
+    for entry in stats.values():
+        ordered = sorted(entry["values"].items(), key=lambda kv: (-kv[1], kv[0]))
+        entry["distinct"] = len(ordered)
+        entry["values"] = dict(ordered[:MAX_VALUES])
+        numbers = sorted(entry.pop("numbers"))
+        entry["range"] = ([numbers[0], numbers[len(numbers) // 2], numbers[-1]]
+                          if numbers else None)
+    return {"fields": stats, "totals": totals}
+
+
+@bp.get("/api/scheme/usage")
+def api_scheme_usage():
+    """How the open project's codings use each field (local files only)."""
+    scheme = _scheme()
+    extraction = _json_files(S.EXTRACTION or "")
+    coders = _json_files(S.CODINGS or "")
+    names = tuple(f["name"] for f in scheme_lib.all_fields(scheme))
+    stamp = (names, tuple(extraction), tuple(coders))
+    if _USAGE["stamp"] != stamp:
+        payload = field_usage(scheme, [f[0] for f in extraction],
+                              [f[0] for f in coders])
+        _USAGE.update(stamp=stamp, payload=payload)
+    return jsonify(_USAGE["payload"])
+
+
+# --------------------------------------------------------------------------- #
+# the agent prompt of a draft
+# --------------------------------------------------------------------------- #
+
+def _draft():
+    """The posted draft scheme, normalised (the stored one when none)."""
+    doc = _body().get("scheme")
+    return scheme_lib.normalise_scheme(doc) if isinstance(doc, dict) else _scheme()
+
+
+@bp.post("/api/scheme/prompt")
+def api_scheme_prompt():
+    """The coding and screening prompts of a draft - the same text the bundle
+    exports, so module fields are included."""
+    import scheme_export
+
+    scheme = _draft()
+    criteria = _body().get("criteria")
+    if not isinstance(criteria, dict):
+        criteria = _criteria()
+    return jsonify({
+        "ok": True,
+        "prompt": scheme_export.scheme_to_prompt(scheme),
+        "screening_prompt": scheme_export.scheme_to_screening_prompt(criteria, scheme),
+    })
+
+
+@bp.post("/api/scheme/prompt-line")
+def api_scheme_prompt_line():
+    """The one line a field contributes to the agent prompt."""
+    import scheme_export
+
+    name = str(_body().get("name") or "")
+    _bucket, _index, field = _find_field(_draft(), name)
+    return jsonify({"ok": True,
+                    "line": scheme_export._field_line(field) if field else ""})
+
+
+# --------------------------------------------------------------------------- #
+# versions
+# --------------------------------------------------------------------------- #
+
+_SNAPSHOT_RE = re.compile(
+    r"^(scheme|criteria)-(\d{8})-(\d{6})(?:-\d+)?\.json$")
+
+
+def _history_dir():
+    sid = project_context.active_scheme_id()
+    return os.path.join(project_context.scheme_dir(sid), "history") if sid else ""
+
+
+def _snapshot_doc(name):
+    """``(kind, document)`` of one snapshot, or ``(None, None)``."""
+    match = _SNAPSHOT_RE.match(name)
+    folder = _history_dir()
+    if not match or not folder:
+        return None, None
+    try:
+        with open(os.path.join(folder, name), encoding="utf-8-sig") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(doc, dict):
+        return None, None
+    return match.group(1), doc
+
+
+@bp.get("/api/scheme/history")
+def api_scheme_history():
+    """The kept versions of the scheme and its criteria, newest first."""
+    folder = _history_dir()
+    out = []
+    try:
+        names = os.listdir(folder) if folder else []
+    except OSError:
+        names = []
+    for name in names:
+        match = _SNAPSHOT_RE.match(name)
+        if not match:
+            continue
+        day, clock = match.group(2), match.group(3)
+        out.append({
+            "name": name,
+            "kind": match.group(1),
+            "saved": f"{day[:4]}-{day[4:6]}-{day[6:]} {clock[:2]}:{clock[2:4]}:{clock[4:]}",
+        })
+    out.sort(key=lambda v: (v["saved"], v["name"]), reverse=True)
+    return jsonify({"ok": True, "versions": out, "folder": folder})
+
+
+@bp.get("/api/scheme/history/<name>")
+def api_scheme_history_one(name):
+    """One kept version."""
+    kind, doc = _snapshot_doc(name)
+    if kind is None:
+        return _fail("there is no such version", 404)
+    if kind == "scheme":
+        doc = scheme_lib.normalise_scheme(doc)
+    else:
+        import criteria_lib
+        doc = criteria_lib.normalise_criteria(doc)
+    return jsonify({"ok": True, "kind": kind, "document": doc})
+
+
+@bp.post("/api/scheme/history/<name>/restore")
+@_locked
+def api_scheme_history_restore(name):
+    """Make a kept version the current one.
+
+    The current document is kept as a new version first, and no version is
+    removed.
+    """
+    kind, doc = _snapshot_doc(name)
+    if kind is None:
+        return _fail("there is no such version", 404)
+    sid = project_context.active_scheme_id()
+    try:
+        if kind == "scheme":
+            doc = scheme_lib.normalise_scheme(doc)
+            doc["id"] = _scheme().get("id") or sid
+            project_context.write_scheme(doc, scheme_id=sid, prune=False)
+        else:
+            project_context.write_criteria(doc, scheme_id=sid, prune=False)
+    except ValueError as exc:
+        return _fail(str(exc), 400)
+    except OSError as exc:
+        return _fail(f"the version could not be restored: {exc}", 500)
+    return jsonify({"ok": True, "restored": name, "kind": kind})
 
 
 # --------------------------------------------------------------------------- #
