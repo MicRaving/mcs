@@ -366,6 +366,10 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     check(not bad, f"opt-in metaanalysis: every fully-within contrast is bucket='did' (found {bad})")
     n_fw_did = int((fw_eff["bucket"].astype(str) == "did").sum()) if "bucket" in fw_eff.columns else 0
     check(n_fw_did > 0, f"opt-in metaanalysis: {n_fw_did} fully-within DiD contrasts appear")
+    # the switch also covers single within-person rows of other experiments
+    flagged = (eff1["fully_within"].fillna(False).astype(bool) if "fully_within" in eff1.columns
+               else fw_pair_mask(eff1, fw_records))
+    n_switch_did = int((flagged & (eff1["bucket"].astype(str) == "did")).sum())
     if default_did is not None and opt_did is not None:
         # The opt-in switch can add AT MOST one DiD contrast per fully-within row, and
         # it adds FEWER when a fully-within contrast is not poolable: a raw coefficient
@@ -373,9 +377,9 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
         # 2026-09-27 `beta/n` + standardisation fixes in Scripts/SB_SHARED_CODE_TRAPS.md).
         # Assert the bound, not the old exact equality -- that was only ever true while
         # every fully-within row happened to convert into a poolable effect.
-        check(default_did <= opt_did <= default_did + n_fw_did,
+        check(default_did <= opt_did <= default_did + n_switch_did,
               f"opt-in metaanalysis DiD k={opt_did} within [default {default_did}, "
-              f"default + {n_fw_did} fully-within]")
+              f"default + {n_switch_did} rows covered by the switch]")
     if default_post is not None and opt_post is not None:
         check(opt_post == default_post,
               f"opt-in metaanalysis immediate-posttest k unchanged ({default_post} -> {opt_post})")
