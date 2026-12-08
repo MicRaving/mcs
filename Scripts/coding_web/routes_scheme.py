@@ -223,6 +223,10 @@ def api_put_scheme():
     except Exception as exc:  # noqa: BLE001
         return _fail(f"the scheme could not be read: {exc}", 400)
     with project_context.WRITE_LOCK:
+        stuck = _stranded(request.args.getlist("renamed"))
+        if stuck:
+            return _fail("answers use the stored name of " + ", ".join(stuck)
+                         + ", so it cannot be renamed", 409, stranded=stuck)
         normalised = _keep_floats(normalised, _scheme())
         failure = _save(normalised)
     if failure:
@@ -872,11 +876,12 @@ def _json_files(folder):
 
 
 def _records(path):
+    """The records of one coding file, or ``None`` when it cannot be read."""
     try:
         with open(path, encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return []
+        return None
     items = data if isinstance(data, list) else [data]
     return [r for r in items if isinstance(r, dict)]
 
@@ -901,7 +906,7 @@ def field_usage(scheme, extraction_files, coder_files):
              for n in row_names + record_names}
     totals = {"experiments": 0, "results": 0, "coder_experiments": 0,
               "coder_results": 0, "files": len(extraction_files),
-              "coder_files": len(coder_files)}
+              "coder_files": len(coder_files), "unread": 0}
 
     def count(name, values, corpus, seen):
         values = [v for v in values if _answered(v)]
@@ -928,10 +933,19 @@ def field_usage(scheme, extraction_files, coder_files):
         prefix = "" if corpus else "coder_"
         for path in files:
             seen = set()
-            for record in _records(path):
+            records = _records(path)
+            if records is None:
+                totals["unread"] += 1
+                continue
+            for record in records:
                 totals[prefix + "experiments"] += 1
-                arms = [a.get("overrides") for a in record.get("Interventions") or []
-                        if isinstance(a, dict) and isinstance(a.get("overrides"), dict)]
+                arms = []
+                for arm in record.get("Interventions") or []:
+                    if not isinstance(arm, dict):
+                        continue
+                    arms.append(arm)
+                    if isinstance(arm.get("overrides"), dict):
+                        arms.append(arm["overrides"])
                 for name in record_names:
                     values = [scheme_lib.value_by_name(record, name, aliases)]
                     values.extend(a.get(name) for a in arms)
@@ -957,9 +971,19 @@ def field_usage(scheme, extraction_files, coder_files):
     return {"fields": stats, "totals": totals}
 
 
-@bp.get("/api/scheme/usage")
-def api_scheme_usage():
-    """How the open project's codings use each field (local files only)."""
+def _not_downloaded():
+    """The coding files an online project knows but does not hold here."""
+    if not getattr(S, "online", False):
+        return 0
+    return sum(1 for folder in ("Extraction", "Codings")
+               for entry in S.names(folder, ".json")
+               if not entry.get("local") and " - harmonizer - " not in entry["name"])
+
+
+def _usage():
+    """The usage of the stored scheme's fields, counted again when a coding
+    file changed.  A field is ``renamable`` only when no coding holds an answer
+    under its stored name and every coding file could be counted."""
     scheme = _scheme()
     extraction = _json_files(S.EXTRACTION or "")
     coders = _json_files(S.CODINGS or "")
@@ -969,7 +993,25 @@ def api_scheme_usage():
         payload = field_usage(scheme, [f[0] for f in extraction],
                               [f[0] for f in coders])
         _USAGE.update(stamp=stamp, payload=payload)
-    return jsonify(_USAGE["payload"])
+    counted = _USAGE["payload"]
+    unread = counted["totals"]["unread"] + _not_downloaded()
+    fields = {name: dict(entry, renamable=not (entry["n"] or entry["coder_n"] or unread))
+              for name, entry in counted["fields"].items()}
+    return {"fields": fields, "totals": dict(counted["totals"], unread=unread)}
+
+
+def _stranded(names):
+    """Those of the stored names that may not be renamed."""
+    if not names:
+        return []
+    fields = _usage()["fields"]
+    return [n for n in names if n in fields and not fields[n]["renamable"]]
+
+
+@bp.get("/api/scheme/usage")
+def api_scheme_usage():
+    """How the open project's codings use each field."""
+    return jsonify(_usage())
 
 
 # --------------------------------------------------------------------------- #

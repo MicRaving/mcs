@@ -85,6 +85,7 @@
     criteria: null, criteriaBase: null, criteriaError: "",
     origin: new Map(),                // field object -> its saved name
     stash: new WeakMap(),             // field -> choices set aside by a type change
+    named: new WeakSet(),             // new fields whose name was typed by hand
     loaded: false, loading: null, stale: false, loadedRoot: "",
     source: null, roles: { study: [], metric: [] }, usage: null,
     tab: "fields",
@@ -362,25 +363,19 @@
     }
   }
 
-  /* A new stored name: every reference inside the scheme follows, and the old
-     spelling is recorded under field_aliases.  Codings are not rewritten, and
-     neither the form nor the analysis reads the alias today. */
+  /* A new stored name: every reference inside the scheme follows.  A saved
+     field is only renamed while no coding holds an answer for it (see
+     renameBlock), so no old spelling has to be remembered. */
   function renameField(f, name) {
     const old = f.name;
     if (old) {
       conditions(state.draft, (o, key) => { if (o[key] && o[key].field === old) o[key].field = name; });
       replaceInLayout(state.draft.metrics.layout, old, name);
-    }
-    if (state.origin.has(f)) {
-      const aliases = state.draft.field_aliases || (state.draft.field_aliases = {});
-      const list = (aliases[old] || []).concat(old).filter((a) => a !== name);
-      delete aliases[old];
-      const saved = state.origin.get(f);
-      if (name === saved) {
-        const back = list.filter((a) => a !== old && a !== name);
-        if (back.length) aliases[name] = back; else delete aliases[name];
-      } else {
-        aliases[name] = Array.from(new Set(list));
+      // spellings the scheme already accepts for this field stay with it
+      const aliases = state.draft.field_aliases;
+      if (aliases && aliases[old]) {
+        aliases[name] = aliases[old];
+        delete aliases[old];
       }
     }
     f.name = name;
@@ -1137,7 +1132,7 @@
 
     const label = input(f.label, (v) => {
       f.label = v;
-      if (!state.origin.has(f)) {
+      if (!state.origin.has(f) && !state.named.has(f)) {
         renameField(f, freeName(slugify(v), f));
         const code = $("#sc-name");
         if (code) code.textContent = f.name || "(from the question)";
@@ -1356,12 +1351,28 @@
     const code = el("code", "sc-code", f.name || "(from the question)");
     code.id = "sc-name";
     name.appendChild(code);
-    const rename = el("button", "btn", "Rename…");
-    rename.type = "button";
-    rename.disabled = !f.name;
-    rename.addEventListener("click", () => renameSheet(f));
-    name.appendChild(rename);
-    det.appendChild(block("Stored name", name));
+    const why = renameBlock(f);
+    if (!why) {
+      const rename = el("button", "btn", "Rename…");
+      rename.type = "button";
+      rename.disabled = !f.name;
+      rename.addEventListener("click", () => renameSheet(f));
+      name.appendChild(rename);
+    }
+    const savedName = state.origin.get(f);
+    if (savedName && savedName !== f.name) {
+      const undo = el("button", "btn ghost", "Undo rename");
+      undo.type = "button";
+      undo.addEventListener("click", () => {
+        renameField(f, savedName);
+        changed();
+        renderEditor();
+        renderSide();
+        paintListBody();
+      });
+      name.appendChild(undo);
+    }
+    det.appendChild(block("Stored name", name, why ? el("div", "sc-note", why) : null));
 
     const roles = scope === "metric" ? state.roles.metric : state.roles.study;
     const options = [{ value: "", label: "Nothing - the analysis ignores it" }]
@@ -1458,18 +1469,38 @@
       + `(${plural(u.coder_files, "file")}) hold an answer.`;
   }
 
+  /* Why the stored name cannot change, or "" when it can: the codings are not
+     rewritten, so a name that holds answers has to stay. */
+  function renameBlock(f) {
+    if (!state.origin.has(f)) return "";
+    const u = usageOf(f);
+    if (!u) return state.usage ? "The stored name cannot change: its answers could not be counted." : "Counting the answers…";
+    if (u.renamable) return "";
+    const label = "To change what coders see, edit “Question shown to coders”.";
+    if (!u.n && !u.coder_n) {
+      return `The stored name cannot change: ${plural(state.usage.totals.unread, "coding file")} cannot be read or `
+        + `${state.usage.totals.unread === 1 ? "is" : "are"} not on this computer, so the answers cannot be counted. ${label}`;
+    }
+    return `The stored name cannot change while answers use it: ${plural(u.n, unitWord(u))} in the corpus, `
+      + `${plural(u.coder_n, unitWord(u))} in coder files. ${label}`;
+  }
+
   async function renameSheet(f) {
+    if (state.origin.has(f)) {
+      // someone may have coded the field since the tab was opened
+      await fetchUsage();
+      if (renameBlock(f)) {
+        renderEditor();
+        renderSide();
+        return;
+      }
+    }
     let value = f.name;
     const ok = await sheet({
       title: "Rename the stored name", okLabel: "Rename",
       build: (body, okBtn) => {
         body.appendChild(el("p", "sc-dialog-p", affectedText(f)));
-        if (state.origin.has(f)) {
-          body.appendChild(el("p", "sc-dialog-p", "Saved codings keep the old name; they are not rewritten, and the coding form will show this field empty for them."));
-        }
-        if (f.role) body.appendChild(el("p", "sc-dialog-p", state.origin.has(f)
-          ? "The analysis reads this field: answers saved under the old name will not reach it."
-          : "The analysis reads this field."));
+        if (f.role) body.appendChild(el("p", "sc-dialog-p", "The analysis reads this field, and some scripts look for the stored name."));
         const note = el("div", "sc-issue error");
         const field = input(f.name, (v) => {
           value = v.trim();
@@ -1486,6 +1517,7 @@
     });
     if (!ok) return;
     renameField(f, value);
+    if (!state.origin.has(f)) state.named.add(f);
     changed();
     renderEditor();
     renderSide();
@@ -2142,10 +2174,14 @@
     const wantScheme = schemeDirty();
     const wantCriteria = criteriaDirty();
     if (wantScheme) {
-      const r = await postJson("api/scheme", state.draft, "PUT");
+      const renamed = new URLSearchParams();
+      state.origin.forEach((was, f) => { if (was !== f.name) renamed.append("renamed", was); });
+      const query = renamed.toString();
+      const r = await postJson("api/scheme" + (query ? "?" + query : ""), state.draft, "PUT");
       if (!r.ok) {
         toast("The scheme was not saved", "err", r.data.error || ("HTTP " + r.status));
         paintBar();
+        if (r.status === 409) loadUsage();
         return;
       }
       adopt(r.data.scheme, selected);
@@ -2657,8 +2693,12 @@
     return state.source;
   }
 
+  async function fetchUsage() {
+    try { state.usage = await api("api/scheme/usage"); } catch (err) { state.usage = { fields: {}, totals: { experiments: 0, results: 0, unread: 0 } }; }
+  }
+
   async function loadUsage() {
-    try { state.usage = await api("api/scheme/usage"); } catch (err) { state.usage = { fields: {}, totals: { experiments: 0, results: 0 } }; }
+    await fetchUsage();
     if (state.tab === "fields" && state.draft) {
       /* do not pull the editor from under a typing user */
       renderSide();

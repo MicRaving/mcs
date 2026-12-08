@@ -130,3 +130,77 @@ def test_history_refuses_other_files(client):
     for name in ("project.json", "scheme-..json", "scheme-20200101-000000.json"):
         assert http.get(f"/api/scheme/history/{name}").status_code == 404
         assert http.post(f"/api/scheme/history/{name}/restore").status_code == 404
+
+
+def _renamed(http, old, new):
+    """Save the draft with one stored name changed, as the editor does."""
+    draft = http.get("/api/scheme").get_json()
+    next(f for f in draft["fields"] if f["name"] == old)["name"] = new
+    return http.put(f"/api/scheme?renamed={old}", json=draft)
+
+
+@pytest.mark.parametrize("folder, name, record", [
+    ("Extraction", "A (2020).json", {"Setting": 1}),
+    ("Codings", "A (2020) - XY.json", {"Setting": 1}),
+    ("Codings", "A (2020) - XY.json", {"Interventions": [{"overrides": {"Setting": 2}}]}),
+    ("Codings", "A (2020) - XY.json", {"Interventions": [{"Setting": 2}]}),
+])
+def test_a_stored_name_with_answers_cannot_be_renamed(client, folder, name, record):
+    http, root, scheme_dir = client
+    _write(root / folder / name, [record])
+    before = (scheme_dir / "scheme.json").read_text(encoding="utf-8")
+    assert http.get("/api/scheme/usage").get_json()["fields"]["Setting"]["renamable"] is False
+    answer = _renamed(http, "Setting", "Place")
+    assert answer.status_code == 409 and answer.get_json()["stranded"] == ["Setting"]
+    assert (scheme_dir / "scheme.json").read_text(encoding="utf-8") == before
+
+
+def test_a_stored_name_without_answers_can_be_renamed(client):
+    http, root, _ = client
+    # the key is there but empty, and another field is answered
+    _write(root / "Codings" / "A (2020) - XY.json",
+           [{"Setting": None, "Cues": ["a"], "DV_Metrics": [{"yi": 1}]}])
+    fields = http.get("/api/scheme/usage").get_json()["fields"]
+    assert fields["Setting"]["renamable"] is True
+    assert fields["Cues"]["renamable"] is False and fields["yi"]["renamable"] is False
+    assert _renamed(http, "Setting", "Place").status_code == 200
+    saved = http.get("/api/scheme").get_json()
+    assert saved["fields"][0]["name"] == "Place"
+    assert "Place" not in (saved.get("field_aliases") or {})
+
+
+def test_a_coding_file_that_cannot_be_read_blocks_renaming(client):
+    http, root, _ = client
+    (root / "Codings" / "A (2020) - XY.json").write_text("[{", encoding="utf-8")
+    data = http.get("/api/scheme/usage").get_json()
+    assert data["totals"]["unread"] == 1
+    assert data["fields"]["Setting"]["renamable"] is False
+    assert _renamed(http, "Setting", "Place").status_code == 409
+
+
+@pytest.mark.parametrize("op, value, words", [
+    ("equals", 3, "status equals 3"),
+    ("equals", 0, "status equals 0"),
+    ("not_equals", "x", "status does not equal x"),
+    ("in", [1, 2], "status is one of 1, 2"),
+    ("not_in", ["a"], "status is none of a"),
+    ("contains", "other", "status includes other"),
+    ("not_empty", None, "status has a value"),
+    ("empty", None, "status is empty"),
+    ("gt", 1, "status is greater than 1"),
+    ("gte", 1, "status is at least 1"),
+    ("lt", 1, "status is less than 1"),
+    ("lte", 1, "status is at most 1"),
+])
+def test_conditions_read_as_sentences_in_the_prompt(op, value, words):
+    import scheme_export
+
+    assert set(scheme_export.CONDITION_WORDS) == set(scheme_lib.CONDITION_OPS)
+    condition = {"field": "status", "op": op, "value": value}
+    scheme = scheme_lib.normalise_scheme({"groups": [{"name": "Study"}], "fields": [
+        {"name": "status", "group": "Study"},
+        {"name": "url", "group": "Study", "show_if": condition, "required_if": condition}]})
+    prompt = scheme_export.scheme_to_prompt(scheme)
+    assert f"Code only if {words}." in prompt
+    assert f"(required if {words})" in prompt
+
