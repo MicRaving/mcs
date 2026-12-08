@@ -603,7 +603,17 @@ python Scripts/parse_reproduction_reports.py      # 5 required report elements (
 python Scripts/convert_legacy_schema.py --check    # the scheme conversion is lossless
 python Scripts/validate_scheme.py                  # scheme structure, roles, corpus conformance
 python Scripts/check_scheme_module.py              # the scheme library's own invariants
+python Scripts/check_coding_rules.py               # rule checks for coding errors -> Results/coding_rule_flags.csv
+python Scripts/check_coding_rules.py --key "<Key>"  # one study's flags (what the correction lane reads)
+python Scripts/screening_recall_audit.py --also-check C2  # human-check list of abstract exclusions
+python Scripts/screening_recall_audit.py --evaluate       # miss rate from the filled list (Scripts/SCREENING_RECALL_NOTE.md)
 ```
+
+`check_coding_rules.py` (report-only, part of the `audit` step) flags eligible rows whose numbers
+contradict each other, the coded direction, the sample size, or the double-counting policies, and
+adds the findings of the older checkers and the route disagreements.  It never edits a coding: a
+flag is a place to look in the paper.  `--audit <folder>` prints precision and recall against
+audited rows (`batch*_result.csv`).
 
 Fully-within (single-arm, no-control) experiments - and single rows that are a
 within-person change with no control contrast (`contrast_type` 4 against the pretest),
