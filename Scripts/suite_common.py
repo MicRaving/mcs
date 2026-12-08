@@ -744,6 +744,9 @@ def log_omnibus_skip(study_key, experiment_id, dv, where=""):
 fisher_z_to_g = _sc.fisher_z_to_g
 
 
+with_arm_context = _sc.with_arm_context
+
+
 def meta_effect(dv, change=False):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 

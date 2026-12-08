@@ -513,6 +513,11 @@ def why_no_effect(dv):
         notes.append("yi without a positive vi" if not num(dv.get("vi")) > 0 else
                      f"yi/vi not standardised (type '{dv.get('effect_size_type_reported')}')")
     sizes = not (np.isnan(arm_n(dv, 1)) or np.isnan(arm_n(dv, 2)))
+    total = num(dv.get("n_total"))
+    if np.isnan(total):
+        total = num(dv.get("df")) + 2
+    if not sizes and total > 0 and np.isnan(SC._sc.split_arm_size(dv, total)):
+        notes.append("arm sizes unknown: only the N of a multi-arm sample")
     if has("d_val") and not sizes:
         notes.append("d_val without arm sizes n1i/n2i"
                      + (" (only n_total)" if has("n_total") else ""))
@@ -540,6 +545,7 @@ def why_no_effect(dv):
 
 _CATEGORIES = (
     ("unreadable value", "a coded value is not a number"),
+    ("arm sizes unknown", "arm sizes unknown in a multi-arm study (not halved)"),
     ("yi/vi not standardised", "non-standardised effect type"),
     ("pre/post descriptives", "pre/post descriptives incomplete or unusable"),
     ("without arm sizes", "statistic without arm sizes or df"),
@@ -713,6 +719,7 @@ def load_contrasts(verbose=True, force=False):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
                 if not isinstance(dv, dict) or dv.get("eligible_primary") != 1:
                     continue
+                dv = SC.with_arm_context(dv, eff)
                 # W7-STRUCT omnibus guard: never pool a multi-df omnibus (or a
                 # contrast_type==11 model term) as an intervention-vs-control effect.
                 if SC.is_omnibus_eligible(dv):

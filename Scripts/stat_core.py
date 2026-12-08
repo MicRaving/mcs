@@ -985,6 +985,69 @@ def arm_n(dv, arm):
     return first_num(dv, f"n{arm}i", f"n{arm}i_post")
 
 
+#: Record facts an arm-size split depends on.
+ARM_CONTEXT = ("n_arms", "N_Analyzed", "N_Inference_Method")
+
+
+def with_arm_context(dv, record):
+    """The DV row plus the facts of its experiment that :func:`split_arm_size` reads."""
+    return {**dv, "_arms": {k: (record or {}).get(k) for k in ARM_CONTEXT}}
+
+
+def split_arm_size(dv, total):
+    """Size of each compared arm when the row only gives their ``total``, or nan.
+
+    Half of it - unless the experiment has more than two arms and ``total`` is
+    more than two of them can hold (a model fitted to the whole sample).  Then it
+    is ``total / n_arms`` if the coding says the arms were split equally
+    (``N_Inference_Method`` 2), and unknown otherwise.  A factorial main effect
+    (``contrast_type`` 5) does compare the two halves of the whole sample.
+    """
+    if not total > 0:
+        return np.nan
+    facts = dv.get("_arms") or {}
+    arms, analysed = num(facts.get("n_arms")), num(facts.get("N_Analyzed"))
+    if (not arms > 2 or str(dv.get("contrast_type")).strip() in ("5", "5.0")
+            or (analysed > 0 and total <= 1.25 * 2 * analysed / arms)):
+        return total / 2
+    if str(facts.get("N_Inference_Method")).strip() in ("2", "2.0"):
+        return total / arms
+    return np.nan
+
+
+def is_halved_larger_n(dv, yi, vi):
+    """True when a coded ``yi``/``vi`` was converted with half of a larger N per arm.
+
+    Recognised from the numbers: the row names no arm sizes, ``vi`` is exactly
+    ``4/N + yi^2/(2N)`` of its ``n_total``, and :func:`split_arm_size` would not
+    halve that N.
+    """
+    total = num(dv.get("n_total"))
+    if (arm_n(dv, 1) > 0 and arm_n(dv, 2) > 0) or not total > 2:
+        return False
+    if split_arm_size(dv, total) == total / 2:
+        return False
+    return abs(vi - (4 / total + yi * yi / (2 * total))) <= 0.005 * vi
+
+
+def _redo_halved(dv, yi):
+    """``(g, vi, "t->g")`` for a :func:`is_halved_larger_n` value, or None.
+
+    Only when the row's own t (or coefficient / SE) reproduces the stored value
+    and the arm size is known (equal split of the whole sample).
+    """
+    total = num(dv.get("n_total"))
+    n = split_arm_size(dv, total)
+    t = num(dv.get("t_val"))
+    if np.isnan(t):
+        b, se = num(dv.get("beta_val")), num(dv.get("beta_se"))
+        t = b / se if se > 0 else np.nan
+    if not (n > 1 and abs(abs(yi) - abs(t) * 2 / math.sqrt(total)) <= 0.01 * max(abs(yi), 0.01)):
+        return None
+    g, vi, _metric, how = _d_to_g(math.copysign(abs(t) * math.sqrt(2 / n), yi), n, n, "t->g")
+    return g, vi, how
+
+
 def _clamp_r(r):
     return max(min(r, 0.999999), -0.999999)
 
@@ -1008,20 +1071,20 @@ def t_to_g(dv):
     """``(g, vi, "t->g")`` from a two-group t, or None.
 
     ``d = t * sqrt(1/n1 + 1/n2)`` with the arm sizes (else ``n_total`` or
-    ``df + 2`` split equally), Hedges-corrected.
+    ``df + 2`` split by :func:`split_arm_size`), Hedges-corrected.
     """
     t = num(dv.get("t_val"))
     if np.isnan(t):
         return None
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
-        nt = num(dv.get("n_total"))
-        n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
+        total = num(dv.get("n_total"))
+        if np.isnan(total):
+            df = first_num(dv, "df", "df1")
+            total = df + 2 if df > 1 else np.nan
+        n1 = n2 = split_arm_size(dv, total)
     if not (n1 > 0 and n2 > 0 and n1 + n2 > 2):
-        df = first_num(dv, "df", "df1")
-        if not df > 1:
-            return None
-        n1 = n2 = (df + 2) / 2       # equal arms are all the df allow us to assume
+        return None
     g, vi, _metric, how = _d_to_g(t * math.sqrt(1 / n1 + 1 / n2), n1, n2, "t->g")
     return g, vi, how
 
@@ -1079,11 +1142,10 @@ def fisher_z_to_g(dv):
 
 
 def _split_sizes(dv):
-    """Arm sizes of a row; an equal split of ``n_total`` when it names none."""
+    """Arm sizes of a row; :func:`split_arm_size` of ``n_total`` when it names none."""
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
-        nt = num(dv.get("n_total"))
-        n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
+        n1 = n2 = split_arm_size(dv, num(dv.get("n_total")))
     return n1, n2
 
 
@@ -1110,12 +1172,19 @@ def meta_effect(dv, change=False):
     """
     yi, vi = num(dv.get("yi")), num(dv.get("vi"))
     reported = str(dv.get("effect_size_type_reported") or "").lower()
-    if (not np.isnan(yi) and not np.isnan(vi) and vi > 0
-            and source_is_standardised("yi/vi", reported, conversion_text(dv))):
-        return yi, vi, "yi", "yi/vi"
+    halved = None                 # a stored value that rests on a wrong half split
+    if not np.isnan(yi) and not np.isnan(vi) and vi > 0:
+        if is_halved_larger_n(dv, yi, vi):
+            halved = yi
+            redone = _redo_halved(dv, yi)
+            if redone:
+                return redone[0], redone[1], "g", redone[2]
+        elif source_is_standardised("yi/vi", reported, conversion_text(dv)):
+            return yi, vi, "yi", "yi/vi"
     for metric in ("g", "d"):
         value = num(dv.get(f"{metric}_val"))
-        if np.isnan(value):
+        if np.isnan(value) or (halved is not None
+                               and abs(abs(value) - abs(halved)) <= 0.01 * abs(halved)):
             continue
         n1, n2 = _split_sizes(dv)
         if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
@@ -1213,9 +1282,8 @@ def meta_did(dv, r=0.5):
             n1 = first_num(dv, "n1i_post", "n1i")
         if np.isnan(n2):
             n2 = first_num(dv, "n2i_post", "n2i")
-        nt = num(dv.get("n_total"))
-        if np.isnan(n1) and np.isnan(n2) and not np.isnan(nt):
-            n1 = n2 = nt / 2
+        if np.isnan(n1) and np.isnan(n2):
+            n1 = n2 = split_arm_size(dv, num(dv.get("n_total")))
         elif np.isnan(n1):
             n1 = n2
         elif np.isnan(n2):

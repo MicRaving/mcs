@@ -234,6 +234,7 @@ def main():
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 if not isinstance(dv, dict):
                     continue
+                dv = SC.with_arm_context(dv, eff)
                 _iid = (str(iv.get("Intervention_ID") or "").strip() if explicit_iv else "")
                 pre, post, follow, spans = dv_timing(dv)
                 yi, vi, how = effect(dv, change=spans)
