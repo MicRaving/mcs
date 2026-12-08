@@ -57,9 +57,19 @@
 /* ------------------------------------------------------------ finish button */
 /* Only the coding view has papers to finish. */
 #finish-btn { display: none !important; }
-body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) #finish-btn {
+body:not(.view-home):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) #finish-btn {
   display: inline-flex !important;
 }
+#paper-state, #reopen-btn { display: none !important; }
+body:not(.view-home):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) :is(#paper-state, #reopen-btn):not([hidden]) {
+  display: inline-flex !important;
+}
+.paper-state { align-items: center; gap: 6px; margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.paper-state-dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.paper-state[data-done="1"] { color: var(--ok); }
+.paper-state[data-done="1"] .paper-state-dot { background: var(--ok); border-color: var(--ok); }
+.paper-state.is-icon .btn-label, .actions.is-icon .paper-state .btn-label { display: none; }
+#next-btn[hidden] { display: none !important; }
 #finish-btn.done-pulse {
   background: var(--ok-soft);
   border-color: color-mix(in srgb, var(--ok) 35%, transparent);

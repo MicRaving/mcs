@@ -109,6 +109,7 @@ hiddenimports += [
     "online.sharelink",
     # derived master: the compile job and its route
     "routes_master", "master_job", "compile_master",
+    "routes_import", "record_import", "xlrd", "overview", "field_index", "routes_filter",
     "online_shared", "online_shared.protocol", "online_shared.merge",
     "online_shared.assign", "online_shared.naming",
 ]

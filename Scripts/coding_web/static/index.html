@@ -8,7 +8,6 @@
 <link rel="stylesheet" href="static/analysis.css">
 <link rel="stylesheet" href="static/assignment.css">
 <link rel="stylesheet" href="static/coverage.css">
-<link rel="stylesheet" href="static/summary.css">
 <link rel="stylesheet" href="static/screening.css">
 <link rel="stylesheet" href="static/agreement.css">
 <link rel="stylesheet" href="static/repro.css">
@@ -62,10 +61,6 @@
     <button class="viewtab is-icon" data-view="home" role="tab" aria-selected="false" title="Home - open or create a project, and read the tutorial">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-home"/></svg>
       <span class="tab-label">Home</span>
-    </button>
-    <button class="viewtab" data-view="summary" role="tab" aria-selected="false" title="Summary - what is coded, at a glance">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-list"/></svg>
-      <span class="tab-label">Summary</span>
     </button>
     <button class="viewtab" data-view="screening" role="tab" aria-selected="false" title="Screening - the abstracts and the inclusion verdicts">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-filter"/></svg>
@@ -137,26 +132,31 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye" id="blind-icon"/></svg>
       <span class="btn-label" id="blind-label">Blind</span>
     </button>
-    <button class="btn danger" id="clear-btn" data-compact="3" title="Clear the form for this paper (your saved coding is not changed)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-broom"/></svg>
-      <span class="btn-label" id="clear-label">Clear</span>
-    </button>
-    <!-- Screening and Summary save with this button; the coding view saves by itself -->
+    <!-- Screening saves with this button; the coding view saves by itself -->
     <button class="btn" id="save-btn" title="Save (Ctrl+S)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-save"/></svg>
       <span class="btn-label">Save</span>
     </button>
-    <button class="btn" id="shuffle-btn" data-compact="3" aria-pressed="false" title="Shuffle — jump to a random paper you have not coded yet; while on, Next picks at random">
+    <button class="btn" id="shuffle-btn" data-compact="3" aria-pressed="false" title="Shuffle — jump to a random paper you have not coded yet; while on, Later and Finish pick at random">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-shuffle"/></svg>
       <span class="btn-label">Shuffle</span>
     </button>
-    <button class="btn" id="next-btn" title="Open the next paper (Ctrl+Enter or Insert)">
-      <span class="btn-label">Next</span>
+    <!-- the open paper: is it finished for you?  "Later" leaves it as it is -->
+    <span class="paper-state" id="paper-state" data-compact="2" data-done="0" role="status" hidden>
+      <span class="paper-state-dot" aria-hidden="true"></span>
+      <span class="btn-label" id="paper-state-label">Not finished</span>
+    </span>
+    <button class="btn ghost" id="reopen-btn" type="button" hidden title="Mark unfinished — put this paper back in your queue">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-undo"/></svg>
+      <span class="btn-label">Mark unfinished</span>
+    </button>
+    <button class="btn" id="next-btn" title="Later — save and open the next paper; this one stays unfinished (Ctrl+Enter or Insert)">
+      <span class="btn-label">Later</span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-next"/></svg>
     </button>
     <button class="btn primary" id="finish-btn" title="Finish paper — save, mark it finished for you, and open the next one">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check"/></svg>
-      <span class="btn-label">Finish paper</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-check" id="finish-icon"/></svg>
+      <span class="btn-label" id="finish-label">Finish paper</span>
     </button>
     <button class="btn" id="merge-btn" hidden title="Merge your abstract-screening decisions into master_dataset.xlsx">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>
@@ -183,34 +183,38 @@
 <main class="workspace home" id="view-home" hidden>
   <div class="home-page">
 
-    <header class="home-hero">
-      <h1>CodingStudio</h1>
-      <p class="home-tagline" id="home-tagline"></p>
+    <header class="home-head">
+      <div class="home-title">
+        <h1 id="home-name">Project overview</h1>
+        <p class="home-sub" id="home-scheme"></p>
+      </div>
+      <span class="home-grow"></span>
+      <div class="home-switch" id="home-switch">
+        <button class="btn" id="home-switch-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="home-switch-menu">
+          Switch project
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-caret"/></svg>
+        </button>
+        <div class="home-menu" id="home-switch-menu" hidden>
+          <div class="home-projects" id="home-projects"></div>
+          <div class="home-menu-actions">
+            <button class="btn" id="home-open-btn" type="button" title="Choose an existing project folder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
+              Open a folder
+            </button>
+            <button class="btn" id="home-new-toggle" type="button" aria-pressed="false" aria-controls="home-new-form" title="Create a project folder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
+              New project
+            </button>
+            <button class="btn" id="home-online-btn" type="button" title="Open or join a shared online project">Online project</button>
+          </div>
+        </div>
+      </div>
+      <button class="btn" id="home-help-btn" type="button" aria-haspopup="dialog">Help</button>
     </header>
 
     <p class="home-flash" id="home-flash" hidden></p>
 
-    <div class="home-top">
-      <section class="home-box">
-        <header class="home-box-head">
-          <h2>Projects</h2>
-          <span class="home-grow"></span>
-          <button class="btn icon" id="home-refresh" title="Reload the project list" aria-label="Reload the project list">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-undo"/></svg>
-          </button>
-          <button class="btn" id="home-new-toggle" aria-pressed="false" aria-controls="home-new-form" title="Create a project folder">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
-            New project
-          </button>
-          <button class="btn primary" id="home-open-btn" title="Choose an existing project folder">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-folder"/></svg>
-            Open a folder
-          </button>
-        </header>
-        <div class="home-box-body">
-          <div class="home-projects" id="home-projects"></div>
-        </div>
-        <form class="home-new" id="home-new-form" hidden autocomplete="off">
+        <form class="home-new home-card-box" id="home-new-form" hidden autocomplete="off">
           <div class="home-new-grid">
             <label class="home-field">
               <span>Name</span>
@@ -228,6 +232,10 @@
               </select>
             </label>
           </div>
+          <label class="home-check">
+            <input type="checkbox" id="home-new-import">
+            <span>Import a list of abstracts next (CSV, Excel, RIS, BibTeX, PubMed and more)</span>
+          </label>
           <p class="home-error" id="home-new-error" hidden></p>
           <p class="home-ok" id="home-new-ok" hidden></p>
           <div class="home-new-actions">
@@ -235,23 +243,38 @@
             <button class="btn ghost" type="button" id="home-new-cancel">Cancel</button>
           </div>
         </form>
-      </section>
 
-      <section class="home-metrics" id="home-metric-grid" aria-label="The open project at a glance"></section>
-    </div>
+    <section class="home-card-box home-next" id="home-next" hidden>
+      <div class="home-next-text">
+        <span class="home-kicker">Next step</span>
+        <h2 id="home-next-title"></h2>
+        <p id="home-next-sub"></p>
+      </div>
+      <button class="btn primary" id="home-next-btn" type="button">Continue</button>
+    </section>
 
-    <section class="home-docs">
-      <aside class="home-docs-nav">
-        <h2 class="home-docs-heading">Documentation</h2>
-        <div class="home-docs-list" id="home-docs-list"></div>
-      </aside>
-      <article class="home-docs-body">
-        <div class="md home-docs-text" id="home-docs-text"></div>
-      </article>
+    <p class="home-note" id="home-state" role="status"></p>
+    <section class="home-card-box" id="home-pipeline" aria-label="Where the review stands" hidden></section>
+
+    <section class="home-card-box home-needs" id="home-needs" hidden>
+      <h2>Needs you</h2>
+      <ul id="home-needs-list"></ul>
     </section>
 
   </div>
 </main>
+<dialog class="sheet wide home-help" id="home-help" aria-label="Help">
+  <div class="home-docs">
+    <aside class="home-docs-nav">
+      <h2 class="home-docs-heading">Documentation</h2>
+      <div class="home-docs-list" id="home-docs-list"></div>
+    </aside>
+    <article class="home-docs-body">
+      <div class="md home-docs-text" id="home-docs-text"></div>
+    </article>
+  </div>
+  <div class="sheet-foot"><span style="flex:1"></span><button class="btn" id="home-help-close" type="button">Close</button></div>
+</dialog>
 <main class="workspace" id="view-coding">
   <aside class="pane left" id="left-pane">
     <button class="rail rail-left" id="rail-left" title="Show the paper list" tabindex="-1">
@@ -268,7 +291,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye-off"/></svg>
           <span class="cnt" id="ft-count" hidden>0</span>
         </button>
-        <button class="btn icon facet-btn" id="facet-btn" title="Filter by study characteristics">
+        <button class="btn icon facet-btn" id="facet-btn" title="Filter papers by any field">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-filter"/></svg>
           <span class="facet-count" id="facet-count" hidden>0</span>
         </button>
@@ -282,6 +305,7 @@
         <button class="chip" data-filter="coded">My codings</button>
         <button class="chip" data-filter="missing">Missing</button>
       </div>
+      <div class="field-chips" id="field-chips" aria-label="Active field filters"></div>
     </div>
     <div class="paper-list" id="paper-list">
       <div class="skeleton"><div class="sk" style="width:70%"></div><div class="sk" style="width:90%"></div><div class="sk" style="width:55%"></div><div class="sk" style="width:80%"></div></div>
@@ -420,6 +444,10 @@
         <button class="chip" data-sfilter="unsure" title="All criteria answered, none failing, at least one Unsure: goes on to full text">Unsure</button>
       </div>
       <div class="screen-progress" id="screen-progress"></div>
+      <button class="btn screen-import" id="screen-import" type="button" title="Add records to screen from a search export or reference list">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
+        Import records
+      </button>
     </div>
     <div class="paper-list" id="screen-list"></div>
   </aside>
@@ -592,40 +620,6 @@
     </div>
     <div class="cv-assign-host" id="cv-assign-host" hidden></div>
     <div class="cv-tablewrap"><div id="cv-table"></div></div>
-  </div>
-</main>
-
-<main class="workspace summary" id="view-summary" hidden>
-  <div class="sm-page">
-    <div class="sm-head">
-      <div class="an-title">
-        <h1>Coding summary</h1>
-        <p id="sm-sub">Every coding variable, grouped by the coding-tab categories, with the number of levels. Pick a field, click a level to list the studies and their coding context, and edit the value inline.</p>
-      </div>
-      <div class="sm-actions">
-        <span class="pill" id="sm-dirty"></span>
-      </div>
-    </div>
-
-    <section class="sm-kpis" id="sm-kpis"></section>
-
-    <section class="sm-levels" id="sm-levels"></section>
-
-    <section class="sm-levelchips" id="sm-levelchips"></section>
-
-    <section class="sm-list">
-      <div class="sm-listhead">
-        <span id="sm-listtitle">Select a level above to list its studies.</span>
-        <span class="grow"></span>
-        <div class="search-wrap" style="width:240px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
-          <input class="input" id="sm-search" placeholder="Filter variables…" autocomplete="off" spellcheck="false">
-        </div>
-        <button class="btn" id="sm-clearfilter" title="Clear the level filter">Clear</button>
-      </div>
-      <div class="sm-tablewrap"><div id="sm-table"></div></div>
-      <p class="an-note" id="sm-note"></p>
-    </section>
   </div>
 </main>
 
@@ -932,13 +926,21 @@
 <dialog class="sheet wide" id="facet-dialog">
   <div class="sheet-body">
     <h3>Filter studies</h3>
-    <p>A paper is shown when it matches every group you select in.</p>
+    <p id="ff-source"></p>
+    <div class="ff">
+      <div class="ff-pick">
+        <input class="input" id="ff-search" placeholder="Search fields…" autocomplete="off" spellcheck="false" aria-label="Search fields">
+        <div class="ff-fields" id="ff-fields"></div>
+      </div>
+      <div class="ff-levels" id="ff-levels" aria-live="polite"></div>
+    </div>
+    <h4 class="ff-quick" id="ff-quick">Study characteristics</h4>
     <div id="facet-body" class="facet-body"></div>
   </div>
   <div class="sheet-foot">
     <button class="btn ghost" id="facet-clear">Clear all</button>
     <span style="flex:1"></span>
-    <button class="btn ghost" id="facet-cancel">Cancel</button>
+    <button class="btn ghost" id="facet-cancel">Close</button>
     <button class="btn primary" id="facet-apply">Apply</button>
   </div>
 </dialog>
@@ -1083,8 +1085,8 @@
 <script src="static/analysis.js"></script>
 <script src="static/assignment.js"></script>
 <script src="static/coverage.js"></script>
-<script src="static/summary.js"></script>
 <script src="static/screening.js"></script>
+<script src="static/records.js"></script>
 <script src="static/agreement.js"></script>
 <script src="static/repro.js"></script>
 <script src="static/home.js"></script>

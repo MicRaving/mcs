@@ -160,3 +160,28 @@ body.view-screening #merge-btn { display: inline-flex !important; }
 :root[data-theme="dark"] .screen-title mark.kw {
   background: rgba(90, 190, 255, 0.35); color: inherit;
 }
+
+/* ------------------------------------------------------------ record import */
+.screen-import { margin-top: 8px; width: 100%; justify-content: center; }
+.home-check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0 0; cursor: pointer; }
+.records-dialog { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto;
+  padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); }
+.records-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.records-dialog h2 { margin: 0 0 4px; font-size: 18px; }
+.records-muted { color: var(--muted); font-size: 12.5px; margin: 6px 0; }
+.records-warn { color: var(--warn); font-size: 12.5px; margin: 4px 0; }
+.records-error { color: var(--danger); margin: 10px 0; }
+.records-file { display: flex; gap: 10px; align-items: center; margin: 10px 0; font-weight: 600; }
+.records-map, .records-dups { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px 10px; margin: 10px 0; }
+.records-map legend, .records-dups legend { font-size: 12.5px; font-weight: 700; padding: 0 4px; }
+.records-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 14px; }
+.records-map label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.records-map select { width: 100%; }
+.records-dups label { display: inline-flex; gap: 6px; align-items: center; margin-right: 18px; font-size: 13px; cursor: pointer; }
+.records-table { overflow: auto; max-height: 260px; border: 1px solid var(--line); border-radius: var(--r); }
+.records-table table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.records-table th { position: sticky; top: 0; background: var(--panel-2); text-align: left; color: var(--muted); }
+.records-table th, .records-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.records-table small { display: block; color: var(--muted); overflow: hidden; max-width: 340px; white-space: nowrap; text-overflow: ellipsis; }
+.records-table tr.dup td { opacity: .55; }
+.records-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }

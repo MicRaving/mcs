@@ -172,3 +172,6 @@ body.view-coverage #shuffle-btn,
 body.view-coverage #blind-btn,
 body.view-coverage #clear-btn,
 body.view-coverage #merge-btn { display: none !important; }
+
+/* the open-questions list is missing: say so under the headline */
+.cv-warning { flex-basis: 100%; color: var(--warn); font-size: 12px; }

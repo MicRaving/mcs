@@ -882,17 +882,9 @@ def summarise(key):
     })
     return out
 
-# ---------------------------------------------------------------- summary tab
-# Paper-coding summary: aggregate every categorical coding field (schema fields
-# with an explicit option list) and report how many experiments / DV metrics sit
-# at each level.  Clicking a level lists the contributing rows with context and
-# lets the coder edit the values inline; edits are written to the coder's own
-# Codings file (the canonical Extraction JSON is never touched).
+# ---------------------------------------------------------------- the scheme, as the app reads it
 
 _SCHEMA_CACHE = {"obj": None}
-
-_CODING_INDEX = {"at": 0.0, "data": None}
-
 
 def _legacy_document():
     """The legacy v3.1 schema document of the active project (if it has one).
@@ -1350,119 +1342,11 @@ def _summary_field_lists():
     dv = [f for f in (s.get("dv_fields") or []) if keep(f)]
     return common, dv
 
-def _observed_levels(rows, names):
-    out = {}
-    for n in names:
-        vals = set()
-        for r in rows:
-            vals.update(_values(r.get(n)))
-        out[n] = sorted(vals, key=lambda x: (x == "", x))
-    return out
-
-def _own_coding(key, coder):
-    """The records of ``Codings/<key> - <coder>.json``, else None."""
-    path = os.path.join(S.CODINGS, f"{key} - {safe_token(coder)}.json")
-    # the coder's own file is core, but an AI route tag (SB/MM/DS) is on demand:
-    # this read is a single explicit request for one study, so fetch it
-    S.ensure_local(path)
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    data = data if isinstance(data, list) else [data]
-    return [r for r in data if isinstance(r, dict)] or None
-
-
-def coding_index(coder=""):
-    """Per-experiment and per-DV rows for every coded paper, plus field metadata.
-
-    With a ``coder`` the rows come from that coder's own file where one exists
-    (``source`` = "mine"), else from the reference ``Extraction/<Key>.json``
-    (``source`` = "reference"), so the Summary shows what a coder has saved
-    instead of looking reverted to the reference.
-    """
-    coder = str(coder or "").strip()
-    if coder.lower() in ("og", "original", "original (og)"):
-        coder = ""
-    now = time.time()
-    # the index belongs to one project (and one coder): after a re-root or a
-    # coder switch it is rebuilt at once, not served for the rest of its 20 s
-    if (_CODING_INDEX["data"] is not None and now - _CODING_INDEX["at"] < 20
-            and _CODING_INDEX.get("root") == S.ROOT
-            and _CODING_INDEX.get("coder", "") == coder):
-        return _CODING_INDEX["data"]
-    common, dvfields = _summary_field_lists()
-    cnames = [f["name"] for f in common]
-    dnames = [f["name"] for f in dvfields]
-    exps, dvs = [], []
-    for key in paper_keys():
-        records = _own_coding(key, coder) if coder else None
-        source = "mine" if records else "reference"
-        if not records:
-            records = load_extraction(key)
-        if not records:
-            continue
-        coders = coder_files(key)
-        for rec in records:
-            n_dv = missing = 0
-            for d in rec.get("DV_Metrics") or []:
-                n_dv += 1
-                try:
-                    if not dv_metrics_state(d)[0]:
-                        missing += 1
-                except Exception:
-                    pass
-            row = {n: rec.get(n) for n in cnames}
-            row.update(study_key=key, experiment_id=rec.get("Study_ID"), source=source,
-                       n_dv=n_dv, n_missing=missing, n_coders=len(coders),
-                       intervention_types=", ".join(_values(rec.get("Intervention_Type"))))
-            exps.append(row)
-            for i, d in enumerate(rec.get("DV_Metrics") or []):
-                drow = {n: d.get(n) for n in dnames}
-                drow.update(study_key=key, experiment_id=rec.get("Study_ID"), source=source,
-                            dv_index=i, dv_name=d.get("dv_name"))
-                dvs.append(drow)
-    data = {"experiments": exps, "dvs": dvs, "common_fields": common, "dv_fields": dvfields,
-            "common_names": set(cnames), "dv_names": set(dnames),
-            "common_observed": _observed_levels(exps, cnames),
-            "dv_observed": _observed_levels(dvs, dnames)}
-    _CODING_INDEX.update(at=now, data=data, root=S.ROOT, coder=coder)
-    return data
-
-
-#: M's per-paper coding-index cache; kept for the re-root hook below (the merged
-#: ``coding_index`` uses the feature's root/coder-keyed ``_CODING_INDEX``).
-_CODING_ROWS = {}
-
-
 @on_reroot
 def _reset_root_caches(_old=None, _new=None):
     """Drop every cache that holds data of the previous data root."""
     invalidate_dir()
     _PDFIMG.update(key=None, dir=None)
     _SUMMARY_CACHE.clear()
-    _CODING_ROWS.clear()
-    _CODING_INDEX.update(at=0.0, data=None, sig=None)
     for cache in (_pdf_pages, _pdf_size, _pdf_text, _pdf_spans, _pdf_search):
         cache.clear()
-
-def _field_by_name(name):
-    common, dv = _summary_field_lists()
-    for f in common:
-        if f["name"] == name:
-            return f, "experiment"
-    for f in dv:
-        if f["name"] == name:
-            return f, "dv"
-    return None, None
-
-def _field_options(field, observed):
-    opts = field.get("options") or []
-    if opts:
-        return [{"value": _norm(o.get("value")), "label": o.get("label", _norm(o.get("value")))}
-                for o in opts]
-    vals = observed if isinstance(observed, list) else sorted(observed or [], key=str)
-    return [{"value": v, "label": (v if v != "" else None)} for v in vals]

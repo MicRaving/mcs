@@ -4,6 +4,21 @@ Screening answers one question per paper: **does this paper belong in the review
 at all?** It is not about quality, and it is not about coding. Two stages, in
 order: the abstract, then the full text.
 
+## Adding records
+
+**Import records** (left pane) adds a search export or a reference list: CSV, TSV,
+Excel (.xlsx, .xls), RIS (EndNote, Zotero, Mendeley), BibTeX, PubMed (.nbib),
+Web of Science (plain text or tab-delimited), Scopus CSV and EndNote XML. You see
+a preview first. For tables you can change which column is the title, abstract,
+authors, year, DOI, journal and keywords.
+
+A record with the same DOI as one you have (or, without a DOI, the same title and
+year) counts as a duplicate and is left out unless you choose otherwise.
+
+Records are added at the end of the list, so your decisions stay where they are.
+The previous list is kept in `archive/record_imports/`. In a shared online project
+only the owner can import.
+
 ## What the criteria are
 
 The criteria belong to the project's **scheme**, not to the app (*Scheme* tab →

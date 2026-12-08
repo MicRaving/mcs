@@ -126,8 +126,31 @@ The label at the top says where you stand:
 
 Just opening a paper never creates a file.
 
-**Next** opens the next paper. **Finish paper** saves, marks the paper as finished
-for you and opens the next one.
+## Filtering the paper list
+
+The funnel above the paper list filters by **any field**: search for a study
+field or a result field, pick it, and you see its values with the number of
+studies for each. Click a value to show only those studies. A chip above the
+list removes the filter again. Several values of one field add up; different
+fields narrow the list. For a result field a study counts when at least one of
+its result rows has the value.
+
+In **Blind** mode the values and counts come from your own codings only.
+Filtering never changes a coding.
+
+## Finishing a paper
+
+The top bar says whether the open paper is **Finished** or **Not finished** for you.
+
+* **Finish paper** - you are done with it: saves, marks it finished and opens the
+  next one. Finished papers count towards your progress and leave your queue.
+* **Later** (`Ctrl+Enter` or `Insert`) - saves and opens the next paper; this one
+  stays unfinished.
+* **Mark unfinished** takes the mark back. In a shared online project only the
+  project owner can do that. On a finished paper the main button reads **Next paper**.
+
+**Clear form**, above the form, empties the form of the open paper. Your saved
+coding is not changed until you enter something new and confirm.
 
 ## Coder mode and blind mode
 
