@@ -7,7 +7,7 @@ import glob
 import math
 import os
 import re
-from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _csv_rowcount, _derived_pooled_row, _derived_spec_options, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _human_mod_label, _inputs_fingerprint, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _specs_stale_flag, _study_moderators, _tables_stale_flag, bf_presentation, spec_estimand, start_background_run
+from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, bf_presentation, spec_estimand, start_background_run
 from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_meta, _bayes_pool, _bayes_tau_within, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
 from studio_lib import _norm, _values
 from studio_state import FROZEN, S
@@ -541,6 +541,8 @@ def api_analysis_subgroup():
             out.append({"level": v, "label": _mod_label(by, v), "k": res["k"],
                         "n_studies": len({r["study_key"] for r in gg}),
                         "est": res["est"], "lo": res["lo"], "hi": res["hi"], "i2": res["i2"]})
+            dep = _pool_rows(gg, layer)
+            out[-1].update({f: dep.get(f) for f in SUBGROUP_COLUMNS[3:]})
     out.sort(key=lambda x: -x["k"])
     label = next((m["label"] for m in cat["moderators"] if m["name"] == by), by)
     return jsonify({"by": by, "label": label, "layer": layer, "spec": spec,
@@ -595,15 +597,14 @@ def api_analysis_overview():
         "tables": tables,
         "n_figures": len({f["stem"] for f in figs}),
         "figures": figs,
-        "specs": spec_opts + _derived_spec_options(spec_opts),
+        "specs": spec_opts,
         "run": {k: v for k, v in _analysis_run.items() if k != "log"},
         "scripts_available": all(os.path.exists(os.path.join(scripts, s))
                                  for s in ANALYSIS_RUN_KINDS["all"]),
         "note_available": os.path.exists(note),
         "frozen": FROZEN,
-        "specs_stale": _specs_stale_flag(),
         "stale": _tables_stale_flag(),
-        "stale_token": _inputs_fingerprint(),
+        **_build_info(),
     })
 
 @bp.get("/api/analysis/table")
@@ -623,6 +624,15 @@ def api_analysis_table():
         cols, rows = _loo_summary(layer, spec, excl)
         return jsonify({"name": name, "label": "Leave-one-out summary", "columns": cols,
                         "rows": rows, "total": len(rows), "truncated": False})
+    if name == "headline":
+        layer = (request.args.get("layer") or "meta").strip()
+        excl = (request.args.get("exclusions") or "on").strip().lower()
+        specs = [s for s in (request.args.get("spec") or "").split(",") if s.strip()][:6]
+        rows = _headline_rows(layer, specs, excl, *_filter_args(request),
+                              include_fully_within=_include_fully_within())
+        return jsonify({"name": name, "label": "Headline estimates", "rows": rows,
+                        "columns": list(rows[0]) if rows else [], "total": len(rows),
+                        "truncated": False})
     if name == "pooled_bayes":
         layer = (request.args.get("layer") or "meta").strip()
         spec = (request.args.get("spec") or "").strip()
@@ -802,6 +812,8 @@ def api_analysis_run():
     status = start_background_run(kind, force, payload.get("fully_within"))
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
+    if status == "disabled":
+        return jsonify({"ok": False, "error": _analysis_run.get("error") or "runs are disabled"})
     if status == "cached":
         return jsonify({"ok": True, "cached": True, "kind": kind})
     return jsonify({"ok": True, "running": True, "kind": kind})

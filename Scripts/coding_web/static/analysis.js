@@ -12,9 +12,10 @@
     overview: null,
     layer: "meta",
     spec: "post_all",
+    question: "post",     // post | persistence | did - never pooled together
+    sens: "",             // "" or a mixed-timepoint sensitivity view
+    head: null,           // headline rows of the current selection
     exclusions: "on",
-    pre: "all",
-    fu: "all",
     cred: false,
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
     model: "freq",
@@ -35,7 +36,6 @@
     selMods: new Set(),  // selected moderator names
     interactions: [],    // [ [a,b], ... ]
     modResult: null,
-    sideFigure: null,
     modFigures: [],       // one figure per selected moderator (right rail)
     modComponents: null,
     modPanelInited: false,
@@ -82,13 +82,25 @@
     fudidpost_cred: "Follow-up else DiD - credibility",
   };
   const EXCL_LABEL = { on: "Author exclusions applied", off: "Author exclusions ignored" };
+  // The three questions, each mapped to the specification metaanalysis.py pools
+  // for it.  They are never pooled together.
+  const QUESTIONS = [
+    { id: "post", name: "Posttest", sub: "Right after the intervention" },
+    { id: "persistence", name: "Persistence", sub: "At a later follow-up" },
+    { id: "did", name: "Pre\u2192post", sub: "Change from the pretest, against control" },
+  ];
+  const SENS_LABEL = {
+    didpost: "Pretest-corrected where possible, else posttest",
+    fupost: "Follow-up where available, else posttest",
+    fudidpost: "Follow-up, else pretest-corrected, else posttest",
+  };
   const COLUMN_LABEL = {
     layer: "Layer", spec: "Specification", exclusions: "Exclusions",
     study_key: "Study", experiment_id: "Experiment", k: "k",
     n_studies: "Studies in pool", n_quality_excluded: "Excluded (quality guard)",
     n_data_available: "With primary data", n_paper_only: "Paper only",
     n_fallback_sharing: "Sharing fallback",
-    dl_est: "Effect (DL, single-level)", est: "Effect", dl_se: "SE", se: "SE",
+    dl_est: "Effect (DL, single-level)", est: "Effect (DL)", dl_se: "SE", se: "SE",
     three_est: "Effect (multilevel)", three_lo: "95% CI low (multilevel)",
     three_hi: "95% CI high (multilevel)", two_est: "Effect (two-level)",
     clus_est: "Effect (cluster-robust)", clus_se: "Cluster-robust SE",
@@ -128,15 +140,9 @@
   function pretty(c) {
     if (COLUMN_LABEL[c]) return COLUMN_LABEL[c];
     const s = String(c).replace(/_/g, " ").trim();
+    if (!/^[a-z]/i.test(s)) return s;
     if (s.length <= 3) return s === "p" ? "p" : s.toUpperCase();
     return s.charAt(0).toUpperCase() + s.slice(1);
-  }
-
-  function prettyTitle(parts) {
-    const kind = KIND_LABEL[parts[0]] || pretty(parts[0]);
-    const layer = LAYER_LABEL[parts[1]] || "";
-    const spec = SPEC_SHORT[parts[2]] || "";
-    return [kind, layer, spec].filter(Boolean).join(" \u00b7 ");
   }
 
   const METRIC_LABEL = {
@@ -181,10 +187,28 @@
   const fmt = (v, d = 2) => {
     const n = num(v);
     if (n === null) return v === "" || v === null || v === undefined ? "–" : String(v);
-    if (n !== 0 && Math.abs(n) < 0.001) return n.toExponential(2);
-    return n.toFixed(d);
+    const out = n.toFixed(d);
+    return Number(out) === 0 ? out.replace(/^-/, "") : out;
   };
+  const ci = (lo, hi, d = 2) => `[${fmt(lo, d)}, ${fmt(hi, d)}]`;
+  const estCI = (r, pre) => num(r?.[`${pre}_est`]) === null ? "–"
+    : `${fmt(r[`${pre}_est`])} ${ci(r[`${pre}_lo`], r[`${pre}_hi`])}`;
+  const count = (v) => num(v) === null ? "–" : Number(v).toLocaleString("en-US");
 
+  // Request tokens: a loader takes one when it starts and drops its response
+  // when a newer request of the same kind has started since.
+  const latest = {};
+  function ticket(name) {
+    const n = latest[name] = (latest[name] || 0) + 1;
+    return () => latest[name] === n;
+  }
+
+  function info(text, label = "Explanation") {
+    return `<details class="an-info"><summary aria-label="${esc(label)}" title="${esc(label)}">ⓘ</summary>` +
+      `<div class="an-pop">${text}</div></details>`;
+  }
+
+  const loading = (what) => `<div class="an-empty"><span class="spinner"></span> ${esc(what)}</div>`;
 
   async function fetchTable(name) {
     const p = new URLSearchParams({ name, limit: "3000" });
@@ -192,10 +216,11 @@
     if (state.spec) p.set("spec", state.spec);
     p.set("exclusions", state.exclusions);
     p.set("fully_within", state.fullyWithin ? "1" : "0");
-    return api(`api/analysis/table?${p}`);
+    try { return await api(`api/analysis/table?${p}`); }
+    catch (e) { return { rows: [], columns: [], failed: String(e.message || e) }; }
   }
 
-  function renderTable(columns, rows, { numeric = "auto" } = {}) {
+  function renderTable(columns, rows, { numeric = "auto", labels = {} } = {}) {
     if (!rows || !rows.length) return `<div class="an-empty">No rows for this selection.</div>`;
     const isNum = {};
     const isInt = {};
@@ -218,8 +243,8 @@
     const isBool = (c) => /influential|flag|oriented|_embedded|ambiguous|^is_|restricted/i.test(c) &&
       rows.some((r) => ["0", "1"].includes(String(r[c]))) &&
       rows.every((r) => r[c] === "" || r[c] === null || ["0", "1"].includes(String(r[c])));
-    const head = columns.map((c) => `<th>${esc(pretty(c))}</th>`).join("");
-    const isPCol = (c) => /(^|_)p(_|$)|_p$|pval|p_value/i.test(c);
+    const head = columns.map((c) => `<th>${esc(labels[c] || pretty(c))}</th>`).join("");
+    const isPCol = (c) => c === "p" || /_p$/.test(c) || c === "pc_p_right_skew";
     const body = rows.map((r) => "<tr>" + columns.map((c) => {
       const v = r[c];
       if (isBool(c) && ["0", "1"].includes(String(v))) {
@@ -227,15 +252,15 @@
         return `<td class="bool-${on ? "true" : "false"}">${on ? "yes" : "no"}</td>`;
       }
       if (isPCol(c) && num(v) !== null) return `<td class="num">${esc(fmtP(v))}</td>`;
-      if (isNum[c]) return `<td class="num">${esc(fmt(v, isInt[c] ? 0 : 2))}</td>`;
+      if (isNum[c]) return `<td class="num">${esc(fmt(v, isInt[c] ? 0 : /tau|\u03c4|^vbar$/.test(c) ? 3 : 2))}</td>`;
       return `<td>${esc(valueLabel(c, v))}</td>`;
     }).join("") + "</tr>").join("");
     return `<table class="an-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   }
 
-  function kpi(label, value, sub = "", cls = "", title = "") {
-    return `<div class="kpi ${cls}"${title ? ` title="${esc(title)}"` : ""}>` +
-      `<div class="k">${esc(label)}</div>` +
+  function kpi(label, value, sub = "", cls = "", explain = "") {
+    return `<div class="kpi ${cls}">` +
+      `<div class="k"><span>${esc(label)}</span>${explain ? info(esc(explain), label) : ""}</div>` +
       `<div class="v">${value}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
   }
 
@@ -322,7 +347,10 @@
     document.body.classList.toggle("view-scheme", view === "scheme");
     document.body.classList.toggle("view-settings", view === "settings");
     document.dispatchEvent(new CustomEvent("cs:view", { detail: view }));
-    if (view === "analysis" && !state.overview) refresh();
+    if (view === "analysis") {
+      if (!state.overview) refresh();
+      else loadOverview().catch(() => {});   // freshness may have changed meanwhile
+    }
     if (view === "analysis") window.dispatchEvent(new Event("resize"));
     // the tab in use keeps its label, so the strip has to be measured again
     if (window.CS && typeof window.CS.fitTopbar === "function") window.CS.fitTopbar();
@@ -338,29 +366,8 @@
       `<option value="${esc(v)}"${String(v) === String(current) ? " selected" : ""}>${esc(labeler(v))}</option>`).join("");
   }
 
-  function specFromControls() {
-    const cred = state.cred ? "cred" : "all";
-    let base;
-    if (state.pre === "only") base = "did";               // pretest-only (DiD) wins
-    else if (state.fu === "delayed") base = "persistence"; // follow-up only
-    else if (state.fu === "all") base = (state.pre === "all") ? "fudidpost" : "fupost";
-    else if (state.pre === "all") base = "didpost";        // immediate / no follow-up
-    else base = "post";
-    return `${base}_${cred}`;
-  }
-
-  // Recover the two timepoint controls from a specification code.
-  function controlsFromSpec(spec) {
-    const m = /^(post|did|didpost|fudidpost|persistence|fupost)_(all|cred)$/.exec(String(spec || ""));
-    if (!m) return;
-    const base = m[1];
-    state.cred = m[2] === "cred";
-    if (base === "did") { state.pre = "only"; state.fu = "none"; }
-    else if (base === "didpost") { state.pre = "all"; state.fu = "none"; }
-    else if (base === "fudidpost") { state.pre = "all"; state.fu = "all"; }
-    else if (base === "persistence") { state.pre = "-"; state.fu = "delayed"; }
-    else if (base === "fupost") { state.pre = "-"; state.fu = "all"; }
-    else { state.pre = "-"; state.fu = "immediate"; }
+  function specFromState() {
+    return `${state.sens || state.question}_${state.cred ? "cred" : "all"}`;
   }
 
   function syncControls() {
@@ -371,48 +378,70 @@
     const priors = $("#an-priors"); if (priors) priors.hidden = state.model !== "bayes";
     const mu = $("#an-mu-prior"); if (mu) mu.value = String(state.muSd);
     const tp = $("#an-tau-prior"); if (tp) tp.value = `${state.tauPrior}|${state.tauSd}`;
-    const pre = $("#an-pre"); if (pre) pre.value = state.pre || "-";
-    const fu = $("#an-fu"); if (fu) fu.value = state.fu || "none";
+    const sens = $("#an-sens-spec"); if (sens) sens.value = state.sens;
     const cred = $("#an-cred"); if (cred) cred.checked = !!state.cred;
     const ex = $("#an-excl-on"); if (ex) ex.checked = state.exclusions !== "off";
     const fw = $("#an-fully-within"); if (fw) fw.checked = !!state.fullyWithin;
+    renderChips();
   }
 
-  function applyOverviewFilters() {
-    state.exclusions = state.exclusions === "off" ? "off" : "on";
-    state.spec = specFromControls();
-    const specs = state.overview?.specs || [];
-    let row = specs.find((s) => s.layer === state.layer && s.spec === state.spec
-      && s.exclusions === state.exclusions);
-    state.specFallback = false;
-    if (!row && specs.length) {
-      const alt = specs.find((s) => s.layer === state.layer && s.spec === state.spec)
-        || specs.find((s) => s.layer === state.layer) || specs[0];
-      state.specFallback = alt.spec !== state.spec;
-      state.wantedSpec = state.spec;
-      state.layer = alt.layer;
-      controlsFromSpec(alt.spec);
-      state.exclusions = alt.exclusions;
-      state.spec = alt.spec;
+  // Every setting that differs from the default is visible and removable, also
+  // while "More..." is closed.
+  function changedSettings() {
+    const out = [];
+    if (state.sens) out.push(["Sensitivity: " + SENS_LABEL[state.sens], () => { state.sens = ""; }]);
+    if (state.model === "bayes") out.push(["Bayesian", () => { state.model = "freq"; }]);
+    if (state.model === "bayes" && (state.muSd !== 10 || state.tauSd !== 0.5 || state.tauPrior !== "half-normal")) {
+      out.push([`Priors: μ N(0, ${state.muSd}²), τ ${state.tauPrior}(${state.tauSd})`,
+        () => { state.muSd = 10; state.tauSd = 0.5; state.tauPrior = "half-normal"; }]);
     }
+    if (state.cred) out.push(["Credibility only", () => { state.cred = false; }]);
+    if (state.exclusions === "off") out.push(["Author exclusions ignored", () => { state.exclusions = "on"; }]);
+    if (state.fullyWithin) out.push(["Fully-within included", () => { state.fullyWithin = false; }]);
+    return out;
+  }
+
+  function renderChips() {
+    const host = $("#an-chips");
+    if (!host) return;
+    const chips = changedSettings();
+    host.innerHTML = chips.map(([label], i) =>
+      `<button class="an-chip" data-i="${i}" title="Remove this setting">${esc(label)} <span aria-hidden="true">✕</span></button>`).join("");
+    $$("#an-chips .an-chip").forEach((b) => b.addEventListener("click", () => {
+      chips[Number(b.dataset.i)][1]();
+      selectionChanged();
+    }));
+  }
+
+  // The one path for every change of the selection: nothing computed for the old
+  // selection stays on screen under the new controls.
+  function selectionChanged() {
+    state.spec = specFromState();
     syncControls();
+    invalidateModerator();
+    ticket("prior");
+    const prior = $("#an-sens-panel");
+    if (prior) { prior.hidden = true; prior.innerHTML = ""; }
+    updateFreshness();
+    loadSummary();
+    refreshQuality();
+    renderFigureList();
+    renderEffectsFigure();
+    scheduleModeratorFit();
+    updateHint();
+    updateApaStale();
+    renderApaEcho();
   }
 
   // ---------------------------------------------------------------- render
-  function currentSpecRow() {
-    return (state.overview?.specs || []).find((s) =>
-      s.layer === state.layer && s.spec === state.spec && s.exclusions === state.exclusions) || null;
-  }
-
-  // Bayes-factor evidence labels (Jeffreys / Lee & Wagenmakers).
-  function bfLabel(bf) {
-    if (bf === null || bf === undefined || !isFinite(bf)) return "not estimated";
-    if (bf >= 100) return "extreme evidence";
-    if (bf >= 30) return "very strong";
-    if (bf >= 10) return "strong";
-    if (bf >= 3) return "moderate";
-    if (bf > 1) return "anecdotal";
-    return "favours the null";
+  // Bayes-factor evidence labels (Jeffreys / Lee & Wagenmakers).  ``yes`` is what a
+  // factor above 1 supports, ``no`` what a factor below 1 supports.
+  function bfEvidence(bf, yes, no) {
+    if (bf === null) return "not estimated";
+    const strength = bf >= 1 ? bf : 1 / bf;
+    const label = strength >= 100 ? "extreme" : strength >= 30 ? "very strong"
+      : strength >= 10 ? "strong" : strength >= 3 ? "moderate" : "anecdotal";
+    return `${label} evidence for ${bf >= 1 ? yes : no}`;
   }
 
   function bfFmt(v) {
@@ -442,114 +471,144 @@
              capped, note: capped ? "raw Bayes factor is numerically extreme" : "" };
   }
 
-  function bfSub(present, rawValue) {
-    const bits = [];
-    bits.push(present.capped ? "effectively certain" : bfLabel(num(rawValue)));
-    if (present.log10 !== null) bits.push(`log\u2081\u2080 BF = ${present.log10.toFixed(1)}`);
-    return bits.join(" \u00b7 ");
+  const unitName = () => state.layer === "sdt" ? "Δd′" : "g";
+
+  function headRow(spec) {
+    return (state.head || []).find((r) => r.spec === spec) || null;
   }
 
-  function renderKpis(pb, pool, bayes, sdtc, estimand = "") {
-    const row = (pool.rows || []).find((r) => r.layer === state.layer) || {};
-    const pbr = (pb.rows || [])[0] || {};
-    const k = row.k ?? currentSpecRow()?.k ?? "–";
-    // Headline = multilevel estimate (three-level, then two-level), with DL as
-    // the single-level comparison rather than the primary model.
-    const est = num(row.three_est) ?? num(row.two_est) ?? num(row.dl_est);
-    const lo = num(row.three_lo) ?? num(row.two_lo) ?? num(row.dl_lo);
-    const hi = num(row.three_hi) ?? num(row.two_hi) ?? num(row.dl_hi);
-    const eggerP = num(pbr.egger_slope_p);   // Egger's asymmetry test = slope on SE
-    const tfK0 = num(pbr.tf_k0);
-    const tfa = num(pbr.tf_adj_est);
-    const i2 = num(row.dl_i2), tau2 = num(row.dl_tau2);
-    const stamp = (state.overview?.tables || []).find((t) => t.key === "publication_bias")?.modified;
-    const gen = state.overview?.xlsx
-      ? (stamp ? stamp.replace("T", " ") : "no tables yet")
-      : "no results file";
-    $("#an-gen").textContent = gen + (state.model === "bayes" ? " · Bayes" : "");
-    const comp = {};
-    ((sdtc && sdtc.rows) || []).forEach((r) => { comp[r.component] = r; });
-    const compCard = (name, label) => comp[name]
-      ? kpi(label || name, fmt(comp[name].est),
-            `95% CI [${fmt(comp[name].lo)}, ${fmt(comp[name].hi)}]`)
-      : kpi(label || name, "–", "not estimated");
-    const bias = state.layer === "sdt"
-      ? [compCard("True score"), compCard("Fake score"),
-         compCard("Response bias (criterion c)", "Response bias (c)")]
-      : [
-        kpi("Egger's test",
-          num(pbr.egger_slope) !== null ? fmt(pbr.egger_slope, 3) : "–",
-          eggerP !== null ? `p = ${fmtP(eggerP)}` : "not assessed",
-          eggerP !== null && eggerP < 0.05 ? "warn" : ""),
-        kpi("PET", num(pbr.egger_intercept) !== null ? fmt(pbr.egger_intercept) : "–",
-          num(pbr.egger_p) !== null ? `p = ${fmtP(num(pbr.egger_p))}` : "not assessed"),
-        kpi("PET-PEESE", pbr.pet_peese_prefer ? fmt(pbr.pet_peese_est) : "–",
-          pbr.pet_peese_prefer ? `prefer ${pbr.pet_peese_prefer}` : "not assessed"),
-        kpi("Trim-and-fill", tfK0 !== null ? `${tfK0}` : "–",
-          tfa !== null ? `adjusted ${fmt(tfa)}` : "not assessed"),
-      ];
-    let cards;
-    if (state.model === "bayes" && bayes && bayes.ok && bayes.pooled) {
-      const bp = bayes.pooled;
-      const bf10p = bfPresent(bp.bf10_present, bp.bf10);
-      const bf01p = bfPresent(bp.bf01_tau0_present, bp.bf01_tau0);
-      const bb = bayes.bias || null;
-      const bayesBias = bb ? [
-        kpi("PET (Bayes)", fmt(bb.pet), `95% CrI [${fmt(bb.pet_lo)}, ${fmt(bb.pet_hi)}]`,
-            "", "Bayesian SE-regression intercept (bias-adjusted effect)."),
-        kpi("Egger slope (Bayes)", fmt(bb.egger_slope),
-            `95% CrI [${fmt(bb.egger_slope_lo)}, ${fmt(bb.egger_slope_hi)}]`,
-            bb.egger_p_pos !== null && bb.egger_p_pos !== undefined && bb.egger_p_pos > 0.95 ? "warn" : "",
-            "Bayesian small-study asymmetry: posterior slope of the effect on its standard error."),
-      ] : [kpi("Bayes bias", "–", "not assessed")];
-      cards = [
-        kpi("Contrasts (k)", esc(bp.k), `${esc(bp.n_studies ?? "–")} studies with ≥1 poolable contrast`,
-            "", "Pooled studies: sources contributing at least one poolable eligible contrast under the current specification — a subset of the screening-included studies and of the coded papers."),
-        kpi("Pooled effect (Bayes)", fmt(bp.est), `95% CrI [${fmt(bp.lo)}, ${fmt(bp.hi)}]`,
-            "", "Posterior mean of the pooled effect (the intended headline)."),
-        kpi("P(effect > 0)", fmt(bp.p_gt0, 3), "posterior", bp.p_gt0 >= 0.95 ? "" : "warn",
-            "Posterior probability that the pooled effect is positive."),
-        kpi("τ posterior", fmt(bp.tau, 3),
-          `95% CrI [${fmt(bp.tau_lo, 3)}, ${fmt(bp.tau_hi, 3)}]`),
-        kpi("BF₁₀ (effect)", esc(bf10p.display),
-          bfSub(bf10p, bp.bf10) +
-          (bp.p !== null && bp.p !== undefined ? ` · p = ${fmtP(bp.p)}` : ""),
-          "", bf10p.note),
-        kpi("BF₀₁ (τ = 0)", esc(bf01p.display), "heterogeneity", "", bf01p.note),
-        ...bayesBias,
-        ...bias,
-      ];
-    } else if (state.model === "bayes") {
-      cards = [
-        kpi("Contrasts (k)", esc(k), `${esc(row.n_studies ?? "–")} studies with ≥1 poolable contrast`),
-        kpi("Pooled effect (Bayes)", "–", "not estimated"),
-        ...bias,
-      ];
-    } else {
-      cards = [
-        kpi("Contrasts (k)", esc(k), `${esc(row.n_studies ?? "–")} studies with ≥1 poolable contrast`,
-            "", "Pooled studies: sources contributing at least one poolable eligible contrast under the current specification — a subset of the screening-included studies and of the coded papers."),
-        kpi(state.layer === "sdt" ? "Pooled Δd′ (multilevel, probit units)"
-                                  : "Pooled effect (multilevel, Hedges g)",
-          esc(est !== null ? fmt(est) : "–"),
-          est !== null ? `95% CI [${fmt(lo)}, ${fmt(hi)}]` : "not estimated",
-          "", state.layer === "sdt"
-            ? "Treatment minus control discrimination d′ = z(hit rate) − z(false-alarm rate) on the 0–1 rescaled response. Not a standardised mean difference."
-            : "Standardised mean difference (Hedges g, SD units) of the coded intervention-vs-control contrasts."),
-        kpi("Heterogeneity", i2 !== null ? `${fmt(i2, 0)}%` : "–",
-          tau2 !== null ? `I² · τ² = ${fmt(tau2, 2)}` : "not estimated",
-          i2 !== null && i2 >= 75 ? "warn" : ""),
-        ...bias,
-      ];
+  // The three questions are the selector: each card carries its own multilevel
+  // estimate for the current layer, subgroup and settings.
+  function renderQuestions(status = "") {
+    const host = $("#an-questions");
+    if (!host) return;
+    const suffix = state.cred ? "cred" : "all";
+    host.innerHTML = QUESTIONS.map((q) => {
+      const r = headRow(`${q.id}_${suffix}`);
+      const on = !state.sens && state.question === q.id;
+      let body;
+      if (status === "loading") body = `<span class="an-q-val"><span class="spinner"></span></span>`;
+      else if (!r || !r.k || num(r.three_est) === null) {
+        body = `<span class="an-q-val">–</span><span class="an-q-ci">${status === "error" ? "Could not load" : "Not computed for this selection"}</span>`;
+      } else {
+        body = `<span class="an-q-val">${fmt(r.three_est)} <small>${unitName()}, multilevel</small></span>` +
+          `<span class="an-q-ci">95% CI ${ci(r.three_lo, r.three_hi)}</span>` +
+          `<span class="an-q-n">${count(r.k)} contrasts · ${count(r.n_studies)} studies</span>`;
+      }
+      return `<button class="an-q" data-q="${q.id}" aria-pressed="${on}">` +
+        `<span class="an-q-name">${esc(q.name)}</span><span class="an-q-sub">${esc(q.sub)}</span>${body}</button>`;
+    }).join("");
+    $$("#an-questions .an-q").forEach((b) => b.addEventListener("click", () => {
+      if (!state.sens && state.question === b.dataset.q) return;
+      state.question = b.dataset.q;
+      state.sens = "";
+      selectionChanged();
+    }));
+  }
+
+  function stripItem(label, value, sub = "") {
+    return `<div class="an-stripitem"><span class="l">${esc(label)}</span><b>${esc(value)}</b>` +
+      `${sub ? `<span class="s">${esc(sub)}</span>` : ""}</div>`;
+  }
+
+  // The other estimators of the same pool, beside the multilevel headline.
+  function renderStrip(bayes = null) {
+    const host = $("#an-strip");
+    if (!host) return;
+    const r = headRow(state.spec);
+    if (!r || !r.k) { host.innerHTML = ""; return; }
+    const units = state.layer === "sdt"
+      ? "Δd′ is the intervention-minus-control difference in discrimination (probit units), from studies with true and false items. It is not comparable with the meta-analysis g."
+      : "g is Hedges’ g (SD units) of the coded intervention-versus-control contrasts; higher is more desirable.";
+    const explain =
+      `<p><b>Multilevel</b> (headline): variance within experiments and between studies is estimated ` +
+      `separately; each contrast is then weighted on its own, so the interval does not allow for ` +
+      `dependence between contrasts.</p>` +
+      `<p><b>DL</b>: single-level random effects, every contrast treated as independent.</p>` +
+      `<p><b>RVE</b>: weights use sampling variance only (correlation .5 assumed within a cluster), with ` +
+      `robust standard errors, so a few very precise studies can dominate it.</p>` +
+      `<p>${units}</p>` +
+      `<p>“Studies” are the sources with at least one poolable contrast in this selection, fewer than the studies included in the review or coded.</p>`;
+    const items = [];
+    if (state.sens) {
+      items.push(`<div class="an-stripitem sens"><span class="l">Sensitivity view</span><b>${esc(SENS_LABEL[state.sens])}</b>` +
+        `<span class="s">Mixes timepoints</span></div>`);
+      items.push(stripItem("Multilevel", estCI(r, "three"), `${count(r.k)} contrasts · ${count(r.n_studies)} studies`));
     }
-    $("#an-kpis").innerHTML = cards.join("") +
-      `<p class="an-note an-units">${state.layer === "sdt"
-        ? "Units: Δd′ in probit units, from discernment cells of studies with true and false stimuli. It is <b>not</b> comparable with the Meta layer’s Hedges g (SD units, all outcome types, more studies): on the same studies and cells, the SD-unit version of Δd′ lines up with g."
-        : "Units: Hedges g (SD units) over all eligible contrasts. The SDT layer reports Δd′ (probit units) on fewer studies, so the two headline numbers are not directly comparable."}` +
-        ` Compare the number of contrasts and studies (k) beside each, and the estimator (${state.model === "bayes" ? "Bayesian" : "multilevel; DL/RVE are in the tables"}).</p>` +
-      `<p class="an-note">“Studies” here = sources contributing at least one poolable eligible contrast under the current specification — a subset of the screening-included studies in the PRISMA flow (Export tab) and of the coded papers (studies excluded at full text are still coded).</p>` +
-      (estimand ? `<p class="an-note an-estimand" title="${esc(estimand)}">` +
-        `Estimand: ${esc(estimand)}</p>` : "");
+    items.push(stripItem("Single-level (DL)", estCI(r, "dl")));
+    items.push(stripItem("Robust variance (RVE)", estCI(r, "rve")));
+    items.push(stripItem("Heterogeneity", num(r.dl_i2) !== null ? `I² ${fmt(r.dl_i2, 0)}%` : "–",
+      num(r.dl_tau2) !== null ? `τ² ${fmt(r.dl_tau2, 3)}` : ""));
+    if (state.model === "bayes" && bayes?.pooled) {
+      const bp = bayes.pooled;
+      items.push(stripItem("Bayesian (single-level)", `${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`, "95% credible interval"));
+    }
+    host.innerHTML = items.join("") + info(explain, "What these estimates are");
+  }
+
+  function renderKpis(pb, bayes, sdtc) {
+    const pbr = (pb.rows || [])[0] || null;
+    const filtered = !!(state.filterName && state.filterValue);
+    const cards = [];
+    if (state.model === "bayes") {
+      if (bayes?.pooled) {
+        const bp = bayes.pooled;
+        const bfCard = (label, present, raw, explain, yes, no) => {
+          const short = String(present.display).replace(/\s*\(effectively certain[^)]*\)/, "");
+          const log = present.log10 !== null ? ` Log\u2081\u2080 BF = ${present.log10.toFixed(1)}.` : "";
+          return kpi(label, esc(short), esc(bfEvidence(num(raw), yes, no)), "",
+            [explain + log, present.note].filter(Boolean).join(" "));
+        };
+        cards.push(
+          kpi("P(effect > 0)", fmt(bp.p_gt0, 3), "posterior", bp.p_gt0 >= 0.95 ? "" : "warn",
+            "Posterior probability that the pooled effect is positive."),
+          kpi("τ (posterior)", fmt(bp.tau, 3), `95% CrI ${ci(bp.tau_lo, bp.tau_hi, 3)}`, "",
+            "Between-contrast standard deviation of the true effects."),
+          bfCard("BF₁₀ (effect)", bfPresent(bp.bf10_present, bp.bf10), bp.bf10,
+            "Evidence for a non-zero pooled effect.", "an effect", "no effect"),
+          bfCard("BF₀₁ (τ = 0)", bfPresent(bp.bf01_tau0_present, bp.bf01_tau0), bp.bf01_tau0,
+            "Above 1 the data favour no heterogeneity.", "no heterogeneity", "heterogeneity"));
+        const bb = bayes.bias;
+        if (bb) {
+          cards.push(
+            kpi("PET (Bayes)", fmt(bb.pet), `95% CrI ${ci(bb.pet_lo, bb.pet_hi)}`, "",
+              "Intercept of the effect on its standard error: a bias-adjusted effect."),
+            kpi("Egger slope (Bayes)", fmt(bb.egger_slope),
+              `95% CrI ${ci(bb.egger_slope_lo, bb.egger_slope_hi)}`,
+              num(bb.egger_p_pos) > 0.95 ? "warn" : "",
+              "Small-study asymmetry: slope of the effect on its standard error."));
+        }
+      } else {
+        cards.push(kpi("Bayesian estimate", "–", "not estimated for this selection"));
+      }
+    }
+    if (state.layer === "sdt") {
+      const comp = {};
+      (sdtc.rows || []).forEach((r) => { comp[r.component] = r; });
+      [["True score", "True items"], ["Fake score", "False items"],
+       ["Response bias (criterion c)", "Response bias (c)"]].forEach(([key, label]) => {
+        const c = comp[key];
+        cards.push(c ? kpi(label, fmt(c.est), `95% CI ${ci(c.lo, c.hi)}`)
+          : kpi(label, "–", "not computed"));
+      });
+    } else if (pbr) {
+      const all = filtered ? " · all studies" : "";
+      const eggerP = num(pbr.egger_slope_p);
+      cards.push(
+        kpi("Egger’s test", fmt(pbr.egger_slope), (eggerP !== null ? pText(eggerP) : "not assessed") + all,
+          eggerP !== null && eggerP < 0.05 ? "warn" : "",
+          "Slope of the effect on its standard error; a small p suggests small-study bias."),
+        kpi("PET", fmt(pbr.egger_intercept), (num(pbr.egger_p) !== null ? pText(pbr.egger_p) : "not assessed") + all, "",
+          "Bias-adjusted effect: intercept of the effect on its standard error."),
+        kpi("PET-PEESE", pbr.pet_peese_prefer ? fmt(pbr.pet_peese_est) : "–",
+          (pbr.pet_peese_prefer ? `uses ${esc(pbr.pet_peese_prefer)}` : "not assessed") + all, "",
+          "Bias-adjusted effect; PEESE replaces PET when PET differs from zero."),
+        kpi("Trim-and-fill", num(pbr.tf_adj_est) !== null ? fmt(pbr.tf_adj_est) : "–",
+          (num(pbr.tf_k0) !== null ? `${count(pbr.tf_k0)} contrasts filled in` : "not assessed") + all, "",
+          "Effect after filling in the contrasts a symmetric funnel would contain."));
+    }
+    $("#an-kpis").innerHTML = cards.join("") || (state.layer === "sdt" ? ""
+      : `<p class="an-note">Publication-bias tests are not computed for this view.</p>`);
   }
 
   function summaryBlock(title, columns, rows, opts) {
@@ -586,13 +645,15 @@
     try { return await api(`api/analysis/subgroup?${p}`); } catch { return { rows: [] }; }
   }
 
-  async function fetchPooled() {
-    const p = new URLSearchParams({ layer: state.layer, spec: state.spec,
-                                    exclusions: state.exclusions,
-                                    scope: (state.cred ? "restricted" : "unrestricted") });
-    priorParams(p);
+  // Multilevel, DL and RVE for the three questions (and the sensitivity view).
+  async function fetchHeadline() {
+    const suffix = state.cred ? "cred" : "all";
+    const specs = QUESTIONS.map((q) => `${q.id}_${suffix}`);
+    if (state.sens) specs.push(state.spec);
+    const p = new URLSearchParams({ name: "headline", layer: state.layer, spec: specs.join(","),
+                                    exclusions: state.exclusions });
     filterParams(p);
-    try { return await api(`api/analysis/pooled?${p}`); } catch { return null; }
+    return (await api(`api/analysis/table?${p}`)).rows || [];
   }
 
   async function fetchBayes(sensitivity = false) {
@@ -610,9 +671,11 @@
   async function showSensitivity() {
     const host = $("#an-sens-panel");
     if (!host) return;
+    const current = ticket("prior");
     host.hidden = false;
-    host.innerHTML = `<div class="an-empty">Computing prior sensitivity…</div>`;
+    host.innerHTML = loading("Computing prior sensitivity…");
     const d = await fetchBayes(true);
+    if (!current()) return;
     if (!d || !d.ok || !d.sensitivity) {
       host.innerHTML = `<div class="an-empty">Prior sensitivity unavailable for this selection.</div>`;
       return;
@@ -632,110 +695,121 @@
       `</div>`;
   }
 
+  // "0.22 [0.21, 0.23]" per estimator: multilevel first, DL and RVE beside it.
+  const EST_COLS = ["Multilevel [95% CI]", "DL [95% CI]", "RVE [95% CI]"];
+  const estCells = (r) => ({ [EST_COLS[0]]: estCI(r, "three"), [EST_COLS[1]]: estCI(r, "dl"),
+                             [EST_COLS[2]]: estCI(r, "rve") });
+
+  function levelBlock(title, data) {
+    const rows = (data.rows || []).map((r) => ({
+      Level: r.label, k: r.k, Studies: r.n_studies,
+      ...estCells({ ...r, dl_est: r.est, dl_lo: r.lo, dl_hi: r.hi }), "I² (%)": fmt(r.i2, 0),
+    }));
+    return summaryBlock(title, ["Level", "k", "Studies", ...EST_COLS, "I² (%)"], rows);
+  }
+
   async function loadSummary() {
+    const current = ticket("summary");
     const bayesOn = state.model === "bayes";
-    const filtered = !!(state.filterName && state.filterValue);
-    const [pb, pool, mod, dom, ex, age, itype, bayes, fpool, sdtc] = await Promise.all([
-      fetchTable("publication_bias"), fetchTable("pooled"), fetchTable("moderator"),
-      fetchTable("domain"), fetchTable("exclusions_onoff"),
+    const host = $("#an-summary");
+    state.head = null;
+    renderQuestions("loading");
+    $("#an-strip").innerHTML = "";
+    $("#an-kpis").innerHTML = "";
+    host.innerHTML = loading("Loading results…");
+    const headP = fetchHeadline().then((rows) => {
+      if (!current()) return;
+      state.head = rows;
+      renderQuestions();
+      renderStrip();
+    }).catch((e) => {
+      if (!current()) return;
+      renderQuestions("error");
+      toast("Could not load the estimates", "err", String(e.message || e));
+    });
+    const [pb, mod, ex, age, itype, dom, bayes, sdtc] = await Promise.all([
+      fetchTable("publication_bias"), fetchTable("moderator"), fetchTable("exclusions_onoff"),
       fetchSubgroup("Age_Group", bayesOn), fetchSubgroup("Intervention_Type", bayesOn),
+      bayesOn ? Promise.resolve({ rows: [] }) : fetchSubgroup("dv_domain"),
       bayesOn ? fetchBayes() : Promise.resolve(null),
-      fetchPooled(),
       state.layer === "sdt" ? fetchTable("sdt_components") : Promise.resolve({ rows: [], columns: [] }),
     ]);
-    let poolUse = pool;
-    if (filtered && fpool && fpool.ok) {
-      const dl = fpool.dl || {}, two = fpool.two_level || {}, cl = fpool.cluster || {};
-      poolUse = {
-        rows: [{ layer: state.layer, spec: state.spec, exclusions: state.exclusions,
-                  k: fpool.k, n_studies: fpool.n_studies,
-                  dl_est: dl.est, dl_lo: dl.lo, dl_hi: dl.hi, dl_tau2: dl.tau2, dl_i2: dl.i2,
-                  two_est: two.est, clus_est: cl.est, clus_se: cl.se }],
-      };
-    } else if (filtered && fpool && !fpool.ok) {
-      poolUse = { rows: [] };
-    }
-    renderKpis(pb, poolUse, bayes, sdtc, (fpool && fpool.estimand) || "");
+    await headP;
+    if (!current()) return;
+    const ok = bayes && bayes.ok ? bayes : null;
+    renderStrip(ok);
+    renderKpis(pb, ok, sdtc);
+
+    const filtered = !!(state.filterName && state.filterValue);
+    const head = headRow(state.spec);
+    const pooled = head && head.k ? summaryBlock("Pooled estimates",
+      ["k", "Studies", ...EST_COLS, "I² (%)", "τ² (DL)"],
+      [{ k: head.k, Studies: head.n_studies, ...estCells(head), "I² (%)": fmt(head.dl_i2, 0),
+         "τ² (DL)": fmt(head.dl_tau2, 3) }]) : "";
+    const varBlock = head && num(head.tau2_study) !== null
+      ? summaryBlock("Variance components (multilevel model)", ["Level", "τ²"], [
+          { Level: "Between contrasts of one experiment", "τ²": fmt(head.tau2_cluster, 3) },
+          { Level: "Between studies", "τ²": fmt(head.tau2_study, 3) },
+        ])
+      : "";
     const pbCols = ["k", "n_studies", "n_quality_excluded",
       "egger_slope", "egger_slope_p", "egger_intercept", "egger_p",
       "pet", "peese", "pet_peese_prefer", "pet_peese_est", "tf_k0", "tf_adj_est",
       "pc_n_sig", "pcurve_status"];
     const compCols = ["component", "k", "n_studies", "est", "lo", "hi", "tau2", "i2"];
-    const poolCols = ["k", "n_studies", "three_est", "three_lo", "three_hi",
-      "dl_est", "dl_lo", "dl_hi", "dl_tau2", "dl_i2", "two_est", "clus_est", "clus_se"];
     const modCols = ["moderator", "level_label", "k", "est", "lo", "hi", "p", "moderator_status"];
     const exCols = ["layer", "spec", "on_k", "on_est", "off_k", "off_est", "delta_off_minus_on"];
-    const domCols = ["dv_domain", "k", "n_studies", "est", "lo", "hi", "i2"];
-    const subCols = ["label", "k", "n_studies", "est", "lo", "hi", "i2"];
     const bSubCols = ["label", "k", "n_studies", "est", "lo", "hi", "tau", "p_gt0"];
     const bDomCols = ["dv_domain", "k", "n_studies", "est", "lo", "hi", "tau", "p_gt0"];
+    const post = { labels: { est: "Posterior mean", lo: "95% CrI low", hi: "95% CrI high",
+                             tau: "τ", p_gt0: "P(effect > 0)", bf10: "BF₁₀",
+                             bf01_tau0: "BF₀₁ (τ = 0)" } };
     const fnote = filtered
-      ? `<p class="an-note">Subgroup filter: <b>${esc(filterLabel())}</b> — the overall estimate is ` +
-        `restricted to this subgroup; the publication-bias tests remain on the full set.</p>`
+      ? `<p class="an-note">Subgroup: <b>${esc(filterLabel())}</b>. The estimates are restricted to it; the ` +
+        `publication-bias, data-availability and exclusion tables cover all studies.</p>`
       : "";
     const biasBlock = state.layer === "sdt"
-      ? summaryBlock("SDT components — true score · fake score · response bias",
+      ? summaryBlock("SDT components — true items · false items · response bias",
                      compCols, (sdtc.rows || []))
-      : summaryBlock("Publication-bias battery",
+      : summaryBlock("Publication-bias tests",
                      pbCols.filter((c) => c in ((pb.rows || [])[0] || {})), pb.rows || []);
-    const two = (fpool && fpool.ok && fpool.two_level && fpool.two_level.k) ? fpool.two_level : null;
-    const varBlock = two
-      ? summaryBlock("Variance decomposition (three-level model)",
-          ["Level", "Component", "Variance", "Share of variance (%)"],
-          [
-            { Level: "Level 1", Component: "Sampling variance", Variance: fmt(two.vbar, 4),
-              "Share of variance (%)": fmt(two.i2_sampling, 1) },
-            { Level: "Level 2", Component: "τ² (between effects within studies)",
-              Variance: fmt(two.tau2_within, 4),
-              "Share of variance (%)": fmt(two.i2_within_alloc, 1) },
-            { Level: "Level 3", Component: "σ² (between studies)",
-              Variance: fmt(two.tau2_between, 4),
-              "Share of variance (%)": fmt(two.i2_between_alloc, 1) },
-          ])
-      : "";
-    let html;
-    if (bayesOn && bayes && bayes.ok && bayes.pooled) {
-      const bp = bayes.pooled;
-      html = [
-        summaryBlock("Pooled model — Bayesian random-effects (posterior mean · 95% credible interval)",
-          ["k", "n_studies", "est", "lo", "hi", "tau", "bf10", "p", "bf01_tau0", "p_gt0"],
-          [{ k: bp.k, n_studies: bp.n_studies, est: bp.est, lo: bp.lo, hi: bp.hi,
-             tau: bp.tau, bf10: bfPresent(bp.bf10_present, bp.bf10).display, p: bp.p,
-             bf01_tau0: bfPresent(bp.bf01_tau0_present, bp.bf01_tau0).display, p_gt0: bp.p_gt0 }]),
-        (bayes.bias ? summaryBlock("Bayesian small-study-effect analysis (SE regression)",
-          ["Term", "Estimate", "95% CrI"],
-          [{ Term: "PET (SE-regression intercept)", Estimate: fmt(bayes.bias.pet),
-             "95% CrI": `[${fmt(bayes.bias.pet_lo)}, ${fmt(bayes.bias.pet_hi)}]` },
-           { Term: "Egger asymmetry (slope on SE)", Estimate: fmt(bayes.bias.egger_slope),
-             "95% CrI": `[${fmt(bayes.bias.egger_slope_lo)}, ${fmt(bayes.bias.egger_slope_hi)}]` }]) : ""),
-        summaryBlock("Effects by age (Bayes)", bSubCols, bayes.age),
-        summaryBlock("Effects by intervention type (Bayes)", bSubCols, bayes.intervention),
-        summaryBlock("By primary-data availability (Bayes)", bSubCols, bayes.data_available),
-        summaryBlock("Per-domain estimates (Bayes)", bDomCols, (bayes.domain || []).slice(0, 20)),
-        varBlock,
-        biasBlock,
-        summaryBlock("Exclusions ON vs OFF", exCols, ex.rows),
-      ].join("");
+    let blocks;
+    if (bayesOn) {
+      blocks = ok && ok.pooled ? [
+        pooled,
+        summaryBlock("Bayesian random-effects model (posterior mean, 95% credible interval)",
+          ["k", "n_studies", "est", "lo", "hi", "tau", "bf10", "bf01_tau0", "p_gt0"],
+          [{ ...ok.pooled, bf10: bfPresent(ok.pooled.bf10_present, ok.pooled.bf10).display,
+             bf01_tau0: bfPresent(ok.pooled.bf01_tau0_present, ok.pooled.bf01_tau0).display }], post),
+        summaryBlock("Effects by age (Bayes)", bSubCols, ok.age, post),
+        summaryBlock("Effects by intervention type (Bayes)", bSubCols, ok.intervention, post),
+        summaryBlock("By primary-data availability (Bayes)", bSubCols, ok.data_available, post),
+        summaryBlock("By outcome domain (Bayes)", bDomCols, (ok.domain || []).slice(0, 20), post),
+        varBlock, biasBlock,
+        summaryBlock("Author exclusions applied vs ignored (DL)", exCols, ex.rows),
+      ] : [pooled, `<div class="an-empty">The Bayesian model could not be estimated for this selection.</div>`];
     } else {
-      html = [
-        summaryBlock("Pooled models (DL · two-level · cluster-robust)", poolCols, poolUse.rows),
-        varBlock,
-        summaryBlock("Effects by age", subCols, age.rows),
-        summaryBlock("Effects by intervention type", subCols, itype.rows),
+      blocks = [
+        pooled, varBlock,
+        levelBlock("Effects by age", age),
+        levelBlock("Effects by intervention type", itype),
+        levelBlock("Effects by outcome domain", dom),
         biasBlock,
-        summaryBlock("Moderator: primary data availability vs paper only", modCols, mod.rows),
-        summaryBlock("Exclusions ON vs OFF", exCols, ex.rows),
-        summaryBlock("Per-domain estimates (this spec)", domCols, (dom.rows || []).slice(0, 20)),
-      ].join("");
+        summaryBlock("Primary data available vs paper only (DL)", modCols, mod.rows),
+        summaryBlock("Author exclusions applied vs ignored (DL)", exCols, ex.rows),
+      ];
     }
-    $("#an-summary").innerHTML = fnote + html ||
-      `<div class="an-empty">No results yet. Click <b>Analyze</b> to generate them.</div>`;
+    const body = blocks.join("");
+    const failed = [pb, mod, ex, sdtc].some((t) => t && t.failed)
+      ? `<p class="an-warn">Some tables could not be loaded.</p>` : "";
+    host.innerHTML = body ? fnote + failed + body
+      : failed + `<div class="an-empty">No results for this selection yet. Press <b>Recompute</b> at the top to build the tables.</div>`;
   }
 
   function filterLabel() {
     const sel = $("#an-filter");
     if (!sel || !sel.selectedOptions || !sel.selectedOptions.length) return "";
-    return sel.selectedOptions[0].textContent.trim();
+    return sel.selectedOptions[0].textContent.trim().replace(/\s*\(\d+\)$/, "");
   }
 
   let filterLoaded = false;
@@ -744,7 +818,7 @@
     const sel = $("#an-filter");
     if (!sel) return;
     try {
-      const d = await api("api/analysis/moderators");
+      const d = await moderatorCatalog();
       let html = `<option value="">All studies</option>`;
       (d.featured || []).forEach((m) => {
         const levels = m.levels || [];
@@ -757,7 +831,9 @@
         html += `</optgroup>`;
       });
       sel.innerHTML = html;
+      sel.value = state.filterName ? `${state.filterName}|${state.filterValue}` : "";
       filterLoaded = true;
+      if (!$("#an-panel-figures").hidden) renderFigureList();
     } catch { /* keep "All studies" */ }
   }
 
@@ -774,11 +850,14 @@
   async function loadQuality() {
     const host = $("#an-quality");
     if (!host) return;
-    host.innerHTML = `<div class="an-empty">Loading quality checks…</div>`;
+    const current = ticket("quality");
+    host.innerHTML = loading("Loading quality checks…");
+    $("#an-quality-note").textContent = "";
     const [rob, loo, inv, exc, aud] = await Promise.all([
       fetchTable("robustness"), fetchTable("loo_summary"), fetchTable("spec_inventory"),
       fetchTable("specs_excluded"), fetchTable("condition_audit"),
     ]);
+    if (!current()) return;
     const blocks = [];
     const note = (t) => (t ? `<p class="an-note">${t}</p>` : "");
     blocks.push(summaryBlock(
@@ -791,7 +870,7 @@
       loo.columns, loo.rows));
     blocks.push(summaryBlock("Specification inventory", inv.columns, (inv.rows || []).slice(0, 40)));
     if (exc && exc.rows && exc.rows.length) {
-      blocks.push(summaryBlock("Excluded by the quality guard", exc.columns, exc.rows));
+      blocks.push(summaryBlock("Pre→post contrasts excluded by the quality guard", exc.columns, exc.rows));
       blocks.push(note(exc.note ? "Quality-guard criterion: " + esc(exc.note) : ""));
     }
     if (aud && aud.rows && aud.rows.length) {
@@ -800,22 +879,50 @@
       blocks.push(note(aud.note ? esc(aud.note) : ""));
     }
     host.innerHTML = blocks.join("") ||
-      `<div class="an-empty">No quality tables yet. Click <b>Recompute tables</b>.</div>`;
+      `<div class="an-empty">No quality tables yet. Press <b>Recompute</b> at the top.</div>`;
     const f = state.filterName && state.filterValue ? ` · subgroup filter: ${filterLabel()}` : "";
     $("#an-quality-note").textContent =
-      `${state.layer === "sdt" ? "SDT" : "Meta"} layer · ${SPEC_SHORT[state.spec] || state.spec}` +
-      ` · exclusions ${state.exclusions}${f} · the robustness components follow the selection.`;
+      `${state.layer === "sdt" ? "Re-analysis" : "Meta-analysis"} · ${SPEC_SHORT[state.spec] || state.spec}` +
+      ` · ${EXCL_LABEL[state.exclusions].toLowerCase()}${f}. These checks use single-level (DL) estimates.`;
   }
 
   // ---------------------------------------------------------------- figures
+  const words = (s) => {
+    const t = String(s || "").replace(/_/g, " ").trim()
+      .replace(/\bsd\b/g, "SD").replace(/\bweird\b/g, "WEIRD").replace(/\bn\b/g, "N")
+      .replace(/\bicap\b/g, "ICAP").replace(/\bdv\b/g, "outcome");
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
+  const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  // modsingle_<moderator>_<hash>: pictures of single moderators saved by an
+  // earlier version, which Recompute does not rewrite.
+  const MODSINGLE = /^modsingle_(.+)_[0-9a-f]{8}$/;
+
+  function figTitle(f) {
+    const m = MODSINGLE.exec(f.stem || "");
+    if (m) {
+      const mod = (state.mods || []).find((x) => slug(x.name) === m[1]);
+      return mod ? mod.label : words(m[1]);
+    }
+    return [KIND_LABEL[f.kind] || words(f.kind), LAYER_LABEL[f.layer] || "",
+            SPEC_SHORT[f.spec] || words(f.spec)].filter(Boolean).join(" · ");
+  }
+
+  const figKind = (f) => MODSINGLE.test(f.stem || "") ? "modsingle" : f.kind;
+  const kindLabel = (k) => k === "modsingle" ? "Single moderators (older pictures)"
+    : (KIND_LABEL[k] || words(k));
+
+  function specRow(layer, spec) {
+    return (state.overview?.specs || []).find((s) =>
+      s.layer === layer && s.spec === spec && s.exclusions === state.exclusions) || null;
+  }
+
   function figCaption(f) {
-    const parts = (f.stem || "").split("_");
-    const title = prettyTitle(parts);
-    const layer = parts[1], spec = parts[2] || "";
-    const row = (state.overview?.specs || []).find((s) =>
-      s.layer === layer && s.spec === spec && s.exclusions === state.exclusions);
-    const est = row ? ` \u00b7 k=${row.k}, pooled=${fmt(row.est)}` : "";
-    return title + est;
+    const row = specRow(f.layer === "both" ? state.layer : f.layer, f.spec);
+    const est = row && num(row.three_est) !== null
+      ? ` · ${count(row.k)} contrasts, multilevel ${fmt(row.three_est)}` : "";
+    const saved = f.modified ? ` · saved ${f.modified.slice(0, 10)}` : "";
+    return figTitle(f) + est + saved;
   }
 
   function figSpecRank(f) {
@@ -831,7 +938,7 @@
 
   function renderFigureFilters() {
     const figs = (state.overview?.figures || []).filter((f) => f.ext === ".png");
-    const kinds = [...new Set(figs.map((f) => f.kind))];
+    const kinds = [...new Set(figs.map(figKind))];
     const specs = SPEC_ORDER.filter((s) => figs.some((f) => f.spec === s));
     const host = $("#an-fig-filters");
     if (!host) return;
@@ -841,53 +948,67 @@
       `</select></label>`;
     host.innerHTML =
       sel("an-fig-layer", "Layer",
-          [["all", "All layers"], ["meta", "Meta"], ["sdt", "SDT"], ["both", "Legacy / untagged"]],
+          [["all", "All"], ["meta", "Meta-analysis"], ["sdt", "Re-analysis"], ["both", "No layer"]],
           state.figLayer) +
-      sel("an-fig-spec", "Spec",
-          [["all", "All specs"]].concat(specs.map((s) => [s, SPEC_LABEL[s] || s])), state.figSpec) +
+      sel("an-fig-spec", "Specification",
+          [["all", "All"]].concat(specs.map((s) => [s, SPEC_LABEL[s] || s])), state.figSpec) +
       sel("an-fig-kind", "Type",
-          [["all", "All types"]].concat(
+          [["all", "All"]].concat(
             KIND_ORDER.filter((k) => kinds.includes(k))
               .concat(kinds.filter((k) => !KIND_ORDER.includes(k)))
-              .map((k) => [k, KIND_LABEL[k] || prettyTitle(String(k).split("_"))])),
+              .map((k) => [k, kindLabel(k)])),
           state.figKind);
     $("#an-fig-layer")?.addEventListener("change", (e) => { state.figLayer = e.target.value; renderFigureList(); });
     $("#an-fig-spec")?.addEventListener("change", (e) => { state.figSpec = e.target.value; renderFigureList(); });
     $("#an-fig-kind")?.addEventListener("change", (e) => { state.figKind = e.target.value; renderFigureList(); });
   }
 
+  // An image that is missing or cannot be read becomes a plain sentence, never a
+  // broken picture in a white box.
+  function figurePlaceholder(text) {
+    const img = $("#an-fig-img");
+    img.hidden = true;
+    img.removeAttribute("src");
+    $("#an-fig-cap").textContent = text;
+  }
+
   function renderFigureList() {
     renderFigureFilters();
     const all = (state.overview?.figures || []).filter((f) => f.ext === ".png");
-    const stems = [];
-    const seen = new Set();
-    all.forEach((f) => { if (!seen.has(f.stem)) { seen.add(f.stem); stems.push(f); } });
-    const figs = stems.filter((f) =>
+    const figs = all.filter((f) =>
       (state.figLayer === "all" || f.layer === state.figLayer) &&
       (state.figSpec === "all" || f.spec === state.figSpec) &&
-      (state.figKind === "all" || f.kind === state.figKind));
+      (state.figKind === "all" || figKind(f) === state.figKind));
     const host = $("#an-fig-list");
     if (!figs.length) {
-      host.innerHTML = `<div class="an-empty">No figures match these filters.</div>`;
+      host.innerHTML = `<div class="an-empty">${all.length ? "No figures match these filters."
+        : "No figures computed yet."}</div>`;
+      figurePlaceholder("");
       return;
     }
     const byKind = {};
-    figs.forEach((f) => { (byKind[f.kind] = byKind[f.kind] || []).push(f); });
+    figs.forEach((f) => { (byKind[figKind(f)] = byKind[figKind(f)] || []).push(f); });
     const kinds = KIND_ORDER.filter((k) => byKind[k])
       .concat(Object.keys(byKind).filter((k) => !KIND_ORDER.includes(k)));
     host.innerHTML = kinds.map((k) => {
-      const items = byKind[k].slice().sort(figureSort);
-      const groupLabel = KIND_LABEL[k] || prettyTitle(String(k).split("_"));
-      return `<div class="an-figgroup">${esc(groupLabel)} <span class="an-figcount">${items.length}</span></div>` +
-        items.map((f) =>
-          `<button class="an-figbtn${f.stem === state.figure ? " active" : ""}" data-stem="${esc(f.stem)}" title="${esc(f.stem)}">` +
-          `${esc(prettyTitle(f.stem.split("_")))}` +
-          `${f.layer === "both" ? `<span class="an-legacy">legacy</span>` : ""}</button>`).join("");
+      const items = byKind[k].slice().sort(figureSort)
+        .sort((a, b) => figTitle(a).localeCompare(figTitle(b)));
+      const seen = {};
+      return `<div class="an-figgroup">${esc(kindLabel(k))} <span class="an-figcount">${items.length}</span></div>` +
+        items.map((f) => {
+          const title = figTitle(f);
+          seen[title] = (seen[title] || 0) + 1;
+          return `<button class="an-figbtn${f.stem === state.figure ? " active" : ""}" data-stem="${esc(f.stem)}">` +
+            `${esc(title)}${seen[title] > 1 ? ` (${seen[title]})` : ""}</button>`;
+        }).join("");
     }).join("");
     $$("#an-fig-list .an-figbtn").forEach((b) =>
       b.addEventListener("click", () => selectFigure(b.dataset.stem)));
-    if (!figs.some((f) => f.stem === state.figure)) state.figure = figs[0].stem;
-    if (state.figure) selectFigure(state.figure, false);
+    if (!figs.some((f) => f.stem === state.figure)) {
+      state.figure = $("#an-fig-list .an-figbtn")?.dataset.stem || figs[0].stem;
+      $(`#an-fig-list .an-figbtn`)?.classList.add("active");
+    }
+    selectFigure(state.figure, false);
   }
 
   function selectFigure(stem, rerender = true) {
@@ -900,109 +1021,44 @@
     // Do not pull the (large) image until the Figures tab is actually open.
     if ($("#an-panel-figures")?.hidden) return;
     const img = $("#an-fig-img");
-    img.src = `api/analysis/figure/${encodeURIComponent(stem)}.png?t=${Date.now()}`;
+    img.onerror = () => figurePlaceholder("This figure is not computed yet.");
+    img.src = `api/analysis/figure/${encodeURIComponent(stem)}.png?t=${encodeURIComponent(f.modified || "")}`;
+    img.alt = figTitle(f);
     img.hidden = false;
     $("#an-fig-cap").innerHTML = `${esc(figCaption(f))}<br><span class="an-figlinks">` +
       `<a href="api/analysis/figure/${encodeURIComponent(stem)}.png" target="_blank" rel="noopener">PNG</a>` +
-      (f.pdf ? ` · <a href="api/analysis/figure/${encodeURIComponent(stem)}.pdf" target="_blank" rel="noopener">PDF</a>` : "") +
+      (f.pdf ? ` <a href="api/analysis/figure/${encodeURIComponent(stem)}.pdf" target="_blank" rel="noopener">PDF</a>` : "") +
       `</span>`;
   }
 
   // ---------------------------------------------------------------- effects figure (right)
-  // Closest-available fallback order per specification base.  The app must never
-  // leave the Effects panel blank just because the exact (layer, spec) forest is
-  // missing; it shows the nearest available one and labels the substitution.
-  const FOREST_FALLBACK = {
-    fudidpost: ["didpost", "fupost", "post", "did", "persistence"],
-    fupost: ["post", "persistence", "didpost", "did"],
-    didpost: ["did", "post", "fupost"],
-    persistence: ["post", "fupost", "did"],
-    did: ["post", "didpost"],
-    post: ["didpost", "fupost", "persistence", "did"],
-  };
-
-  function forestFallbackSpecs(spec) {
-    const m = /^(.*)_(all|cred)$/.exec(String(spec || ""));
-    const base = m ? m[1] : String(spec || "");
-    const suffix = m ? "_" + m[2] : "";
-    const order = (FOREST_FALLBACK[base] || []).map((b) => b + suffix);
-    SPEC_ORDER.forEach((s) => order.push(s));
-    return order.filter((s, i) => s !== spec && order.indexOf(s) === i);
-  }
-
-  // Returns [{fig, exact}] in preference order: exact (layer, spec) first, then
-  // the closest same-layer specs, then the legacy/untagged layer, then anything.
-  function forestCandidates() {
-    const figs = (state.overview?.figures || []).filter((f) => f.ext === ".png" && f.kind === "forest");
-    const out = [];
-    const push = (f, exact) => {
-      if (f && !out.some((c) => c.fig.stem === f.stem)) out.push({ fig: f, exact });
-    };
-    figs.filter((f) => f.layer === state.layer && f.spec === state.spec)
-        .forEach((f) => push(f, true));
-    forestFallbackSpecs(state.spec).forEach((s) =>
-      figs.filter((f) => f.layer === state.layer && f.spec === s).forEach((f) => push(f, false)));
-    figs.filter((f) => f.layer === "both" && f.spec === state.spec).forEach((f) => push(f, false));
-    forestFallbackSpecs(state.spec).forEach((s) =>
-      figs.filter((f) => f.layer === "both" && f.spec === s).forEach((f) => push(f, false)));
-    figs.filter((f) => f.layer === state.layer).forEach((f) => push(f, false));
-    figs.forEach((f) => push(f, false));
-    return out;
-  }
-
+  // Only the forest plot of exactly this layer and specification: another
+  // question's plot beside these numbers would be read as theirs.
   function renderEffectsFigure() {
     renderModFigures();
-    const img = $("#an-side-img"), cap = $("#an-side-cap");
+    const img = $("#an-side-img"), wrap = $("#an-side-imgwrap"), cap = $("#an-side-cap");
     const none = $("#an-side-none"), png = $("#an-side-png"), pdf = $("#an-side-pdf");
-    const fallbackNote = $("#an-side-fallback");
+    const note = $("#an-side-note");
     if (!img) return;
-    let stem = null, isMod = false, fallbackStem = null;
-    if (state.sideFigure) { stem = String(state.sideFigure).replace(/\.png$/, ""); isMod = true; }
-    else {
-      const chosen = forestCandidates()[0];
-      if (chosen) {
-        stem = chosen.fig.stem;
-        if (!chosen.exact) fallbackStem = chosen.fig.stem;
-      }
-    }
-    if (!stem) {
-      img.hidden = true;
-      if (none) none.hidden = false;
-      if (png) png.hidden = true;
-      if (pdf) pdf.hidden = true;
-      if (cap) cap.textContent = "";
-      if (fallbackNote) { fallbackNote.hidden = true; fallbackNote.textContent = ""; }
-      return;
-    }
-    img.hidden = false;
-    img.src = `api/analysis/figure/${encodeURIComponent(stem)}.png?t=${Date.now()}`;
-    if (none) none.hidden = true;
-    const url = `api/analysis/figure/${encodeURIComponent(stem)}`;
-    if (png) { png.href = url + ".png"; png.hidden = false; }
-    if (pdf) { pdf.href = url + ".pdf"; pdf.hidden = isMod; }
-    if (fallbackNote) {
-      fallbackNote.hidden = !fallbackStem;
-      fallbackNote.textContent = fallbackStem
-        ? `No exact figure for this specification; showing ${fallbackStem}.`
-        : "";
-    }
-    if (cap) {
-      if (isMod) {
-        const mods = (state.modResult?.moderators || []).map((n) =>
-          ((state.mods || []).find((m) => m.name === n) || { label: n }).label).join(" × ");
-        cap.textContent = `Moderator model · ${mods}`;
-      } else {
-        // The caption describes the figure actually shown (which may be the
-        // nearest fallback), so the k/estimate can never be misattributed.
-        const f = (state.overview?.figures || []).find((x) => x.stem === stem);
-        const fl = f ? f.layer : state.layer, fs = f ? f.spec : state.spec;
-        const row = (state.overview?.specs || []).find((s) => s.layer === fl
-          && s.spec === fs && s.exclusions === state.exclusions);
-        cap.textContent = `${LAYER_LABEL[fl] || fl} · ${SPEC_SHORT[fs] || fs}` +
-          (row ? ` · k=${row.k}` : "");
-        cap.title = fallbackStem ? "Showing the closest available figure, not the exact selected specification" : "";
-      }
-    }
+    const figs = (state.overview?.figures || []).filter((f) =>
+      f.ext === ".png" && f.kind === "forest" && f.spec === state.spec);
+    const f = figs.find((x) => x.layer === state.layer) ||
+      (state.layer === "meta" ? figs.find((x) => x.layer === "both") : null);
+    const missing = () => {
+      wrap.hidden = true;
+      none.hidden = false;
+      png.hidden = pdf.hidden = note.hidden = true;
+    };
+    cap.textContent = `${LAYER_LABEL[state.layer] || ""} · ${SPEC_SHORT[state.spec] || state.spec}`;
+    if (!f) { missing(); return; }
+    const url = `api/analysis/figure/${encodeURIComponent(f.stem)}`;
+    none.hidden = true;
+    wrap.hidden = false;
+    img.onerror = missing;
+    img.src = `${url}.png?t=${encodeURIComponent(f.modified || "")}`;
+    png.href = url + ".png"; png.hidden = false;
+    pdf.href = url + ".pdf"; pdf.hidden = !f.pdf;
+    note.hidden = !(state.filterName && state.filterValue);
   }
 
   // ---------------------------------------------------------------- moderator panel
@@ -1032,21 +1088,33 @@
   const modKindLabel = (kind) => kind === "continuous" ? "continuous"
     : kind === "binary" ? "yes/no" : "categorical";
 
-  async function loadModerators(force = false) {
-    if (state.mods && !force) { renderModerators(); return; }
+  // One fetch of the catalogue, shared by the subgroup filter, the figure names
+  // and the Moderator tab.
+  let catalogPromise = null;
+  function moderatorCatalog() {
+    if (!catalogPromise) {
+      catalogPromise = api("api/analysis/moderators").then((d) => {
+        state.mods = d.moderators || [];
+        state.featured = d.featured || [];
+        state.modGroups = d.groups || [];
+        state.modModuleGroups = d.module_groups || [];
+        return d;
+      }).catch((e) => { catalogPromise = null; throw e; });
+    }
+    return catalogPromise;
+  }
+
+  async function loadModerators() {
     const groupsHost = $("#an-mod-groups");
-    if (groupsHost) groupsHost.innerHTML = `<div class="an-empty">Loading moderators…</div>`;
+    if (!state.mods && groupsHost) groupsHost.innerHTML = loading("Loading moderators…");
     try {
-      const d = await api("api/analysis/moderators");
-      state.mods = d.moderators || [];
-      state.featured = d.featured || [];
-      state.modGroups = d.groups || [];
-      state.modModuleGroups = d.module_groups || [];
+      await moderatorCatalog();
     } catch (e) {
       if (groupsHost) groupsHost.innerHTML = `<div class="an-empty">Could not load moderators: ${esc(e.message)}</div>`;
       return;
     }
     renderModerators();
+    if (state.selMods.size && !state.modResult) scheduleModeratorFit();
   }
 
   function modItem(m) {
@@ -1098,14 +1166,31 @@
     renderInteractionSelects(); renderInteractions();
   }
 
+  // Two different moderators by default, or nothing: never "Age x Age".
   function renderInteractionSelects() {
-    const opts = Array.from(state.selMods).map((n) => {
+    const a = $("#an-int-a"), b = $("#an-int-b");
+    if (!a || !b) return;
+    const chosen = Array.from(state.selMods);
+    const prevA = a.value, prevB = b.value;
+    const opts = `<option value="">Choose…</option>` + chosen.map((n) => {
       const m = (state.mods || []).find((x) => x.name === n) || { label: n };
       return `<option value="${esc(n)}">${esc(m.label)}</option>`;
     }).join("");
-    const a = $("#an-int-a"), b = $("#an-int-b");
-    if (a) a.innerHTML = opts || `<option value="">—</option>`;
-    if (b) b.innerHTML = opts || `<option value="">—</option>`;
+    a.innerHTML = opts;
+    b.innerHTML = opts;
+    const first = chosen.includes(prevA) ? prevA : (chosen.length > 1 ? chosen[0] : "");
+    a.value = first;
+    b.value = chosen.includes(prevB) && prevB !== first ? prevB
+      : (chosen.length > 1 ? chosen.find((n) => n !== first) : "");
+    syncInteractionAdd();
+  }
+
+  function syncInteractionAdd() {
+    const a = $("#an-int-a"), b = $("#an-int-b"), add = $("#an-int-add");
+    if (!add) return;
+    add.disabled = !a.value || !b.value || a.value === b.value;
+    add.title = state.selMods.size < 2 ? "Tick two moderators first"
+      : add.disabled ? "Choose two different moderators" : "Add the interaction";
   }
 
   function renderInteractions() {
@@ -1125,10 +1210,12 @@
   }
 
   function fmtP(p) {
-    const n = Number(p);
-    if (p === null || p === undefined || Number.isNaN(n)) return "–";
-    return n.toFixed(3).replace(/^0/, "");
+    const n = num(p);
+    if (n === null) return "\u2013";
+    return n < 0.001 ? "< .001" : n.toFixed(3).replace(/^0/, "");
   }
+
+  const pText = (p) => { const f = fmtP(p); return f.startsWith("<") ? `p ${f}` : `p = ${f}`; };
 
   function humanTerm(term) {
     // Humanise the moderator variable names in a term label (backend keeps the
@@ -1222,7 +1309,7 @@
         bayes
           ? kpi("Model", "Bayes · two-level", "posterior mean / 95% CrI")
           : kpi("Q_M", (r.qm === null || r.qm === undefined) ? "–" : Number(r.qm).toFixed(2),
-                (r.qm_p !== null && r.qm_p !== undefined) ? `p = ${fmtP(r.qm_p)}` : ""),
+                (r.qm_p !== null && r.qm_p !== undefined) ? pText(r.qm_p) : ""),
       ].join("");
     }
     const rows = (r.terms || []).map((t) => modRow(t, bayes)).join("");
@@ -1289,10 +1376,23 @@
   let modToken = 0;          // identifies the newest moderator fit request
   let modPending = false;    // a selection changed while a fit was in flight
 
+  // Drop a fit made for another selection, also one still in flight.
+  function invalidateModerator() {
+    clearTimeout(modTimer);
+    modToken++;
+    compToken++;
+    modPending = false;
+    state.modFitting = false;
+    state.modResult = null;
+    state.modComponents = null;
+    state.modFigures = [];
+    renderModResults();
+    syncModWait();
+  }
+
   function clearModeratorModel() {
     state.modResult = null;
     state.modComponents = null;
-    state.sideFigure = null;
     state.modFigures = [];
     renderModResults();
     renderEffectsFigure();
@@ -1361,11 +1461,8 @@
       if (token !== modToken) return;   // superseded by a newer selection
       state.modResult = r;
       renderModResults();
+      // one picture per moderator, under the specification's forest plot
       state.modFigures = r.figures || [];
-      // Per-moderator figures only ("one with each level"): the fitted-model
-      // coefficient forest ("the differences") is no longer produced, so the
-      // Effects rail keeps the specification's forest plot.
-      state.sideFigure = null;
       renderEffectsFigure();
       if (r.ok && state.layer === "sdt") fetchModeratorComponents();
     } catch (e) {
@@ -1378,8 +1475,8 @@
       if (token === modToken) {
         state.modFitting = false;
         syncModWait();
+        if (modPending) { modPending = false; scheduleModeratorFit(); }
       }
-      if (modPending) { modPending = false; scheduleModeratorFit(); }
     }
   }
 
@@ -1389,7 +1486,7 @@
     try {
       const n = await api("api/analysis/note");
       if (!n.available) {
-        host.innerHTML = `<div class="an-empty">No methods note found (<code>Scripts/ANALYSIS_SUITE_NOTE.md</code>).</div>`;
+        host.innerHTML = `<div class="an-empty">No methods note yet.</div>`;
         return;
       }
       const secs = n.sections || [];
@@ -1450,7 +1547,7 @@
     if (wait) wait.hidden = !(state.runActive || state.modFitting);
   }
 
-  function setRunning(on, kind) {
+  function setRunning(on) {
     state.runActive = !!on;
     const b = $("#an-full-top"); if (b) b.disabled = on;
     if (on) {
@@ -1458,6 +1555,7 @@
       $("#an-runlog-title").textContent = "Recomputing tables and figures…";
     }
     syncModWait();
+    updateFreshness();
   }
 
   // The top-bar hint doubles as the startup progress indicator: while the
@@ -1499,10 +1597,12 @@
         body: JSON.stringify({ kind, fully_within: state.fullyWithin }),
       });
       if (res && res.cached) {
+        toast("Already up to date", "ok", "Nothing changed since the last run.");
         await refresh();
         return;
       }
-      setRunning(true, kind);
+      if (res && res.ok === false) throw new Error(res.error || "the run did not start");
+      setRunning(true);
       setProgress("Recomputing prerequisite tables and figures…", true);
       $("#an-runlog-body").textContent = "starting…";
       state.polling = setInterval(pollRun, 1500);
@@ -1513,95 +1613,100 @@
     }
   }
 
-  // Analyze/Full regenerate the pipeline tables and figures.  Moderator models
-  // are refit automatically and are not part of this run.
-  function analyze(full = false) {
-    run(full ? "full" : "essential");
+  // Recompute is the only way a run starts: never on opening the tab, never on a
+  // changed setting.  It overwrites saved results, so it asks first.
+  async function askRecompute() {
+    if (state.runActive) return;
+    const within = state.fullyWithin ? " Fully-within studies will be included." : "";
+    const ok = await window.CS.confirmDialog("Recompute the analysis?",
+      "This rebuilds the effect tables, the pooled models, the publication-bias tests and the " +
+      "figures from the current codings and datasets, and replaces the saved results. " +
+      "It usually takes 15 minutes or more; you can keep working meanwhile." + within,
+      "Recompute");
+    if (ok) run("full");
+  }
+
+  // The pill says what is on screen: amber when the saved tables are older than
+  // the data or were built under a different fully-within setting.
+  function staleReasons() {
+    const s = state.overview || {};
+    const out = [];
+    if (!s.available) return out;
+    if (s.data_newer) out.push("Codings or datasets changed after the tables were computed.");
+    if (s.built_fully_within !== null && s.built_fully_within !== undefined &&
+        !!s.built_fully_within !== !!state.fullyWithin) {
+      out.push(s.built_fully_within
+        ? "The saved tables include fully-within studies; this view excludes them."
+        : "The saved tables were built without fully-within studies.");
+    }
+    return out;
+  }
+
+  function updateFreshness() {
+    const pill = $("#an-gen");
+    const s = state.overview;
+    if (!pill) return;
+    let text = "Checking\u2026", cls = "", title = "";
+    const reasons = staleReasons();
+    if (state.runActive) { text = "Recomputing\u2026"; cls = "accent"; }
+    else if (s && !s.available) { text = "No results yet"; cls = "warn"; }
+    else if (s && reasons.length) { text = "Out of date"; cls = "warn"; }
+    else if (s) { text = "Up to date"; cls = "ok"; }
+    if (s && s.built_at) title = "Tables computed " + s.built_at.replace("T", " ");
+    pill.textContent = text;
+    pill.className = "pill" + (cls ? " " + cls : "");
+    pill.title = [title].concat(reasons).filter(Boolean).join("\n");
+    const note = $("#an-stale-note");
+    if (note) {
+      note.hidden = !reasons.length || state.runActive;
+      note.textContent = reasons.length
+        ? reasons.join(" ") + " Press Recompute at the top to update." : "";
+    }
   }
 
   // ---------------------------------------------------------------- refresh
-  async function refresh() {
-    try {
-      state.overview = await api(`api/analysis/overview?fully_within=${state.fullyWithin ? "1" : "0"}`);
-    } catch (e) {
-      $("#an-summary").innerHTML = `<div class="an-empty">Could not load the analysis overview: ${esc(e.message)}</div>`;
-      return;
-    }
-    // Reconcile the client flags with the backend _analysis_run state so the
-    // indicator reflects a run started elsewhere (or before reload): on while
-    // it is running, off once it has stopped.
-    const backendRunning = !!(state.overview.run && state.overview.run.running);
+  async function loadOverview() {
+    const current = ticket("overview");
+    const overview = await api(`api/analysis/overview?fully_within=${state.fullyWithin ? "1" : "0"}`);
+    if (!current()) return false;
+    state.overview = overview;
+    // Reconcile with the backend's run state (a run started before a reload).
+    const backendRunning = !!(overview.run && overview.run.running);
     if (backendRunning) {
       state.runActive = true;
-      setProgress("Recomputing prerequisite tables and figures…", true);
+      setProgress("Recomputing…", true);
       if (!state.polling) state.polling = setInterval(pollRun, 1500);
     } else if (!state.polling) {
       state.runActive = false;
     }
     syncModWait();
-    const first = !state._inited;
-    if (first) {
-      // Preset: Pretest = all, Follow-up = all (spec = fupost_all).  Keep the
-      // preset when that specification exists; otherwise fall back to the first
-      // available one.  Follow-up = all takes precedence, as documented.
-      const desired = specFromControls();
-      const have = (state.overview.specs || []).some((s) =>
-        s.layer === state.layer && s.spec === desired && s.exclusions === state.exclusions);
-      if (!have) {
-        const firstSpec = (state.overview.specs || []).find((s) => s.exclusions === "on")
-          || (state.overview.specs || [])[0];
-        if (firstSpec) {
-          state.layer = firstSpec.layer;
-          controlsFromSpec(firstSpec.spec);
-          state.exclusions = firstSpec.exclusions;
-        }
-      }
-      state._inited = true;
-    }
-    applyOverviewFilters();
-    // Auto-recompute stale tables/effects once per input fingerprint and cache
-    // the result for next time (the backend skips scripts already computed).
-    if (state.overview.stale && state.overview.scripts_available && !state.runActive
-        && state.overview.stale_token
-        && state._autoRanToken !== state.overview.stale_token) {
-      state._autoRanToken = state.overview.stale_token;
-      setProgress("Recomputing prerequisite tables and figures…", true);
-      run("essential");
-    } else if (!state.runActive) {
-      clearProgress();
-    }
+    updateFreshness();
+    return true;
+  }
+
+  // Reads only: opening or reloading the tab never starts a run.
+  async function refresh() {
+    state.spec = specFromState();
+    syncControls();
+    updateFreshness();
+    const summary = loadSummary();
     loadFilterOptions();
+    try {
+      if (!await loadOverview()) return;
+    } catch (e) {
+      $("#an-summary").innerHTML = `<div class="an-empty">Could not load the analysis overview: ${esc(e.message)}</div>`;
+      return;
+    }
     renderFigureList();
     renderEffectsFigure();
-    await loadSummary();
-    if (!$("#an-panel-tables").hidden) await loadQuality();
-    const s = state.overview;
-    if (!s.available) {
-      $("#an-summary").innerHTML = `<div class="an-empty">No analysis tables yet.` +
-        (s.scripts_available ? " Click <b>Analyze</b> to compute them." :
-          " Run <code>python Scripts/publication_bias.py</code> from the project.") + `</div>`;
-    }
     updateHint();
+    await summary;
+    if (!$("#an-panel-tables").hidden) await loadQuality();
   }
 
   function updateHint() {
-    const s = state.overview || {};
-    const busy = !!s.specs_stale || state.runActive;
-    if (!s.available) {
-      setProgress(busy ? "Recomputing prerequisite tables and figures…" : "", busy);
-      return;
-    }
-    let hint = `${(s.tables || []).length} tables · ${s.n_figures} figures` +
-      (state.model === "bayes"
-        ? ` · Bayes (μ N(0,${state.muSd}²), τ ${state.tauPrior}(${state.tauSd}))`
-        : "");
-    if (state.filterName && state.filterValue) hint += ` · ${filterLabel()}`;
-    if (state.specFallback) {
-      hint = `${SPEC_SHORT[state.wantedSpec] || state.wantedSpec} not generated — ` +
-        `showing ${SPEC_SHORT[state.spec] || state.spec}. Run Analyze.`;
-    }
-    if (busy) hint = "Recomputing prerequisite tables and figures…";
-    setProgress(hint, busy);
+    const busy = state.runActive;
+    setProgress(busy ? "Recomputing…" : "", busy);
   }
 
   // ---------------------------------------------------------------- wiring
@@ -1662,22 +1767,22 @@
     const host = $("#apa-echo");
     if (!host) return;
     const nd = apaChecked("#apa-desc").length, na = apaChecked("#apa-an").length;
-    const scope = state.cred ? "restricted (susceptibility)" : "unrestricted";
-    const filt = (state.filterName && state.filterValue) ? ` · filter: ${esc(filterLabel())}` : "";
-    host.innerHTML = `Layer <b>${esc(LAYER_LABEL[state.layer] || state.layer)}</b> · ` +
-      `spec <b>${esc(SPEC_LABEL[state.spec] || state.spec)}</b> · exclusions <b>${esc(state.exclusions)}</b> · ` +
-      `scope <b>${esc(scope)}</b> · model <b>${esc(state.model)}</b>${filt} · ` +
-      `<b>${na}</b> analys${na === 1 ? "is" : "es"} + <b>${nd}</b> descriptives selected.`;
+    const filt = (state.filterName && state.filterValue) ? ` · subgroup: ${esc(filterLabel())}` : "";
+    host.innerHTML = `For the current selection: <b>${esc(LAYER_LABEL[state.layer] || state.layer)}</b> · ` +
+      `<b>${esc(SPEC_LABEL[state.spec] || state.spec)}</b> · ${esc(EXCL_LABEL[state.exclusions].toLowerCase())} · ` +
+      `${state.model === "bayes" ? "Bayesian" : "frequentist"}${filt}.`;
+    const pick = $("#apa-picked");
+    if (pick) pick.textContent = `${na} analys${na === 1 ? "is" : "es"} and ${nd} descriptives ticked.`;
   }
 
   function updateApaStale() {
     const el = $("#apa-stale");
     if (!el) return;
     const s = state.overview || {};
-    if (s.specs_stale || s.stale) {
+    if (staleReasons().length) {
       el.hidden = false;
-      el.textContent = "⚠ The prerequisite tables are stale — run Analyze before exporting so the " +
-        "report embeds current numbers.";
+      el.textContent = "⚠ The saved tables are out of date — press Recompute first if the " +
+        "report should reflect the current data.";
     } else {
       el.hidden = true;
     }
@@ -1733,7 +1838,7 @@
       host.hidden = false;
       host.innerHTML =
         `Records identified: <b>${Number(c.records_identified).toLocaleString()}</b> ` +
-        `(every master_dataset.xlsx row; database searches ${Number(c.database_records).toLocaleString()}` +
+        `(every row of the screening list; database searches ${Number(c.database_records).toLocaleString()}` +
         `${src ? ` + other sources ${Number(c.other_records).toLocaleString()} — ${src}` : ""}) · ` +
         `duplicate records removed: <b>${Number(c.duplicates_removed).toLocaleString()}</b> · ` +
         `reports screened: <b>${Number(c.reports).toLocaleString()}</b> · ` +
@@ -1744,28 +1849,29 @@
         `(studies excluded at full text are still coded, so this is larger than the included set; ` +
         `included records ${Number(c.included_records).toLocaleString()}, of which ` +
         `${Number(c.duplicate_included_records).toLocaleString()} duplicate copies) · ` +
-        `pooled-analysis studies (with ≥1 poolable contrast): the “Contrasts (k)” card above.`;
+        `pooled-analysis studies: the study count on the question cards above.`;
     } catch {
       host.hidden = true;
     }
   }
 
-  async function downloadApa() {
-    const fmt = $("#apa-fmt")?.value || "docx";
+  // "Report" is the preset (Word, everything); "Customise" sends the ticks.
+  async function downloadApa(preset) {
+    const fmt = preset ? "docx" : ($("#apa-fmt")?.value || "docx");
     const body = {
       layer: state.layer, spec: state.spec, exclusions: state.exclusions,
       scope: (state.cred ? "restricted" : "unrestricted"),
       model: state.model,
       priors: { mu_sd: state.muSd, tau_sd: state.tauSd, tau_prior: state.tauPrior },
-      descriptives: apaChecked("#apa-desc"),
-      analyses: apaChecked("#apa-an"),
+      descriptives: preset ? APA_DESC.map((x) => x[0]) : apaChecked("#apa-desc"),
+      analyses: preset ? APA_AN_DEFAULT : apaChecked("#apa-an"),
       moderators: Array.from(state.selMods),
       interactions: state.interactions,
       filter_name: state.filterName || "", filter_value: state.filterValue || "",
       fully_within: state.fullyWithin,
       format: fmt,
     };
-    if (!body.analyses.length) { alert("Select at least one analysis."); return; }
+    if (!body.analyses.length) { toast("Tick at least one analysis", "err"); return; }
     toast("Building the report…", "ok", "This can take a few seconds.");
     try {
       const r = await fetch("api/analysis/apa", {
@@ -1812,8 +1918,8 @@
 
   function init() {
     $$(".viewtab").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
-    $$("#an-layer-switch button").forEach((b) => b.addEventListener("click", async () => {
-      state.layer = b.dataset.layer; state.sideFigure = null;
+    $$("#an-layer-switch button").forEach((b) => b.addEventListener("click", () => {
+      state.layer = b.dataset.layer;
       // participant-level moderators are SDT-only: drop them when leaving SDT
       if (state.layer !== "sdt") {
         Array.from(state.selMods).forEach((n) => {
@@ -1821,94 +1927,65 @@
           if (m && m.sdt_only) state.selMods.delete(n);
         });
       }
-      renderModerators();
-      applyOverviewFilters(); await loadSummary(); refreshQuality();
-      renderFigureList(); renderEffectsFigure();
-      scheduleModeratorFit();
-      updateApaStale(); renderApaEcho();
+      if (state.mods) renderModerators();
+      selectionChanged();
     }));
-    $$("#an-model-switch button").forEach((b) => b.addEventListener("click", async () => {
+    $$("#an-model-switch button").forEach((b) => b.addEventListener("click", () => {
       state.model = b.dataset.model;
-      state.sideFigure = null;
-      syncControls();
-      await loadSummary();
-      if (!$("#an-panel-tables").hidden) loadQuality();
-      if (!$("#an-panel-moderator").hidden && state.selMods.size) await runModerator();
-      updateHint();
-      updateApaStale(); renderApaEcho();
+      selectionChanged();
     }));
-    $("#an-mu-prior")?.addEventListener("change", async (e) => {
+    $("#an-mu-prior")?.addEventListener("change", (e) => {
       state.muSd = Number(e.target.value) || 10;
-      state.sideFigure = null;
-      await loadSummary();
-      refreshQuality();
-      if (!$("#an-panel-moderator").hidden && state.selMods.size) await runModerator();
-      updateHint();
+      selectionChanged();
     });
-    $("#an-tau-prior")?.addEventListener("change", async (e) => {
+    $("#an-tau-prior")?.addEventListener("change", (e) => {
       const [kind, sd] = String(e.target.value).split("|");
       state.tauPrior = kind || "half-normal";
       state.tauSd = Number(sd) || 0.5;
-      state.sideFigure = null;
-      await loadSummary();
-      refreshQuality();
-      if (!$("#an-panel-moderator").hidden && state.selMods.size) await runModerator();
-      updateHint();
+      selectionChanged();
     });
     $("#an-sens")?.addEventListener("click", showSensitivity);
-    $("#an-pre")?.addEventListener("change", async (e) => {
-      state.pre = e.target.value; state.sideFigure = null;
-      applyOverviewFilters(); await loadSummary(); refreshQuality();
-      renderFigureList(); renderEffectsFigure();
-      scheduleModeratorFit();
+    $("#an-sens-spec")?.addEventListener("change", (e) => { state.sens = e.target.value; selectionChanged(); });
+    $("#an-cred")?.addEventListener("change", (e) => { state.cred = e.target.checked; selectionChanged(); });
+    $("#an-excl-on")?.addEventListener("change", (e) => {
+      state.exclusions = e.target.checked ? "on" : "off";
+      selectionChanged();
     });
-    $("#an-fu")?.addEventListener("change", async (e) => {
-      state.fu = e.target.value; state.sideFigure = null;
-      applyOverviewFilters(); await loadSummary(); refreshQuality();
-      renderFigureList(); renderEffectsFigure();
-      scheduleModeratorFit();
+    // Only changes what is shown; the saved tables are rebuilt on Recompute.
+    $("#an-fully-within")?.addEventListener("change", (e) => {
+      state.fullyWithin = e.target.checked;
+      selectionChanged();
     });
-    $("#an-cred")?.addEventListener("change", async (e) => {
-      state.cred = e.target.checked; state.sideFigure = null;
-      applyOverviewFilters(); await loadSummary(); refreshQuality();
-      renderFigureList(); renderEffectsFigure();
-      scheduleModeratorFit();
+    $("#an-filter")?.addEventListener("change", (e) => {
+      const parts = String(e.target.value).split("|");
+      state.filterName = e.target.value ? parts[0] : "";
+      state.filterValue = e.target.value ? parts.slice(1).join("|") : "";
+      selectionChanged();
     });
-    $("#an-excl-on")?.addEventListener("change", async (e) => {
-      state.exclusions = e.target.checked ? "on" : "off"; state.sideFigure = null;
-      applyOverviewFilters(); await loadSummary(); refreshQuality();
-      renderFigureList(); renderEffectsFigure();
-      scheduleModeratorFit();
+    $("#an-more-btn")?.addEventListener("click", () => {
+      const panel = $("#an-more");
+      panel.hidden = !panel.hidden;
+      $("#an-more-btn").setAttribute("aria-expanded", String(!panel.hidden));
     });
-    $("#an-fully-within")?.addEventListener("change", async (e) => {
-      // Toggling changes which contrasts the specs contain, so the tables must be
-      // rebuilt under the new switch (the in-process views also filter on it).
-      state.fullyWithin = e.target.checked; state.sideFigure = null;
-      syncControls();
-      run("essential");
-    });
-    $("#an-filter")?.addEventListener("change", async (e) => {
-      const v = e.target.value;
-      if (v) {
-        const parts = v.split("|");
-        state.filterName = parts[0];
-        state.filterValue = parts.slice(1).join("|");
-      } else {
-        state.filterName = "";
-        state.filterValue = "";
-      }
-      state.sideFigure = null;
-      await loadSummary();
-      refreshQuality();
-      renderFigureList();
-      renderEffectsFigure();
-      scheduleModeratorFit();
-      updateHint();
-    });
-    $("#an-full-top")?.addEventListener("click", () => analyze(true));
+    // ⓘ popovers: one open at a time, closed by a click elsewhere or Escape,
+    // and kept inside the window.
+    const closeInfo = (except) => $$("details.an-info[open]").forEach((d) => { if (d !== except) d.open = false; });
+    document.addEventListener("click", (e) => closeInfo(e.target.closest?.("details.an-info")));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeInfo(); });
+    document.addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (!d.matches?.("details.an-info") || !d.open) return;
+      const pop = d.querySelector(".an-pop");
+      pop.style.marginLeft = "0px";
+      const box = pop.getBoundingClientRect();
+      const over = box.right - (document.documentElement.clientWidth - 8);
+      if (over > 0) pop.style.marginLeft = `${-Math.min(over, box.left - 8)}px`;
+    }, true);
+    $("#an-full-top")?.addEventListener("click", askRecompute);
     $("#an-export").addEventListener("click", exportResults);
     $("#apa-preview")?.addEventListener("click", previewPrisma);
-    $("#apa-download")?.addEventListener("click", downloadApa);
+    $("#apa-report")?.addEventListener("click", () => downloadApa(true));
+    $("#apa-download")?.addEventListener("click", () => downloadApa(false));
     $("#apa-all")?.addEventListener("click", () => setApaAll(true));
     $("#apa-none")?.addEventListener("click", () => setApaAll(false));
     $("#apa-fmt")?.addEventListener("change", renderApaEcho);
@@ -1916,6 +1993,8 @@
     $("#apa-desc")?.addEventListener("change", renderApaEcho);
     $("#an-runlog-close").addEventListener("click", () => { $("#an-runlog").hidden = true; });
     $$("#an-tabs button").forEach((b) => b.addEventListener("click", () => tabPanel(b.dataset.tab)));
+    $("#an-int-a")?.addEventListener("change", syncInteractionAdd);
+    $("#an-int-b")?.addEventListener("change", syncInteractionAdd);
     $("#an-int-add")?.addEventListener("click", () => {
       const a = $("#an-int-a")?.value, b = $("#an-int-b")?.value;
       if (!a || !b || a === b) return;

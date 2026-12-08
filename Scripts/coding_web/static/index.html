@@ -162,11 +162,11 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-copy"/></svg>
       <span class="btn-label">Merge</span>
     </button>
-    <button class="btn" id="an-full-top" title="Generate every diagram and table (full analysis)">
+    <button class="btn" id="an-full-top" title="Rebuild the analysis tables and figures (asks first)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chart"/></svg>
-      <span class="btn-label">Full analysis</span>
+      <span class="btn-label">Recompute</span>
     </button>
-    <span class="pill" id="an-gen" title="Analysis results last updated">–</span>
+    <span class="pill" id="an-gen">–</span>
     <button class="btn cs-online-badge" id="online-badge" hidden data-mode="local" title="Online project status — click for sync, conflicts, locks and cache">
       <span class="cs-online-dot" aria-hidden="true"></span>
       <span class="btn-label" id="online-badge-text">Local</span>
@@ -631,65 +631,74 @@
 
 <main class="workspace analysis" id="view-analysis" hidden>
   <div class="an-page">
+    <div class="an-questions" id="an-questions" role="group" aria-label="Question"></div>
+
     <div class="an-head">
       <div class="an-controls">
         <div class="seg an-layers" id="an-layer-switch">
           <button class="active" data-layer="meta">Meta-Analysis</button>
           <button data-layer="sdt">Re-Analysis</button>
         </div>
-        <div class="seg an-model" id="an-model-switch" title="Estimation framework — frequentist (DerSimonian–Laird random effects) or Bayesian (posterior mean and 95% credible interval, half-normal prior on τ)">
-          <button class="active" data-model="freq">Frequentist</button>
-          <button data-model="bayes">Bayes</button>
-        </div>
-        <div class="an-priors" id="an-priors" hidden>
-          <label class="field-inline"><span>μ prior</span>
-            <select class="select" id="an-mu-prior" title="Prior on the pooled effect μ">
-              <option value="1">N(0, 1²)</option>
-              <option value="5">N(0, 5²)</option>
-              <option value="10" selected>N(0, 10²)</option>
-              <option value="100">N(0, 100²)</option>
-            </select>
-          </label>
-          <label class="field-inline"><span>τ prior</span>
-            <select class="select" id="an-tau-prior" title="Prior on the between-study SD τ">
-              <option value="half-normal|0.25">half-Normal(0.25)</option>
-              <option value="half-normal|0.5" selected>half-Normal(0.5)</option>
-              <option value="half-normal|1">half-Normal(1)</option>
-              <option value="half-cauchy|0.5">half-Cauchy(0.5)</option>
-              <option value="half-cauchy|1">half-Cauchy(1)</option>
-            </select>
-          </label>
-          <button class="btn" id="an-sens" title="Bayes-factor robustness across the prior presets">Prior sensitivity</button>
-        </div>
-        <label class="field-inline"><span>Pretest</span>
-          <select class="select" id="an-pre" title="Pretest handling — “-”: ignore the pretest; “only”: only studies with a pretest, using the pretest-corrected (DiD) effect; “all”: every study, pretest-corrected where possible and the posttest otherwise">
-            <option value="-">-</option>
-            <option value="only">only</option>
-            <option value="all" selected>all</option>
-          </select>
-        </label>
-        <label class="field-inline"><span>Follow-up</span>
-          <select class="select" id="an-fu" title="Follow-up (delayed posttest) handling — none: the follow-up is ignored (the Pretest control decides the specification); immediate: the immediate posttest only; delayed: only studies with a follow-up (persistence); all: every study, the follow-up where available and the immediate posttest otherwise">
-            <option value="none">none</option>
-            <option value="immediate">immediate</option>
-            <option value="delayed">delayed</option>
-            <option value="all" selected>all</option>
-          </select>
-        </label>
-        <label class="an-check"><input type="checkbox" id="an-cred"> Credibility only</label>
-        <label class="an-check"><input type="checkbox" id="an-excl-on" checked> Apply author exclusions</label>
-        <label class="an-check" title="Fully-within (single-arm, no-control) studies are excluded from the pooled analysis by default; tick to include them"><input type="checkbox" id="an-fully-within"> Include fully-within studies</label>
-        <label class="field-inline" title="Restrict the overall analysis to a subgroup (e.g., lateral-reading studies)">
+        <label class="field-inline" title="Restrict the analysis to a subgroup (e.g., lateral-reading studies)">
           <span>Subgroup</span>
           <select class="select" id="an-filter">
             <option value="">All studies</option>
           </select>
         </label>
+        <button class="btn" id="an-more-btn" aria-expanded="false" aria-controls="an-more">More…</button>
+        <div class="an-chips" id="an-chips" aria-label="Changed settings"></div>
       </div>
+      <div class="an-more" id="an-more" hidden>
+        <div class="an-morecol">
+          <h4>Estimation</h4>
+          <div class="seg an-model" id="an-model-switch" title="Bayes adds a posterior estimate and Bayes factors beside the multilevel headline">
+            <button class="active" data-model="freq">Frequentist</button>
+            <button data-model="bayes">Bayes</button>
+          </div>
+          <div class="an-priors" id="an-priors" hidden>
+            <label class="field-inline"><span>μ prior</span>
+              <select class="select" id="an-mu-prior" title="Prior on the pooled effect μ">
+                <option value="1">N(0, 1²)</option>
+                <option value="5">N(0, 5²)</option>
+                <option value="10" selected>N(0, 10²)</option>
+                <option value="100">N(0, 100²)</option>
+              </select>
+            </label>
+            <label class="field-inline"><span>τ prior</span>
+              <select class="select" id="an-tau-prior" title="Prior on the between-study SD τ">
+                <option value="half-normal|0.25">half-Normal(0.25)</option>
+                <option value="half-normal|0.5" selected>half-Normal(0.5)</option>
+                <option value="half-normal|1">half-Normal(1)</option>
+                <option value="half-cauchy|0.5">half-Cauchy(0.5)</option>
+                <option value="half-cauchy|1">half-Cauchy(1)</option>
+              </select>
+            </label>
+            <button class="btn" id="an-sens" title="Bayes-factor robustness across the prior presets">Prior sensitivity</button>
+          </div>
+        </div>
+        <div class="an-morecol">
+          <h4>Studies and outcomes</h4>
+          <label class="an-check"><input type="checkbox" id="an-cred"> Credibility outcomes only</label>
+          <label class="an-check"><input type="checkbox" id="an-excl-on" checked> Apply author exclusions</label>
+          <label class="an-check" title="Single-arm studies without a control group; excluded by default"><input type="checkbox" id="an-fully-within"> Include fully-within studies</label>
+        </div>
+        <div class="an-morecol">
+          <h4>Sensitivity analysis</h4>
+          <select class="select" id="an-sens-spec" title="Views that mix timepoints; they answer none of the three questions on their own">
+            <option value="">Off</option>
+            <option value="didpost">Pretest-corrected where possible, else posttest</option>
+            <option value="fupost">Follow-up where available, else posttest</option>
+            <option value="fudidpost">Follow-up, else pretest-corrected, else posttest</option>
+          </select>
+          <p class="an-note">These mix timepoints and are not one of the three questions.</p>
+        </div>
+      </div>
+      <p class="an-warn" id="an-stale-note" hidden></p>
     </div>
 
     <div class="an-body">
     <div class="an-main">
+    <section class="an-strip" id="an-strip"></section>
     <section class="an-kpis" id="an-kpis"></section>
     <div class="an-sens-panel" id="an-sens-panel" hidden></div>
 
@@ -721,7 +730,7 @@
         <div class="an-figlist" id="an-fig-list"></div>
         <div class="an-figview">
           <img id="an-fig-img" alt="Figure" hidden>
-          <p class="an-figcap" id="an-fig-cap">Select a figure.</p>
+          <p class="an-figcap" id="an-fig-cap"></p>
         </div>
       </div>
 
@@ -737,7 +746,7 @@
         </div>
         <div class="an-modint">
           <h4>Interactions</h4>
-          <p class="an-note">Add a product term between two selected moderators.</p>
+          <p class="an-note">Add a product term between two ticked moderators.</p>
           <div class="an-intadd">
             <select class="select" id="an-int-a"></select>
             <span>×</span>
@@ -764,54 +773,56 @@
       <div class="an-panel" id="an-panel-apa" hidden>
         <div class="apa-grid">
           <div>
-            <h4>Report contents</h4>
+            <h4>Report</h4>
+            <p class="an-note" id="apa-echo"></p>
+            <p class="an-warn" id="apa-stale" hidden></p>
             <div class="apa-actions">
-              <label class="field-inline"><span>Format</span>
-                <select class="select" id="apa-fmt" title="Report format">
-                  <option value="docx">Word (DOCX)</option>
-                  <option value="md">Markdown</option>
-                </select>
-              </label>
-              <button class="btn" id="apa-all" title="Select every analysis">All</button>
-              <button class="btn" id="apa-none" title="Clear every analysis">None</button>
+              <button class="btn primary" id="apa-report" title="Word report with every analysis and descriptive">Download report</button>
             </div>
-            <div id="apa-echo" class="an-note"></div>
-            <h4>Descriptives to report</h4>
-            <div id="apa-desc" class="apa-checks"></div>
-            <h4>Models &amp; analyses</h4>
-            <div id="apa-an" class="apa-checks"></div>
-            <h4>Moderator meta-regressions</h4>
-            <p class="an-note" id="apa-mod-note">Taken from the <b>Moderator</b> tab: each selected
-              moderator is fitted separately, plus one combined model with all moderators and
-              interactions.</p>
-            <h4>Other exports</h4>
-            <div class="apa-actions">
-              <label class="field-inline"><span>Format</span>
-                <select class="select" id="an-export-fmt" title="Export format">
-                  <option value="xlsx">Excel</option>
-                  <option value="pptx">PowerPoint</option>
-                </select>
-              </label>
-              <button class="btn" id="an-export" title="Export every current results table and figure">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>
-                Export all results
-              </button>
-            </div>
+            <p class="an-note">A Word report with every analysis and descriptive, plus the moderators ticked in the Moderator tab.</p>
+            <details class="apa-custom" id="apa-custom">
+              <summary>Customise…</summary>
+              <div class="apa-actions">
+                <label class="field-inline"><span>Format</span>
+                  <select class="select" id="apa-fmt" title="Report format">
+                    <option value="docx">Word (DOCX)</option>
+                    <option value="md">Markdown</option>
+                  </select>
+                </label>
+                <button class="btn" id="apa-all" title="Select every analysis">All</button>
+                <button class="btn" id="apa-none" title="Clear every analysis">None</button>
+              </div>
+              <h4>Descriptives to report</h4>
+              <div id="apa-desc" class="apa-checks"></div>
+              <h4>Models &amp; analyses</h4>
+              <div id="apa-an" class="apa-checks"></div>
+              <h4>Moderator meta-regressions</h4>
+              <p class="an-note" id="apa-mod-note"></p>
+              <p class="an-note" id="apa-picked"></p>
+              <div class="apa-actions">
+                <button class="btn" id="apa-download">Download this selection</button>
+              </div>
+              <h4>Tables and figures</h4>
+              <div class="apa-actions">
+                <label class="field-inline"><span>Format</span>
+                  <select class="select" id="an-export-fmt" title="Export format">
+                    <option value="xlsx">Excel</option>
+                    <option value="pptx">PowerPoint</option>
+                  </select>
+                </label>
+                <button class="btn" id="an-export" title="Export every current results table and figure">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-external"/></svg>
+                  Export all results
+                </button>
+              </div>
+            </details>
           </div>
           <div>
             <div class="apa-actions">
               <button class="btn" id="apa-preview">Preview PRISMA</button>
-              <button class="btn primary" id="apa-download">Download report</button>
             </div>
-            <p class="an-warn" id="apa-stale" hidden></p>
-            <p class="an-note">The report uses the layer, specification, timepoint, model and
-              Bayesian priors currently selected at the top of this tab, plus the moderators chosen
-              in the <b>Moderator</b> tab. Reliability, publication-bias analyses, the
-              statistical-analysis subsection and the PRISMA chart are included automatically when
-              available. The PRISMA diagram counts <i>records</i> (master_dataset.xlsx rows),
-              deduplicated <i>reports</i>, and <i>studies included in review</i> (screening verdict
-              “Include”); the number of coded papers is reported beside it — a larger corpus, because
-              studies excluded at full text are still coded.</p>
+            <p class="an-note">The report adds reliability, publication-bias tests, the statistical-analysis
+              section and the PRISMA chart when they are available.</p>
             <img id="apa-prisma-img" alt="PRISMA flow diagram" hidden>
             <p class="an-note" id="apa-prisma-counts" hidden></p>
           </div>
@@ -820,11 +831,11 @@
     </section>
     </div>
     <aside class="an-side">
-      <div class="an-sidehead"><h3>Effects</h3><span class="an-sidecap" id="an-side-cap"></span></div>
-      <div class="an-sideimg"><img id="an-side-img" alt="Effects figure"></div>
+      <div class="an-sidehead"><h3>Forest plot</h3><span class="an-sidecap" id="an-side-cap"></span></div>
+      <div class="an-sideimg" id="an-side-imgwrap" hidden><img id="an-side-img" alt="Forest plot"></div>
+      <p class="an-empty an-side-none" id="an-side-none">Forest plot not computed yet.</p>
       <div class="an-sidefoot">
-        <span id="an-side-none" class="an-note">No figure for this specification — run Full analysis.</span>
-        <span id="an-side-fallback" class="an-note" hidden></span>
+        <span id="an-side-note" class="an-note" hidden>Shows all studies, not the subgroup.</span>
         <a id="an-side-png" href="#" target="_blank" rel="noopener" hidden>PNG</a>
         <a id="an-side-pdf" href="#" target="_blank" rel="noopener" hidden>PDF</a>
       </div>

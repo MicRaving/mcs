@@ -1286,10 +1286,21 @@ def _apa_context(payload):
                     f"Δd′ = {_ap_num(_pe)} (95% CI {_ap_ci(_plo, _phi)}; k = {freq['k']}, "
                     f"{freq['n_studies']} studies).")
             else:
-                synth_paras.append(
-                    f"The pooled random-effects estimate was {_ap_num(freq['dl']['est'])} "
-                    f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}; k = {freq['k']}, "
-                    f"{freq['n_studies']} studies).")
+                # the multilevel estimate is the headline; DL stands beside it
+                _dep = freq.get("dep") or {}
+                _pe = _dep.get("three_est")
+                if _pe is not None and math.isfinite(float(_pe)):
+                    synth_paras.append(
+                        f"The pooled effect (three-level model) was {_ap_num(_pe)} "
+                        f"(95% CI {_ap_ci(_dep.get('three_lo'), _dep.get('three_hi'))}; "
+                        f"k = {freq['k']}, {freq['n_studies']} studies); the single-level "
+                        f"(DerSimonian–Laird) estimate was {_ap_num(freq['dl']['est'])} "
+                        f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}).")
+                else:
+                    synth_paras.append(
+                        f"The pooled random-effects estimate was {_ap_num(freq['dl']['est'])} "
+                        f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}; k = {freq['k']}, "
+                        f"{freq['n_studies']} studies).")
         if "heterogeneity" in analyses:
             two = freq["two"]
             synth_tables.append({

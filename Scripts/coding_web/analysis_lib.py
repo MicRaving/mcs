@@ -287,7 +287,7 @@ def _spec_options(temp):
             k = 0
         # A derived spec present with k=0 in the publication-bias table (the SDT
         # derived specs before the pipeline materialises them) is dropped here;
-        # `_derived_spec_options` reconstructs it on the fly instead.
+        # the ``headline`` table pools it on request instead.
         if r.get("spec", "") in DERIVED_SPECS and k == 0:
             continue
         # The layer's reported headline (see ``_pool_rows``): DL for the meta
@@ -297,7 +297,7 @@ def _spec_options(temp):
                     "exclusions": r.get("exclusions", ""), "k": k,
                     "n_studies": r.get("n_studies", ""),
                     "est": r.get(f"{pre}_est", ""), "lo": r.get(f"{pre}_lo", ""),
-                    "hi": r.get(f"{pre}_hi", "")})
+                    "hi": r.get(f"{pre}_hi", ""), "three_est": r.get("three_est", "")})
     return out
 
 # ---------------------------------------------------------------- moderator analysis
@@ -783,9 +783,6 @@ _INPUTS_FP_CACHE = {"at": 0.0, "fp": None}
 
 _PREWARM = {"started": False}
 
-_DERIVED_OPT_CACHE = {"key": None, "data": None}
-
-
 def _invalidate_analysis_caches():
     """Reset every in-process analysis cache after a spec/table rebuild (M4).
 
@@ -795,7 +792,6 @@ def _invalidate_analysis_caches():
     different builds.
     """
     _MOD_CACHE.update(specs_at=0.0, mods_at=0.0, specs=None, mods=None)
-    _DERIVED_OPT_CACHE.update(key=None, data=None)
     _IV_MOD_CACHE.update(at=0.0, data=None)
     _CAT_CACHE.update(at=0.0, data=None)
     _PART_CACHE.update(at=0.0, data=None)
@@ -1439,7 +1435,7 @@ def _participant_rows_for(cov, layer, spec, exclusions, include_fully_within=Non
 def _spec_rows():
     """Flattened prerequisite spec rows (meta + sdt) with effect/variance + domain.
 
-    Both layers are read through ``suite_common.load_specs`` -- the SAME
+    Both layers are normalised by ``suite_common._normalize_specs`` -- the SAME
     normaliser (``yi``->``effect``, ``vi``->``var``, ``did_r_used``->``r_used``,
     the SDT file preference) that ``publication_bias.py`` uses -- so the app's
     pools and the published ``pb_*`` tables are computed from identical rows
@@ -1455,21 +1451,24 @@ def _spec_rows():
             and _MOD_CACHE.get("specs_key") == src_key):
         return _MOD_CACHE["specs"]
     sourced = []          # [(layer_hint, row_dict)]
-    if _SC is not None:
-        try:
-            _df = _SC.load_specs()
-            sourced = [(str(r.get("layer") or ""), r) for r in _df.to_dict("records")]
-        except Exception:
-            sourced = []
-    if not sourced:
-        for fname, layer in (("meta_specs.csv", "meta"), ("sdt_specs.csv", "sdt")):
-            p = os.path.join(S.ROOT, "temp", fname)
-            if layer == "sdt":
-                p = _sdt_spec_path()
-            if not os.path.isfile(p):
-                continue
-            for r in _read_table(p)[1]:
-                sourced.append((layer, r))
+    # Always the OPEN project's tables.  ``suite_common.load_specs`` resolves its
+    # paths from the folder the code sits in, which is another project whenever
+    # the two differ, so only its normaliser is used here.
+    for layer, path in (("meta", os.path.join(S.ROOT, "temp", "meta_specs.csv")),
+                        ("sdt", _sdt_spec_path())):
+        if not os.path.isfile(path):
+            continue
+        records = None
+        if _SC is not None:
+            try:
+                import pandas as pd
+                d = pd.read_csv(path, encoding="utf-8-sig", low_memory=False)
+                records = _SC._normalize_specs(d, layer).to_dict("records")
+            except Exception:
+                records = None
+        if records is None:
+            records = _read_table(path)[1]
+        sourced += [(layer, r) for r in records]
     def _s(x):
         if x is None:
             return ""
@@ -1765,36 +1764,6 @@ def _spec_rows_for(layer, spec, exclusions, include_fully_within=None):
         layer_rows = [r for r in rows if r.get("layer") == layer]
         out = _derived_rows(layer_rows, spec) or []
     return _filter_fully_within(out, include)
-
-def _derived_spec_options(base):
-    """Derived ``all`` specifications offered when the base spec is available."""
-    # A base option with k=0 (e.g. the SDT derived specs before the pipeline
-    # materialises them) must not suppress the on-the-fly derivation.
-    have = {(o["layer"], o["spec"], o["exclusions"]) for o in base
-            if int(o.get("k") or 0) > 0}
-    # Every overview request used to re-derive and re-pool up to eight derived
-    # specifications (~15 s per overview); the result only changes with the
-    # spec rows, the coded inputs and the fully-within switch.
-    _spec_rows()
-    key = (tuple(sorted(have)), _MOD_CACHE.get("specs_key"),
-           _inputs_fingerprint(), bool(_include_fully_within()))
-    if _DERIVED_OPT_CACHE.get("key") == key:
-        return [dict(o) for o in _DERIVED_OPT_CACHE["data"]]
-    out = []
-    for layer in ("meta", "sdt"):
-        for spec in sorted(DERIVED_SPECS):
-            for excl in ("on", "off"):
-                if (layer, spec, excl) in have:
-                    continue
-                res = _pooled_for(layer, spec, excl)
-                if not res:
-                    continue
-                out.append({"layer": layer, "spec": spec, "exclusions": excl,
-                            "k": res["k"], "n_studies": str(res["n_studies"]),
-                            "est": f"{res['est']:.6g}", "lo": f"{res['lo']:.6g}",
-                            "hi": f"{res['hi']:.6g}", "derived": True})
-    _DERIVED_OPT_CACHE.update(key=key, data=out)
-    return [dict(o) for o in out]
 
 def _derived_pooled_row(cols, layer, spec, exclusions):
     """Synthetic pooled-model row for a derived ``all`` specification.
@@ -2242,13 +2211,23 @@ def _sel_rows(path, layer, spec, exclusions):
         return True
     return cols, [r for r in rows if ok(r)]
 
+def _fmt_num(x, d=3):
+    """``x`` with ``d`` decimals; a dash when it is not a finite number."""
+    if not _finite(x):
+        return "–"
+    out = f"{float(x):.{d}f}"
+    return out[1:] if out.startswith("-") and float(out) == 0 else out
+
+
+def _fmt_p(p):
+    """APA-style p value: ``< .001`` or ``.012``; other text is passed through."""
+    if not _finite(p):
+        return str(p or "")
+    return "< .001" if float(p) < 0.001 else f"{float(p):.3f}".lstrip("0")
+
+
 def _fmt_ci(lo, hi, d=2):
-    def f(x):
-        try:
-            return f"{float(x):.{d}f}"
-        except (TypeError, ValueError):
-            return "–"
-    return f"[{f(lo)}, {f(hi)}]"
+    return f"[{_fmt_num(lo, d)}, {_fmt_num(hi, d)}]"
 
 def _robustness_combined(layer, spec, exclusions):
     """One combined robustness/publication-bias view for the current selection.
@@ -2267,7 +2246,8 @@ def _robustness_combined(layer, spec, exclusions):
 
     def add(analysis, test, k, est, ci, stat, p):
         rows.append({"Analysis": analysis, "Test / stratum": test, "k": k,
-                     "Estimate": est, "95% CI": ci, "Statistic": stat, "p": p})
+                     "Estimate": _fmt_num(est) if _finite(est) else "", "95% CI": ci,
+                     "Statistic": stat, "p": _fmt_p(p)})
 
     if layer == "sdt":
         _, sd = _sel_rows(os.path.join(temp, "pb_sdt_components.csv"), layer, spec, exclusions)
@@ -2278,18 +2258,20 @@ def _robustness_combined(layer, spec, exclusions):
         _, pb = _sel_rows(os.path.join(temp, "pb_publication_bias.csv"), layer, spec, exclusions)
         for r in pb:
             add("Publication bias", "Egger intercept", r.get("k"), r.get("egger_intercept"), "",
-                f"t = {r.get('egger_t')}", r.get("egger_p"))
+                f"t = {_fmt_num(r.get('egger_t'), 2)}", r.get("egger_p"))
             add("Publication bias", "PET", r.get("k"), r.get("pet"), "", "", r.get("pet_p"))
             add("Publication bias", "PEESE", r.get("k"), r.get("peese"), "", "", r.get("peese_p"))
             add("Publication bias", f"Trim-and-fill (prefer {r.get('pet_peese_prefer') or '–'})",
-                r.get("k"), r.get("tf_adj_est"), f"[{r.get('tf_adj_lo')}, {r.get('tf_adj_hi')}]",
-                f"k0 = {r.get('tf_k0')}", "")
+                r.get("k"), r.get("tf_adj_est"),
+                _fmt_ci(r.get("tf_adj_lo"), r.get("tf_adj_hi")),
+                f"k0 = {_fmt_num(r.get('tf_k0'), 0)}", "")
             add("Publication bias", "p-curve", r.get("pc_n_sig"), "", "",
                 f"n significant = {r.get('pc_n_sig')}", r.get("pcurve_status"))
     for r in ex:
         add("Exclusions applied vs ignored", _apa_spec(r.get("spec")), r.get("on_k"),
-            r.get("on_est"), "", f"ignored = {r.get('off_est')}",
-            f"Δ = {r.get('delta_off_minus_on')}")
+            r.get("on_est"), "",
+            f"ignored = {_fmt_num(r.get('off_est'))}, "
+            f"Δ = {_fmt_num(r.get('delta_off_minus_on'))}", "")
     for r in rs:
         add("Pretest r sensitivity", f"{_apa_spec(r.get('spec'))} (r = {r.get('r_used')})", r.get("k"),
             r.get("est"), _fmt_ci(r.get("lo"), r.get("hi")), "", "")
@@ -2344,10 +2326,10 @@ def _loo_summary(layer, spec, exclusions):
             except (TypeError, ValueError):
                 pass
         extremes.sort(reverse=True)
-        ext_txt = "; ".join(f"{name} ({delta})" for _, name, delta in extremes[:3])
+        ext_txt = "; ".join(f"{name} ({_fmt_num(delta)})" for _, name, delta in extremes[:3])
         rows.append({
             "Unit": "Contrasts" if unit == "contrast" else "Studies",
-            "k": len(ests), "Full estimate": full,
+            "k": len(ests), "Full estimate": _fmt_num(full),
             "Mean LOO": f"{sum(ests) / len(ests):.3f}",
             "Min LOO": f"{min(ests):.3f}", "Max LOO": f"{max(ests):.3f}",
             "Influential studies": ", ".join(infl[:15]) if infl else "—",
@@ -2407,6 +2389,65 @@ def _pooled_for(layer, spec, exclusions, scope="unrestricted"):
     return _pool_rows(rows, layer)
 
 
+HEADLINE_FIELDS = ("n_studies", "three_est", "three_lo", "three_hi", "dl_est", "dl_lo",
+                   "dl_hi", "dl_i2", "dl_tau2", "rve_est", "rve_lo", "rve_hi",
+                   "tau2_cluster", "tau2_study")
+_HEADLINE_CACHE = {}
+SUBGROUP_COLUMNS = ["label", "k", "n_studies", "three_est", "three_lo", "three_hi",
+                    "dl_est", "dl_lo", "dl_hi", "rve_est", "rve_lo", "rve_hi"]
+
+
+def _num_or_none(x):
+    return float(x) if _finite(x) else None
+
+
+def _headline_rows(layer, specs, exclusions, filter_name="", filter_value="",
+                   include_fully_within=False):
+    """Multilevel, DL and RVE for each specification of one selection.
+
+    Without a subgroup filter the numbers are read from the published
+    ``pb_pooled.csv``; otherwise (and for specifications the pipeline does not
+    write) they are pooled from the same spec rows with the same
+    ``pool_dependence``.  Every row names its ``source``.
+    """
+    path = os.path.join(S.ROOT, "temp", "pb_pooled.csv")
+    published = {}
+    filtered = bool(filter_name and filter_value)
+    built_fw = bool(_built_fully_within())
+    if os.path.isfile(path) and not filtered and not (built_fw and not include_fully_within):
+        for r in _read_table(path)[1]:
+            if r.get("layer") == layer and r.get("exclusions") == exclusions:
+                published[r.get("spec")] = r
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        stamp = None
+    out = []
+    for spec in specs:
+        row = published.get(spec)
+        if row and _num_or_none(row.get("k")):
+            res = {"spec": spec, "k": int(float(row["k"])), "source": "published"}
+        else:
+            key = (S.ROOT, _spec_files_key(), stamp, layer, spec, exclusions,
+                   filter_name, filter_value, bool(include_fully_within))
+            if key not in _HEADLINE_CACHE:
+                rows = _spec_rows_for(layer, spec, exclusions,
+                                      include_fully_within=bool(include_fully_within))
+                rows = _apply_study_filter(rows, filter_name, filter_value)
+                if len(_HEADLINE_CACHE) > 200:
+                    _HEADLINE_CACHE.clear()
+                _HEADLINE_CACHE[key] = _pool_rows(rows, layer) if rows else None
+            row = _HEADLINE_CACHE[key]
+            res = {"spec": spec, "k": row["k"] if row else 0, "source": "live"}
+        for f in HEADLINE_FIELDS:
+            res[f] = _num_or_none((row or {}).get(f))
+        if res["n_studies"] is not None:
+            res["n_studies"] = int(res["n_studies"])
+        res["estimand"] = spec_estimand(layer, spec)
+        out.append(res)
+    return out
+
+
 def _subgroup_rows(by, layer, spec, exclusions, scope="unrestricted"):
     rows = _spec_rows_for(layer, spec, exclusions)
     if scope == "restricted":
@@ -2441,11 +2482,8 @@ def _subgroup_rows(by, layer, spec, exclusions, scope="unrestricted"):
         label = _mod_label(by, v)
         if v == _OTHER_COMBINATION:
             label = f"Other combination ({n_other_combos} combinations)"
-        out.append({"label": label, "k": res["k"],
-                    "n_studies": res["n_studies"],
-                    "est": res.get("dl_est", res["est"]),
-                    "lo": res.get("dl_lo", res["lo"]),
-                    "hi": res.get("dl_hi", res["hi"])})
+        out.append({"label": label, "k": res["k"], "n_studies": res["n_studies"],
+                    **{f: _num_or_none(res.get(f)) for f in SUBGROUP_COLUMNS[3:]}})
     out.sort(key=lambda x: -x["k"])
     return out
 
@@ -2496,8 +2534,8 @@ def _export_xlsx(layer, spec, exclusions, scope, stamp):
             add_sheet(label, cols, rows)
     age = _subgroup_rows("Age_Group", layer, spec, exclusions, scope)
     itype = _subgroup_rows("Intervention_Type", layer, spec, exclusions, scope)
-    add_sheet("Effects by age", ["label", "k", "n_studies", "est", "lo", "hi"], age)
-    add_sheet("Effects by intervention", ["label", "k", "n_studies", "est", "lo", "hi"], itype)
+    add_sheet("Effects by age", SUBGROUP_COLUMNS, age)
+    add_sheet("Effects by intervention", SUBGROUP_COLUMNS, itype)
     wb.save(out)
     return out
 
@@ -2519,9 +2557,16 @@ def _export_pptx(layer, spec, exclusions, scope, stamp):
     sub.text = f"{spec} · exclusions {exclusions} · {scope}"
     sub.font.size = Pt(16)
     if pooled:
+        for label, pre in (("Multilevel", "three"), ("Single-level (DL)", "dl"),
+                           ("Robust variance (RVE)", "rve")):
+            if not _finite(pooled.get(f"{pre}_est")):
+                continue
+            p = box.add_paragraph()
+            p.text = (f"{label}: {pooled[f'{pre}_est']:.2f} "
+                      f"[{pooled[f'{pre}_lo']:.2f}, {pooled[f'{pre}_hi']:.2f}]")
+            p.font.size = Pt(16)
         p = box.add_paragraph()
-        p.text = (f"k = {pooled['k']} contrasts · {pooled['n_studies']} studies · "
-                  f"pooled {pooled['est']:.2f} [{pooled['lo']:.2f}, {pooled['hi']:.2f}]")
+        p.text = f"{pooled['k']} contrasts · {pooled['n_studies']} studies"
         p.font.size = Pt(16)
 
     # Effects figure
@@ -2546,11 +2591,12 @@ def _export_pptx(layer, spec, exclusions, scope, stamp):
         slide = prs.slides.add_slide(blank)
         slide.shapes.add_textbox(Inches(0.4), Inches(0.2), Inches(9), Inches(0.5)).text_frame.text = \
             "Subgroup effects (age, intervention type)"
-        rows = [["Moderator", "Level", "k", "Studies", "Effect", "95% CI"]]
-        rows += [["Age", r["label"], r["k"], r["n_studies"], f"{r['est']:.2f}",
-                  f"{r['lo']:.2f}, {r['hi']:.2f}"] for r in age]
-        rows += [["Intervention", r["label"], r["k"], r["n_studies"], f"{r['est']:.2f}",
-                  f"{r['lo']:.2f}, {r['hi']:.2f}"] for r in itype]
+        rows = [["Moderator", "Level", "k", "Studies", "Effect (multilevel)", "95% CI"]]
+        def cells(group, r):
+            return [group, r["label"], r["k"], r["n_studies"], _fmt_num(r["three_est"], 2),
+                    f"{_fmt_num(r['three_lo'], 2)}, {_fmt_num(r['three_hi'], 2)}"]
+        rows += [cells("Age", r) for r in age]
+        rows += [cells("Intervention", r) for r in itype]
         rows = rows[:18]
         table = slide.shapes.add_table(len(rows), 6, Inches(0.4), Inches(0.9),
                                        Inches(9.2), Inches(0.3) * len(rows)).table
@@ -2824,6 +2870,32 @@ def _newest_data_input_mtime():
     _NEWEST_INPUT_CACHE.update(at=now, mtime=newest)
     return newest
 
+def _built_fully_within():
+    """The fully-within switch the saved spec table was built under (None: unknown)."""
+    try:
+        with open(os.path.join(S.ROOT, "temp", "meta_specs.csv.fullywithin"),
+                  encoding="utf-8") as fh:
+            return fh.read().strip() == "1"
+    except OSError:
+        return None
+
+
+def _build_info():
+    """What the saved tables are: when built, under which fully-within switch,
+    and whether a coding or dataset changed since."""
+    temp = os.path.join(S.ROOT, "temp")
+    pooled = os.path.join(temp, "pb_pooled.csv")
+    built_at = None
+    if os.path.isfile(pooled):
+        built_at = datetime.fromtimestamp(os.path.getmtime(pooled)).isoformat(timespec="minutes")
+    built_fw = _built_fully_within()
+    outs = glob.glob(os.path.join(temp, "pb_*.csv"))
+    latest = max((os.path.getmtime(p) for p in outs if os.path.isfile(p)), default=0.0)
+    newest = _newest_data_input_mtime()
+    return {"built_at": built_at, "built_fully_within": built_fw,
+            "data_newer": bool(latest and newest > latest)}
+
+
 def _tables_stale_flag():
     """True when the analysis tables are older than the newest data input.
 
@@ -2977,7 +3049,12 @@ def bf_presentation(bf, prior_note=""):
                        "the normal-normal Savage\u2013Dickey BF underflowed the "
                        "posterior density at zero (numeric overflow)"])))
         return out
-    if b <= 0:
+    if b < 0:
+        return out
+    if b == 0:
+        # a posterior density that underflows to zero, e.g. BF01 for tau = 0
+        out.update(display="< 1/1,000,000", capped=True, note=" | ".join(filter(None, [
+            prior_note, "the posterior density at the tested value is numerically zero"])))
         return out
     out["log10"] = math.log10(b)
     if b >= BF_PRESENT_CAP:
