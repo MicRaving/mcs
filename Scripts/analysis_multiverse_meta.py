@@ -516,7 +516,13 @@ def why_no_effect(dv):
     total = num(dv.get("n_total"))
     if np.isnan(total):
         total = num(dv.get("df")) + 2
-    if not sizes and total > 0 and np.isnan(SC._sc.split_arm_size(dv, total)):
+    # named only when a statistic of the row needs the arm sizes
+    needs = (has("d_val") or has("g_val") or has("t_val")
+             or all(not np.isnan(first_num(dv, f"{a}{i}i_post", f"{a}{i}i"))
+                    for a in ("m", "sd") for i in (1, 2))
+             or (has("yi") and num(dv.get("vi")) > 0
+                 and SC._sc.is_halved_larger_n(dv, num(dv.get("yi")), num(dv.get("vi")))))
+    if needs and not sizes and total > 0 and np.isnan(SC._sc.split_arm_size(dv, total)):
         notes.append("arm sizes unknown: only the N of a multi-arm sample")
     if has("d_val") and not sizes:
         notes.append("d_val without arm sizes n1i/n2i"

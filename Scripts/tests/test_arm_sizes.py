@@ -83,6 +83,11 @@ def test_the_refusal_names_the_unknown_arm_sizes():
         assert AM._category(why).startswith("arm sizes unknown"), why
 
 
+def test_a_row_without_any_statistic_is_not_blamed_on_arm_sizes():
+    why = AM.why_no_effect(SC.with_arm_context({"beta_val": 0.2, "n_total": 1000}, K4))
+    assert not AM._category(why).startswith("arm sizes unknown"), why
+
+
 def test_the_workbook_change_effect_follows_the_same_rule():
     dv = SC.with_arm_context({"t_val": 3.0, "n_total": 1000}, K4)
     assert MA.did_effect(dv)[2] == ""
