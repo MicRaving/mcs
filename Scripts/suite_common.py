@@ -741,10 +741,6 @@ def log_omnibus_skip(study_key, experiment_id, dv, where=""):
     return True
 
 
-coded_yi = _sc.coded_yi
-coded_yi_is_fisher_z = _sc.coded_yi_is_fisher_z
-
-
 def meta_effect(dv):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 

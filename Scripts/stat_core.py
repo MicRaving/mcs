@@ -1058,62 +1058,15 @@ def r_to_g(dv):
     return effect_r_to_g(num(dv.get("r_val")), dv)
 
 
-_FISHER_NOTE = __import__("re").compile(
-    r"fisher|atanh|0\.5\s*\*\s*ln\(\(1\s*\+\s*r", __import__("re").I)
-
-
-def coded_yi_is_fisher_z(dv):
-    """True when the coded ``yi`` is a Fisher z of the row's own r, t or F.
-
-    Some codings stored ``atanh(r)`` in ``yi`` (about half of g).  Both signs of
-    evidence are required: the conversion note names Fisher's z AND ``|yi|``
-    equals ``atanh`` of the correlation the row's statistic implies.
-    """
-    yi = num(dv.get("yi"))
-    if np.isnan(yi) or not _FISHER_NOTE.search(conversion_text(dv)):
-        return False
-    candidates = [num(dv.get("r_val"))]
-    t = num(dv.get("t_val"))
-    df = arm_n(dv, 1) + arm_n(dv, 2) - 2
-    for dfree in (df, num(dv.get("df_den"))):
-        if not np.isnan(t) and dfree > 0:
-            candidates.append(t / math.sqrt(t * t + dfree))
-    f, df_den = num(dv.get("F_val")), num(dv.get("df_den"))
-    if num(dv.get("df_num")) == 1 and f >= 0 and df_den > 0:
-        candidates.append(math.sqrt(f / (f + df_den)))
-    return any(abs(r) < 1 and abs(abs(math.atanh(r)) - abs(yi)) < 1e-3 for r in candidates)
-
-
-def coded_yi(dv):
-    """``(yi, vi, how)`` of the coded ``yi``/``vi`` if it can be pooled, else None.
-
-    A standardised value is taken as it is.  A Fisher z is turned back into its
-    correlation (keeping the coded sign) and converted with the shared r -> g
-    rule (``how = "z->g"``); without a coded sample size the n behind its
-    variance ``1/(n-3)`` is used.
-    """
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
-    if np.isnan(yi) or not vi > 0:
-        return None
-    if coded_yi_is_fisher_z(dv):
-        r = math.tanh(yi)
-        return (effect_r_to_g(r, dv, "z->g")
-                or effect_r_to_g(r, {"n_total": 1 / vi + 3}, "z->g"))
-    if source_is_standardised("yi/vi", dv.get("effect_size_type_reported"), conversion_text(dv)):
-        return yi, vi, "yi/vi"
-    return None
-
-
 def meta_effect(dv):
     """Return (yi, vi, metric, how) for one coded DV contrast."""
+    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
     reported = str(dv.get("effect_size_type_reported") or "").lower()
-    coded = coded_yi(dv)
-    if coded:
-        metric = "g"
-        if coded[2] == "yi/vi":
-            metric = "beta" if any(k in reported for k in
-                                   ("beta", "log", "odds", "or", "coef", "b")) else "yi"
-        return coded[0], coded[1], metric, coded[2]
+    if (not np.isnan(yi) and not np.isnan(vi) and vi > 0
+            and source_is_standardised("yi/vi", reported, conversion_text(dv))):
+        metric = "beta" if any(k in reported for k in
+                               ("beta", "log", "odds", "or", "coef", "b")) else "yi"
+        return yi, vi, metric, "yi/vi"
     g = num(dv.get("g_val"))
     if not np.isnan(g):
         n1, n2 = arm_n(dv, 1), arm_n(dv, 2)

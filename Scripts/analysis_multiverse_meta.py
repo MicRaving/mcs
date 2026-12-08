@@ -65,7 +65,7 @@ import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 import contract as CT  # noqa: E402  (canonical timepoint terms)
-from stat_core import arm_n, coded_yi, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
+from stat_core import arm_n, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
 
 sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
 import analysis_log as AL  # noqa: E402  (durable log of dropped / refused rows)
@@ -221,9 +221,11 @@ def reported_effect(dv):
     (g/d/t/r/means/SD) when one exists.  A ``conversion_method`` recording that the
     value was standardised keeps it.
     """
-    coded = coded_yi(dv)
-    if coded:
-        return coded
+    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
+    if (not np.isnan(yi) and not np.isnan(vi) and vi > 0
+            and SC.source_is_standardised("yi/vi", dv.get("effect_size_type_reported"),
+                                          SC.conversion_text(dv))):
+        return yi, vi, "yi/vi"
     g = num(dv.get("g_val"))
     if not np.isnan(g):
         n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
