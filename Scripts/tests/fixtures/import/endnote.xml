@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xml><records><record>
+<ref-type name="Journal Article">17</ref-type>
+<contributors><authors><author><style face="normal">Roe, Jane</style></author><author><style>Doe, Alex</style></author></authors></contributors>
+<titles><title><style face="normal">Fact-checks and </style><style face="italic">belief</style></title><secondary-title><style>Political Behavior</style></secondary-title></titles>
+<periodical><full-title><style>Political Behavior</style></full-title></periodical>
+<keywords><keyword><style>fact-checking</style></keyword><keyword><style>belief</style></keyword></keywords>
+<dates><year><style>2017</style></year></dates>
+<abstract><style>Corrections reduced misperceptions.</style></abstract>
+<electronic-resource-num><style>10.1007/s11109-016-0001-1</style></electronic-resource-num>
+<accession-num><style>99001</style></accession-num>
+</record></records></xml>

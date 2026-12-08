@@ -233,6 +233,10 @@
               </select>
             </label>
           </div>
+          <label class="home-check">
+            <input type="checkbox" id="home-new-import">
+            <span>Import a list of abstracts next (CSV, Excel, RIS, BibTeX, PubMed and more)</span>
+          </label>
           <p class="home-error" id="home-new-error" hidden></p>
           <p class="home-ok" id="home-new-ok" hidden></p>
           <div class="home-new-actions">
@@ -425,6 +429,10 @@
         <button class="chip" data-sfilter="unsure" title="All criteria answered, none failing, at least one Unsure: goes on to full text">Unsure</button>
       </div>
       <div class="screen-progress" id="screen-progress"></div>
+      <button class="btn screen-import" id="screen-import" type="button" title="Add records to screen from a search export or reference list">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
+        Import records
+      </button>
     </div>
     <div class="paper-list" id="screen-list"></div>
   </aside>
@@ -1084,6 +1092,7 @@
 <script src="static/coverage.js"></script>
 <script src="static/summary.js"></script>
 <script src="static/screening.js"></script>
+<script src="static/records.js"></script>
 <script src="static/agreement.js"></script>
 <script src="static/repro.js"></script>
 <script src="static/home.js"></script>

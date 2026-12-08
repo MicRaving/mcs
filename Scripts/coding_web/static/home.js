@@ -600,6 +600,10 @@
         return;
       }
       try { await postJson("api/project/recent", { path: root }); } catch { /* not fatal */ }
+      // the page reloads on the new project; records.js opens the import then
+      if ($("#home-new-import")?.checked) {
+        try { sessionStorage.setItem("cs.importRecords", "1"); } catch { /* private mode */ }
+      }
       flash(`Project created and opened — ${root}`);
       location.reload();
     } catch (err) {

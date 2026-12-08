@@ -257,6 +257,9 @@ CLASSIFICATION: dict[str, str] = {
     "scheme.api_scheme_vocabularies": ALLOW,
 
     # --- screening: the browser's main task; merging is the owner's ----------
+    "records.api_records_import": OWNER_ONLY,         # appends to the record list
+    "records.api_records_import_status": ALLOW,
+    "records.api_records_preview": OWNER_ONLY,
     "screening.api_screening_abstract": ALLOW,
     "screening.api_screening_decision": ALLOW,
     "screening.api_screening_list": ALLOW,
