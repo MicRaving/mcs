@@ -2391,7 +2391,7 @@ def _pooled_for(layer, spec, exclusions, scope="unrestricted"):
 
 HEADLINE_FIELDS = ("n_studies", "three_est", "three_lo", "three_hi", "dl_est", "dl_lo",
                    "dl_hi", "dl_i2", "dl_tau2", "rve_est", "rve_lo", "rve_hi",
-                   "tau2_cluster", "tau2_study")
+                   "tau2_cluster", "tau2_study", "tau2_effect")
 _HEADLINE_CACHE = {}
 SUBGROUP_COLUMNS = ["label", "k", "n_studies", "three_est", "three_lo", "three_hi",
                     "dl_est", "dl_lo", "dl_hi", "rve_est", "rve_lo", "rve_hi"]

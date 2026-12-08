@@ -125,7 +125,8 @@ def block(specs, layer, spec, exclusions):
                if "cluster_id" in d.columns else study)
     dep = SC.pool_dependence(yi, vi, cluster, study)
     for _k in ("three_k", "three_est", "three_se", "three_lo", "three_hi",
-               "tau2_cluster", "tau2_study", "three_i2",
+               "tau2_cluster", "tau2_study", "tau2_effect", "three_i2",
+               "rve_tau2", "three_converged",
                "rve_est", "rve_se", "rve_lo", "rve_hi", "rve_df",
                "rve_rho80_est", "rve_rho80_se", "rve_rho80_lo", "rve_rho80_hi",
                "max_weight_share_dl", "max_weight_cluster_dl",
