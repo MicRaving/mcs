@@ -6,6 +6,21 @@ second coder's, and pool the effects. Everything you do lives in a **project
 folder**, and every step writes a plain file there — nothing is hidden in a
 database, and nothing is locked inside the app.
 
+## The Project overview (Home)
+
+* **Next step** - the paper to open next: your assigned papers first, else the
+  first one under *To code*. **Continue** opens it.
+* **One row per stage** - abstracts, full text, coding, second human coder,
+  harmonization, reproduction, analysis, each with its progress and a button to
+  the tab. Counts of "a person" leave the AI routes out (SB, MM, DS, OG, and any
+  tag listed as `ai_tags` in `Project/project.json`). *Out of date* means codings
+  changed after the last analysis run.
+* **Needs you** - open review decisions, failed checks of the last run and
+  duplicate studies still to settle.
+* **Switch project** opens another one; **Help** shows these pages.
+
+The numbers are counted in the background, so they can take a moment to appear.
+
 ## A project is a folder
 
 | Folder / file | What lives there |
@@ -31,7 +46,7 @@ You do not have to create these folders by hand. *New project* makes them.
 
 ## The workflow, in order
 
-1. **Open the project.** Home, the box at the top.
+1. **Open the project.** Home, **Switch project**.
 2. **Screen the abstracts** (Screening tab). Answer the inclusion criteria your
    scheme defines for each abstract.
 3. **Screen the full text** (Coding tab → *Full-text exclusion*, at the top of
@@ -51,7 +66,7 @@ analysis need the codings to be finished first.
 
 ## Your first hour
 
-1. Open the project folder (Home → *Open a folder*).
+1. Open the project folder (Home → *Switch project* → *Open a folder*).
 2. Type your initials in the coder field at the top right. Do this **first** —
    everything you save is filed under those initials.
 3. Open **Screening** and screen five abstracts. It is the fastest way to learn

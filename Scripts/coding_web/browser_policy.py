@@ -220,6 +220,7 @@ CLASSIFICATION: dict[str, str] = {
     # --- project: the recent list is local config; the summary is a read -----
     "project.api_project_new": DESKTOP_ONLY,          # creates folders on the host
     "project.api_project_recent": DESKTOP_ONLY,
+    "project.api_overview": ALLOW,                    # counts of the mirror
     "project.api_project_summary": ALLOW,
     "project.api_projects": DESKTOP_ONLY,             # local project paths
 

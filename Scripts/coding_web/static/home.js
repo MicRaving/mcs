@@ -1,7 +1,9 @@
 /* ============================================================
    CodingStudio — Home tab
-   The landing view: what the app is, one box with the projects, the
-   numbers of the open project, and the instructions.
+   "Project overview": the open project, the next paper to code, where
+   each stage of the review stands and what is waiting for a person.
+   The other projects are behind "Switch project", the instructions
+   behind "Help".
 
    The back end is built in parallel; this file codes against exactly
    this contract:
@@ -14,12 +16,10 @@
                                "papers": 0, "last_opened": "<ISO or ''>",
                                "exists": true } ] }
 
-     GET  /api/project/summary
-          -> { "ok": true, "project": { "path": "...", "name": "..." },
-               "metrics": { "papers": 0, "texts": 0, "extractions": 0,
-                            "codings": 0, "coders": 0, "screened": 0,
-                            "datasets": 0, "harmonized": 0,
-                            "reproductions": 0 } }
+     GET  /api/overview
+          -> { "ok": true, "project": { "name", "path", "scheme" } | null,
+               "data": { stage numbers, "needs": [...] } | null,
+               "computing": bool }      (cached; counted in the background)
 
      POST /api/project/recent   { "path": "<abs path>" }
           -> { "ok": true, "projects": [ ...same shape... ] }
@@ -43,64 +43,13 @@
   const { $, $$, esc, api, toast, safeGet } = window.CS;
   const icon = window.CS.svg;
 
-  /* ------------------------------------------------------------ the tagline */
-  /* One pun per visit, drawn at random, never the same one twice in a row. */
-  const TAGLINES = [
-    "Because one study is an anecdote in a trench coat.",
-    "Pooling evidence, not vibes.",
-    "All your effect sizes in a row. Finally.",
-    "We put the meta in meticulous.",
-    "Where k is never just one.",
-    "Small effects, big picture.",
-    "Turning PDFs into forest plots, one variable at a time.",
-    "Heterogeneity is temporary; coding is forever.",
-    "Ten studies walk into a random-effects model.",
-    "Your forest plot's favourite forest.",
-    "Making sure the evidence actually adds up.",
-    "Because science is a group project.",
-    "So many papers, so few degrees of freedom.",
-    "The funnel plot is mightier than the pen.",
-    "Every paper deserves its fifteen minutes of coding.",
-    "Pulling studies together so you don't have to pull your hair out.",
-    "Double-coded, double-checked, single spreadsheet.",
-    "Strictly significant since the first screening.",
-  ];
-
-  function pickTagline() {
-    let last = -1;
-    try { last = Number(localStorage.getItem("cs.home.tagline") ?? -1); } catch { /* ignore */ }
-    let i = Math.floor(Math.random() * TAGLINES.length);
-    if (TAGLINES.length > 1 && i === last) i = (i + 1) % TAGLINES.length;
-    try { localStorage.setItem("cs.home.tagline", String(i)); } catch { /* ignore */ }
-    return TAGLINES[i];
-  }
-
-  /* ------------------------------------------------------------ metrics */
-  /* The numbers of the project, as cards.  An empty project, or no project at
-     all, shows a dash rather than a zero: "0" reads as a measured nothing,
-     "-" reads as "nothing to measure yet". */
-  const METRICS = [
-    { key: "papers", label: "Papers",
-      sub: (m) => `${num(m.texts)} with text extracted` },
-    { key: "extractions", label: "Reference codings",
-      sub: () => "the canonical coding" },
-    { key: "codings", label: "Coder files",
-      sub: (m) => `from ${num(m.coders)} coder${m.coders === 1 ? "" : "s"}` },
-    { key: "screened", label: "Abstracts screened",
-      sub: () => "with at least one verdict" },
-    { key: "harmonized", label: "Harmonized datasets",
-      sub: (m) => `of ${num(m.datasets)} with public data` },
-    { key: "reproductions", label: "Reproduction reports",
-      sub: () => "one per study checked" },
-  ];
-
   function num(n) {
     const v = Number(n);
     if (!Number.isFinite(v)) return "-";
-    // the app speaks English: group thousands the same way everywhere, rather
-    // than following whatever locale the browser happens to have
+    // the app speaks English: group thousands the same way everywhere
     return v.toLocaleString("en-US");
   }
+  const plural = (n, one, many) => `${num(n)} ${Number(n) === 1 ? one : many}`;
 
   const state = {
     projects: [],   // the recent projects, as the back end reports them
@@ -109,9 +58,9 @@
     loading: false,  // a request is in flight (the buttons wait)
     fetching: false, // the project list is being fetched
     dialogIsMine: false,  // the app opened no dialog, so this view owns it
-    metrics: null,   // /api/project/summary's metrics, null until loaded
-    metricsFor: "",  // the root the metrics belong to
-    metricsProject: false,  // whether that root is a project (has Papers/)
+    overviewTimer: null,
+    nextTimer: null,
+    nextKey: "",     // the paper "Continue" opens
     docs: [],        // the instruction index
     docsError: "",
     docId: "",       // the instruction on screen
@@ -201,7 +150,7 @@
     state.loading = !!on;
     const page = $(".home-page");
     if (page) page.classList.toggle("home-busy", !!on);
-    ["#home-open-btn", "#home-refresh", "#home-new-toggle", "#home-new-create",
+    ["#home-open-btn", "#home-new-toggle", "#home-new-create",
      "#home-new-name", "#home-new-parent", "#home-new-template"].forEach((sel) => {
       const el = $(sel);
       if (el) el.disabled = !!on;
@@ -246,10 +195,16 @@
 
   /* ------------------------------------------------------------ rendering */
 
-  function renderTagline() {
-    const el = $("#home-tagline");
-    if (!el) return;
-    if (!el.textContent.trim()) el.textContent = pickTagline();
+  /* Several folders called "root": say which folder each one is in. */
+  function displayName(p, all) {
+    const name = p.name || nameOf(p.path || "");
+    const twins = all.filter((x) => x.kind !== "online"
+      && String(x.name || nameOf(x.path || "")).toLowerCase() === name.toLowerCase());
+    if (p.kind === "online" || twins.length < 2) return name;
+    const parent = parentOf(p.path || "");
+    const sameParent = twins.filter((x) => nameOf(parentOf(x.path || "")).toLowerCase() === nameOf(parent).toLowerCase());
+    const where = sameParent.length > 1 ? `${nameOf(parentOf(parent))}/${nameOf(parent)}` : nameOf(parent);
+    return `${name} — in ${where || parent}`;
   }
 
   /* A saved online project (studio server or Nextcloud folder): a click
@@ -277,7 +232,7 @@
   function projectRow(p) {
     if (p.kind === "online") return onlineRow(p);
     const path = p.path || "";
-    const name = p.name || nameOf(path);
+    const name = displayName(p, state.projects);
     const label = p.label || p.scheme || "";
     const papers = Number(p.papers || 0);
     const missing = p.exists === false;
@@ -313,29 +268,170 @@
     list.innerHTML = state.projects.map(projectRow).join("");
   }
 
-  function metricCard(m, value, sub) {
-    const empty = value === null || value === undefined;
-    return `<div class="home-metric${empty ? " is-empty" : ""}">`
-      + `<span class="home-metric-label">${esc(m.label)}</span>`
-      + `<span class="home-metric-value">${empty ? "-" : num(value)}</span>`
-      + `<span class="home-metric-sub">${empty ? "-" : esc(sub)}</span>`
-      + `</div>`;
+  /* ------------------------------------------------------------ next step */
+  /* The paper this coder should open next: their unfinished assigned papers
+     first, else the first one under "To code" on the Coding tab. */
+  async function renderNext() {
+    const box = $("#home-next");
+    const app = window.CS.app;
+    if (!box || !app || !homeShown()) return;
+    clearTimeout(state.nextTimer);
+    const title = $("#home-next-title");
+    const sub = $("#home-next-sub");
+    const button = $("#home-next-btn");
+    const show = (t, s, label) => {
+      box.hidden = false;
+      title.textContent = t;
+      sub.textContent = s;
+      button.hidden = !label;
+      button.textContent = label || "";
+    };
+    let now = app.state();
+    const coder = (now.coder || "").trim();
+    state.nextKey = "";
+    if (!coder) {
+      show("Choose your coder name", "Your queue and your progress belong to your name.", "Choose");
+      return;
+    }
+    if (!now.papers.length) {
+      box.hidden = true;                      // still reading, or no papers yet
+      state.nextTimer = setTimeout(renderNext, 1000);
+      return;
+    }
+    await app.refreshDone({ force: true });
+    await app.refreshAssigned();
+    now = app.state();
+    const coded = (p) => (p.codings || []).some((c) => c.coder.toLowerCase() === coder.toLowerCase());
+    const assigned = now.papers.filter((p) => now.assigned.has(p.key));
+    let next;
+    let line;
+    if (assigned.length) {
+      const open = assigned.filter((p) => !now.done.has(p.key));
+      next = open.find(coded) || open[0];
+      line = `${num(assigned.length - open.length)} of ${plural(assigned.length, "assigned paper", "assigned papers")} finished`;
+    } else {
+      const pool = now.papers.filter((p) => !p.fulltext_excluded);
+      next = pool.find((p) => !coded(p) && !now.done.has(p.key));
+      line = `${coder}: ${num(pool.filter(coded).length)} of ${plural(pool.length, "paper", "papers")} coded, ` +
+        `${num(pool.filter((p) => now.done.has(p.key)).length)} marked finished`;
+    }
+    if (!next) {
+      show("Nothing left to code", line, "");
+      return;
+    }
+    state.nextKey = next.key;
+    show(`Continue coding: ${next.key}`, line, "Continue");
   }
 
-  /* The metrics are six blocks beside the projects box: the project itself is
-     already named by the open row in that box, so the section needs no title
-     of its own.  Nothing to measure yet is a dash, not a zero. */
-  function renderMetrics() {
-    const grid = $("#home-metric-grid");
-    if (!grid) return;
-    const root = state.current || "";
-    const usable = state.metricsFor && samePath(state.metricsFor, root) && state.metricsProject;
-    const m = usable ? state.metrics : null;
-    grid.innerHTML = METRICS.map((spec) => {
-      const value = m ? m[spec.key] : null;
-      return metricCard(spec, value, m && spec.sub ? spec.sub(m) : "");
-    }).join("");
+  function goTo(view) {
+    document.querySelector(`.viewtab[data-view="${view}"]`)?.click();
   }
+
+  function continueCoding() {
+    if (!state.nextKey) { $("#coder-input")?.focus(); return; }
+    goTo("coding");
+    window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: state.nextKey } }));
+  }
+
+  /* ------------------------------------------------------------ the pipeline */
+  function stages(d) {
+    const a = d.abstracts || {};
+    const f = d.fulltext || {};
+    const c = d.coding || {};
+    const s = d.second || {};
+    const h = d.harmonization || {};
+    const r = d.reproduction || {};
+    const an = d.analysis || {};
+    const people = Object.entries(s.coders || {}).map(([tag, n]) => `${tag} ${num(n)}`).join(", ");
+    const rows = [
+      ["Abstracts", a.screened, a.reports,
+        a.records ? `${plural(a.records, "record", "records")}, ${plural(a.reports, "report", "reports")} · ${num(a.excluded)} excluded · ${num(a.human)} checked by a person`
+          : "No records yet",
+        a.records ? ["Screening", "screening"] : ["Import records", "import"]],
+      ["Full text", f.assessed, f.expected,
+        f.assessed ? `${num(f.included)} included · ${num(f.excluded)} excluded · ${num(f.human)} decided by a person`
+          : "No full-text decisions yet", ["Coding", "coding"]],
+      ["Coding", c.coded, c.papers,
+        `${num(c.coded)} of ${plural(c.papers, "paper", "papers")} coded · ${plural(c.primary, "primary result row", "primary result rows")}`,
+        ["Coding", "coding"]],
+      ["Second human coder", s.double, s.papers,
+        `${num(s.double)} of ${plural(s.papers, "coded paper", "coded papers")} coded by two people` +
+        (people ? ` · ${people}` : " · no coding by a person yet"), ["Agreement", "agreement"]],
+      ["Harmonization", h.mapped, h.datasets,
+        `Variable maps for ${num(h.mapped)} of ${plural(h.datasets, "dataset", "datasets")}` +
+        (h.open ? ` · ${num(h.open)} with open questions` : ""), ["Harmonization", "coverage"]],
+      ["Reproduction", r.reports, r.datasets,
+        `Reports for ${num(r.reports)} of ${plural(r.datasets, "harmonized dataset", "harmonized datasets")}`,
+        ["Reproduction", "reproduction"]],
+      ["Analysis", an.ran ? Math.max(0, (c.coded || 0) - (an.changed || 0)) : 0, c.coded,
+        an.ran ? `Last run ${an.ran.replace("T", " ")}` + (an.outdated ? ` · ${plural(an.changed, "coding", "codings")} changed since` : " · up to date")
+          : an.elsewhere ? "Results are not downloaded on this computer" : "Not run yet",
+        ["Analysis", "analysis"], an.outdated ? "Out of date" : ""],
+    ];
+    // the abstract list is counted last: say so rather than "no records"
+    if (!d.abstracts) {
+      rows.slice(0, 2).forEach((row) => { row[3] = "Counting…"; row[4] = ["Screening", "screening"]; });
+    }
+    return rows;
+  }
+
+  function renderOverview(res) {
+    const host = $("#home-pipeline");
+    const note = $("#home-state");
+    const needs = $("#home-needs");
+    const p = res.project;
+    $("#home-name").textContent = p ? p.name : "No project open";
+    $("#home-scheme").textContent = p ? (p.scheme ? `Scheme: ${p.scheme}` : "No scheme") : "";
+    $("#home-name").title = p ? p.path : "";
+    const d = res.data;
+    note.textContent = !p ? "Open a folder or create a project with Switch project."
+      : res.error ? `The overview could not be counted: ${res.error}`
+        : !d ? "Counting the project…"
+          : res.computing ? "Updating…" : "";
+    host.hidden = !d;
+    needs.hidden = !(d && d.needs && d.needs.length);
+    if (!d) return;
+    host.innerHTML = stages(d).map(([label, done, total, line, [action, view], badge]) => {
+      const share = total ? Math.min(100, (100 * (done || 0)) / total) : 0;
+      return `<div class="home-stage">`
+        + `<b class="home-stage-name">${esc(label)}</b>`
+        + `<span class="home-stage-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" `
+        + `aria-valuemax="${Number(total) || 0}" aria-valuenow="${Number(done) || 0}">`
+        + `<span style="width:${share.toFixed(1)}%"></span></span>`
+        + `<span class="home-stage-line">${badge ? `<span class="home-badge">${esc(badge)}</span> ` : ""}${esc(line)}</span>`
+        + `<button class="btn" type="button" data-go="${esc(view)}">${esc(action)}</button>`
+        + `</div>`;
+    }).join("");
+    $("#home-needs-list").innerHTML = (d.needs || []).map((x) =>
+      `<li><b>${num(x.n)}</b> ${esc(x.text)}<small>${esc(x.where || "")}</small></li>`).join("");
+  }
+
+  async function loadOverview(refresh = false) {
+    clearTimeout(state.overviewTimer);
+    let res;
+    try {
+      res = await api(`api/overview${refresh ? "?refresh=1" : ""}`);
+    } catch (err) {
+      $("#home-state").textContent = `The overview could not be loaded: ${err.message || err}`;
+      return;
+    }
+    renderOverview(res);
+    // the numbers are counted behind the page: ask again while that runs
+    if (res.computing && homeShown()) state.overviewTimer = setTimeout(() => loadOverview(), 1500);
+  }
+
+  function homeShown() {
+    const v = homeView();
+    return !!v && !v.hidden;
+  }
+
+  function showSwitch(on) {
+    const menu = $("#home-switch-menu");
+    if (!menu) return;
+    menu.hidden = !on;
+    $("#home-switch-btn").setAttribute("aria-expanded", String(on));
+  }
+
   /* ------------------------------------------------------------ instructions */
 
   function renderDocsNav() {
@@ -427,25 +523,6 @@
       state.fetching = false;
     }
     renderProjects();
-    renderMetrics();
-    loadMetrics();
-  }
-
-  /* The numbers come from their own endpoint: the Home view must not wait for
-     the paper list, which takes a while on a large project. */
-  async function loadMetrics() {
-    const root = state.current || "";
-    try {
-      const data = await api("api/project/summary");
-      state.metrics = data.metrics || null;
-      state.metricsFor = (data.project && data.project.path) || root;
-      state.metricsProject = !!(data.project && data.project.is_project);
-    } catch {
-      state.metrics = null;
-      state.metricsFor = "";
-      state.metricsProject = false;
-    }
-    renderMetrics();
   }
 
   /* the parent folder of the new project: the folder the current project
@@ -468,7 +545,8 @@
   function ensureStarted() {
     loadProjects();
     prefillParent();
-    loadDocs();
+    loadOverview();
+    renderNext();
   }
 
   /* ------------------------------------------------------------ actions */
@@ -636,21 +714,40 @@
       }
     } catch { /* not fatal */ }
     renderProjects();
-    renderMetrics();
-    loadMetrics();
+    loadOverview();
     prefillParent();
   }
 
   /* ------------------------------------------------------------ wiring */
 
   function wireEvents() {
-    $("#home-open-btn")?.addEventListener("click", openProjectDialog);
-    $("#home-refresh")?.addEventListener("click", () => {
-      state.fetching = false;
-      loadProjects();
-      loadMetrics();
+    $("#home-switch-btn")?.addEventListener("click", () => showSwitch($("#home-switch-menu").hidden));
+    document.addEventListener("mousedown", (e) => {
+      if (!e.target.closest?.("#home-switch")) showSwitch(false);
     });
+    $("#home-switch")?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { showSwitch(false); $("#home-switch-btn").focus(); }
+    });
+    $("#home-help-btn")?.addEventListener("click", () => { loadDocs(); $("#home-help").showModal(); });
+    $("#home-help-close")?.addEventListener("click", () => $("#home-help").close());
+    $("#home-next-btn")?.addEventListener("click", continueCoding);
+    window.addEventListener("cs:coder", () => {
+      clearTimeout(state.nextTimer);
+      state.nextTimer = setTimeout(renderNext, 400);
+    });
+    window.addEventListener("cs:records-imported", () => loadOverview(true));
+    $("#home-pipeline")?.addEventListener("click", (e) => {
+      const go = e.target.closest("[data-go]")?.dataset.go;
+      if (go === "import") window.CSRecords?.open();
+      else if (go) goTo(go);
+    });
+    $("#home-online-btn")?.addEventListener("click", () => {
+      showSwitch(false);
+      window.CSOnline?.openConnectDialog();
+    });
+    $("#home-open-btn")?.addEventListener("click", () => { showSwitch(false); openProjectDialog(); });
     $("#home-new-toggle")?.addEventListener("click", () => {
+      showSwitch(false);
       const form = $("#home-new-form");
       showNewProject(form ? form.hidden : true);
     });
@@ -739,9 +836,7 @@
   }
 
   function init() {
-    renderTagline();
     renderProjects();
-    renderMetrics();
     wireEvents();
     // the view switcher may have run before this file was ready
     syncVisibility();

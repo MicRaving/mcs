@@ -26,6 +26,7 @@ FAMILIES: tuple[tuple[str, str, str], ...] = (
     ("analysis", "GET", "/api/analysis/table"),
     ("analysis", "GET", "/api/analysis/bayes"),
     ("project", "GET", "/api/project/summary"),
+    ("project", "GET", "/api/overview"),
     ("coverage", "GET", "/api/coverage"),
     ("repro", "GET", "/api/repro/overview"),
     ("harmonizer", "GET", "/api/harmonizer/index"),

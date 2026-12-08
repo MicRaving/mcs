@@ -29,9 +29,11 @@ Usage
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -119,16 +121,29 @@ def _env():
     return env
 
 
+def _record_gates(results):
+    """``Results/gate_results.json``: what the app's Project overview reads."""
+    try:
+        os.makedirs(os.path.join(ROOT, "Results"), exist_ok=True)
+        with open(os.path.join(ROOT, "Results", "gate_results.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ts": datetime.now().isoformat(timespec="seconds"), "gates": results}, fh)
+    except OSError as exc:
+        print(f"WARNING: gate results not written: {exc}")
+
+
 def run_step(name, env):
     if name == "gate":
         rc = 0
+        results = {}
         for label, script, argv in GATES:
             cmd = [sys.executable, "-X", "utf8", script, *argv]
             print(f"\n=== gate/{label}: {' '.join(os.path.relpath(c, ROOT) for c in cmd[3:])} ===")
             proc = subprocess.run(cmd, cwd=ROOT, env=env)
+            results[label] = proc.returncode == 0
             if proc.returncode != 0:
                 print(f"ERROR: gate {label} failed (exit {proc.returncode})")
                 rc = proc.returncode
+        _record_gates(results)
         return rc
     scripts, extra = STEPS[name]
     for script in scripts:

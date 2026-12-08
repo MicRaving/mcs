@@ -50,6 +50,7 @@ def _add(bucket, row):
 def entry_of(records):
     """``{"study": {field: values}, "result": {field: values}}`` of one coding."""
     study, result = {}, {}
+    primary = 0
     for rec in records if isinstance(records, list) else [records]:
         if not isinstance(rec, dict):
             continue
@@ -61,7 +62,8 @@ def entry_of(records):
         for row in rec.get("DV_Metrics") or []:
             if isinstance(row, dict):
                 _add(result, row)
-    return {"study": study, "result": result}
+                primary += str(row.get("eligible_primary")) in ("1", "True")
+    return {"study": study, "result": result, "primary": primary}
 
 
 def _files(source, coder):
