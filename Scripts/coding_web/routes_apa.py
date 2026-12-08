@@ -10,7 +10,7 @@ import math
 import os
 import re
 from agreement_lib import _LABEL_MAX_LEVELS, _agreement_index, _field_case_map, gwet_ac
-from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apa_domain, _apa_metric, _apa_spec, _bayes_for, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
+from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_domain, _apa_metric, _apa_spec, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
 from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
@@ -544,7 +544,7 @@ def _ft_src(counts, key):
     return (counts.get("coded_excluded_detail") or {}).get(key, 0)
 
 
-def _apa_descriptive_tables(keys, records):
+def _apa_descriptive_tables(keys, records, pooled_rows):
     tables = []
 
     def dist(field, multi=False):
@@ -564,30 +564,31 @@ def _apa_descriptive_tables(keys, records):
             except (TypeError, ValueError):
                 pass
         total_n = int(sum(ns)) if ns else None
-        rows = [{"Characteristic": "Studies (k)", "Value": f"{n_studies:,}"},
+        rows = [{"Characteristic": "Studies", "Value": f"{n_studies:,}"},
                 {"Characteristic": "Experiments", "Value": f"{len(records):,}"},
                 {"Characteristic": "Participants (sum of analysed N)", "Value": f"{total_n:,}" if total_n else "–"}]
-        tables.append({"title": "Sample sizes", "columns": ["Characteristic", "Value"], "rows": rows})
+        tables.append({"title": "Sample Sizes", "columns": ["Characteristic", "Value"], "rows": rows,
+                       "note": f"Analysed N was reported for {len(ns):,} of {len(records):,} experiments."})
     if "age" in keys:
         c = dist("Age_Group")
         tables.append({"title": "Age group",
-                       "columns": ["Age group", "k (experiments)"],
-                       "rows": [{"Age group": k, "k (experiments)": v} for k, v in c.most_common()]})
+                       "columns": ["Age group", "Experiments"],
+                       "rows": [{"Age group": k, "Experiments": v} for k, v in c.most_common()]})
     if "setting" in keys:
         c = dist("Setting")
         tables.append({"title": "Setting",
-                       "columns": ["Setting", "k (experiments)"],
-                       "rows": [{"Setting": k, "k (experiments)": v} for k, v in c.most_common()]})
+                       "columns": ["Setting", "Experiments"],
+                       "rows": [{"Setting": k, "Experiments": v} for k, v in c.most_common()]})
     if "design" in keys:
         c = dist("within_between")
         tables.append({"title": "Design",
-                       "columns": ["Design", "k (experiments)"],
-                       "rows": [{"Design": k, "k (experiments)": v} for k, v in c.most_common()]})
+                       "columns": ["Design", "Experiments"],
+                       "rows": [{"Design": k, "Experiments": v} for k, v in c.most_common()]})
     if "control" in keys:
         c = dist("control_group_type")
         tables.append({"title": "Control group type",
-                       "columns": ["Control type", "k (experiments)"],
-                       "rows": [{"Control type": k, "k (experiments)": v} for k, v in c.most_common()]})
+                       "columns": ["Control type", "Experiments"],
+                       "rows": [{"Control type": k, "Experiments": v} for k, v in c.most_common()]})
     if "intervention" in keys:
         c = collections.Counter()
         for r in records:
@@ -595,18 +596,16 @@ def _apa_descriptive_tables(keys, records):
                 if v not in (None, ""):
                     c[_human_mod_label(v)] += 1
         tables.append({"title": "Intervention type (multi-label membership)",
-                       "columns": ["Intervention type", "k (experiments)"],
-                       "rows": [{"Intervention type": k, "k (experiments)": v}
+                       "columns": ["Intervention type", "Experiments"],
+                       "rows": [{"Intervention type": k, "Experiments": v}
                                 for k, v in c.most_common()]})
     if "domains" in keys:
-        c = collections.Counter()
-        for r in records:
-            for d in r.get("DV_Metrics") or []:
-                for dom in _values(d.get("dv_domain")):
-                    c[_apa_domain(dom)] += 1
-        tables.append({"title": "Outcome domains (contrasts)",
-                       "columns": ["Outcome domain", "k (contrasts)"],
-                       "rows": [{"Outcome domain": k, "k (contrasts)": v}
+        # the contrasts that are pooled, not every coded outcome of their studies
+        c = collections.Counter(_apa_domain(r.get("dv_domain")) or "Not coded"
+                                for r in pooled_rows)
+        tables.append({"title": "Outcome Domains of the Pooled Contrasts",
+                       "columns": ["Outcome domain", "Contrasts"],
+                       "rows": [{"Outcome domain": k, "Contrasts": v}
                                 for k, v in c.most_common()]})
     if "year" in keys:
         ys = []
@@ -626,8 +625,8 @@ def _apa_descriptive_tables(keys, records):
     if "wereid" in keys:
         c = dist("WEIRD_Western")
         tables.append({"title": "Western sample",
-                       "columns": ["WEIRD (Western)", "k (experiments)"],
-                       "rows": [{"WEIRD (Western)": k, "k (experiments)": v} for k, v in c.most_common()]})
+                       "columns": ["WEIRD (Western)", "Experiments"],
+                       "rows": [{"WEIRD (Western)": k, "Experiments": v} for k, v in c.most_common()]})
     return tables
 
 def _apa_records():
@@ -683,16 +682,24 @@ def _variance_decomposition(rows, dep, layer):
             "n_experiments": len(experiments)}
 
 
-def _apa_freq_models(layer, spec, exclusions, scope):
-    # Rows are selected through the ONE shared selector (``_spec_rows_for`` ->
-    # ``specs_api.select_spec_rows``), and every model below is fitted on that
-    # same row set, so ``k`` and the estimate can never come from different sets
-    # (audit C2).  The dependence-aware pool (3-level + RVE) is reported alongside
-    # (audit H1).
-    rows = _spec_rows_for(layer, spec, exclusions)
+def _apa_rows(layer, spec, exclusions, scope="unrestricted", flt=("", ""),
+              include_fully_within=None):
+    """The rows of one report: the ONE selection every number is computed from.
+
+    The shared selector, then the susceptibility restriction and the subgroup
+    filter the Analysis tab applies, then finite effects only.
+    """
+    rows = _spec_rows_for(layer, spec, exclusions, include_fully_within=include_fully_within)
     if scope == "restricted":
         rows = [r for r in rows if r["dv_domain"] in SUSCEPTIBILITY]
-    rows = _bayes_rows(rows)
+    rows = _apply_study_filter(rows, flt[0], flt[1])
+    return _bayes_rows(rows)
+
+
+def _apa_freq_models(rows, layer):
+    # Every model below is fitted on the report's one row set, so ``k`` and the
+    # estimate can never come from different sets (audit C2).  The
+    # dependence-aware pool (multilevel + RVE) is reported alongside (audit H1).
     if not rows:
         return None
     y = [r["effect"] for r in rows]
@@ -822,7 +829,7 @@ def _model_note(fit):
         note += "; rare levels are pooled into an explicit Other bucket"
     return note + "."
 
-def _apa_moderator_rows(moderator, kind, layer, spec, exclusions, scope):
+def _apa_moderator_rows(moderator, kind, rows):
     """Rows for one moderator with the moderator value attached to each row.
 
     Resolution mirrors the Analysis tab's moderator panel
@@ -833,10 +840,6 @@ def _apa_moderator_rows(moderator, kind, layer, spec, exclusions, scope):
     are kept — so the exported table AND its figure describe the same rows the
     tab describes.
     """
-    rows = _spec_rows_for(layer, spec, exclusions)
-    if scope == "restricted":
-        rows = [r for r in rows if r["dv_domain"] in SUSCEPTIBILITY]
-    rows = _bayes_rows(rows)
     kept, multi = [], set()
     for r in rows:
         rec = dict(r)
@@ -861,7 +864,7 @@ def _apa_moderator_rows(moderator, kind, layer, spec, exclusions, scope):
     return kept, multi
 
 
-def _apa_moderator(moderator, label, kind, layer, spec, exclusions, scope, model, priors):
+def _apa_moderator(moderator, label, kind, rows, model, priors):
     """Two-level meta-regression for one moderator; returns (fit, rows).
 
     The rows are returned so the caller can draw the per-moderator figure from
@@ -876,8 +879,7 @@ def _apa_moderator(moderator, label, kind, layer, spec, exclusions, scope, model
     (a dummy per unique value cannot be fitted and used to drop the moderator
     from the report silently).
     """
-    data, multi_studies = _apa_moderator_rows(moderator, kind, layer, spec,
-                                              exclusions, scope)
+    data, multi_studies = _apa_moderator_rows(moderator, kind, rows)
     if len(data) < 6:
         return None, data
     y = [r["effect"] for r in data]
@@ -937,29 +939,22 @@ def _apa_moderator(moderator, label, kind, layer, spec, exclusions, scope, model
         fit["other_bucket"] = f"Other ({len(rest)} levels)"
     return fit, data
 
-def _apa_combined_moderators(names, interactions, layer, spec, exclusions, scope, model, priors):
-    """One combined model with all selected moderators and their interactions."""
-    rows = _spec_rows_for(layer, spec, exclusions)
-    if scope == "restricted":
-        rows = [r for r in rows if r["dv_domain"] in SUSCEPTIBILITY]
-    rows = _bayes_rows(rows)
-    mods = _study_moderators()
-    data = []
+def _apa_combined_moderators(names, interactions, rows, model, priors):
+    """One combined model with all selected moderators and their interactions.
+
+    Values are resolved as in the single-moderator models (contrast-level fields
+    from the effect row, per-intervention overrides otherwise).
+    """
+    merged = {}
     multi_studies = set()
-    for r in rows:
-        vals = {}
-        ok = True
-        for n in names:
-            vs = [str(v).strip() for v in _values(mods.get(r["study_key"], {}).get(n))
-                  if str(v).strip()]
-            if not vs:
-                ok = False
-                break
-            if len(vs) > 1:
-                multi_studies.add(r["study_key"])
-            vals[n] = _norm(vs[0])
-        if ok:
-            data.append((r, vals))
+    for n in names:
+        kept, multi = _apa_moderator_rows(n, "categorical", rows)
+        multi_studies |= multi
+        values = {r["contrast_key"]: r[n] for r in kept}
+        for key, value in values.items():
+            merged.setdefault(key, {})[n] = value
+    data = [(r, merged[r["contrast_key"]]) for r in rows
+            if len(merged.get(r.get("contrast_key"), {})) == len(set(names))]
     if len(data) < 6:
         return None
     labels = {m["name"]: m.get("label", m["name"]) for m in _moderator_catalog()["moderators"]}
@@ -1033,14 +1028,16 @@ def _apa_combined_moderators(names, interactions, layer, spec, exclusions, scope
         fit["other_buckets"] = list(other_terms.values())
     return fit
 
-def _apa_moderator_descriptives(names):
+def _apa_moderator_descriptives(names, studies):
     """Level distributions of the moderators carried over from the Moderator tab."""
     mods = _study_moderators()
     labels = {m["name"]: m.get("label", m["name"]) for m in _moderator_catalog()["moderators"]}
     tables = []
     for n in names:
         c = collections.Counter()
-        for m in mods.values():
+        for key, m in mods.items():
+            if key not in studies:
+                continue
             for v in set(_values(m.get(n))):
                 if v not in (None, ""):
                     c[_mod_label(n, v)] += 1
@@ -1091,6 +1088,25 @@ def _apa_reliability():
             "n_fields": len(per), "n_items": wsum, "rows": per,
             "not_available_offline": missing}
 
+def _stored_tables_match(layer, spec, exclusions, rows):
+    """Whether the pipeline's ``temp/pb_*.csv`` describe exactly these rows.
+
+    They are written together, so ``pb_pooled.csv``'s k and DL estimate identify
+    the row set of all of them.  Returns ``(ok, stored_k)``.
+    """
+    _cols, stored = _sel_rows(os.path.join(S.ROOT, "temp", "pb_pooled.csv"),
+                              layer, spec, exclusions)
+    if not stored or not rows:
+        return False, None
+    try:
+        k = int(float(stored[0].get("k")))
+        est = float(stored[0].get("dl_est"))
+    except (TypeError, ValueError):
+        return False, None
+    live = _dl_pool([r["effect"] for r in rows], [r["var"] for r in rows])
+    return (k == len(rows) and abs(live["est"] - est) < 1e-6), k
+
+
 def _apa_context(payload):
     layer = (payload.get("layer") or "meta").strip()
     spec = (payload.get("spec") or "").strip()
@@ -1101,6 +1117,11 @@ def _apa_context(payload):
                                                    "control", "intervention", "domains", "year"]
     analyses = payload.get("analyses") or ["pooled_freq", "heterogeneity", "bias"]
     priors = payload.get("priors") or {}
+    filter_name = str(payload.get("filter_name") or "").strip()
+    filter_value = str(payload.get("filter_value") or "").strip()
+    flt = (filter_name, filter_value) if filter_name and filter_value else ("", "")
+    fully_within = str(payload.get("fully_within", payload.get("include_fully_within", ""))
+                       ).strip().lower() in ("1", "true", "yes", "on")
     moderator_names = payload.get("moderators") or []
     apa_interactions = [tuple(x) for x in (payload.get("interactions") or []) if len(x) == 2]
 
@@ -1110,29 +1131,26 @@ def _apa_context(payload):
     excl_label = "author exclusions applied" if exclusions == "on" else "author exclusions ignored"
 
     # Analysis set (audit M6): the descriptive tables describe the same studies /
-    # experiments that contribute to the pool — author exclusions, fully-within
-    # and eligibility are already applied by ``_spec_rows_for``.
-    try:
-        _pool_rows_for_set = _spec_rows_for(layer, spec, exclusions)
-        if scope == "restricted":
-            _pool_rows_for_set = [r for r in _pool_rows_for_set
-                                  if r["dv_domain"] in SUSCEPTIBILITY]
-    except Exception:
-        _pool_rows_for_set = []
-    _pool_studies = {r.get("study_key") for r in _pool_rows_for_set if r.get("study_key")}
+    # experiments that contribute to the pool, and every model is fitted on the
+    # same rows (author exclusions, eligibility, fully-within, scope, filter).
+    rows = _apa_rows(layer, spec, exclusions, scope, flt, fully_within)
+    if not rows:
+        raise ValueError("no eligible contrasts for this selection, so there is nothing to "
+                         "report (check the layer, the specification and the subgroup, or "
+                         "recompute the analysis tables)")
+    rows = [dict(r, contrast_key=i) for i, r in enumerate(rows)]
+    _pool_studies = {r["study_key"] for r in rows}
     records_all = _apa_records()
-    if _pool_studies:
-        if layer == "meta":
-            _exp_ids = {(r.get("study_key"), str(r.get("experiment_id") or ""))
-                        for r in _pool_rows_for_set}
-            records = [r for r in records_all
-                       if (r.get("_key"), str(r.get("Study_ID") or "")) in _exp_ids]
-            if not records:
-                records = [r for r in records_all if r.get("_key") in _pool_studies]
-        else:
-            records = [r for r in records_all if r.get("_key") in _pool_studies]
+    if layer == "meta":
+        _exp_ids = {(r["study_key"], str(r.get("experiment_id") or "")) for r in rows}
+        records = [r for r in records_all
+                   if (r.get("_key"), str(r.get("Study_ID") or "")) in _exp_ids]
+        # a study whose experiment ids do not match its coding keeps all records
+        _matched = {r.get("_key") for r in records}
+        records += [r for r in records_all
+                    if r.get("_key") in _pool_studies and r.get("_key") not in _matched]
     else:
-        records = records_all
+        records = [r for r in records_all if r.get("_key") in _pool_studies]
     analyses_set_note = (f"Study characteristics describe the analysis set for "
                          f"'{spec_label}' ({excl_label}); "
                          f"{len({r.get('_key') for r in records})} studies. "
@@ -1282,8 +1300,8 @@ def _apa_context(payload):
         prisma_sec["figures"] = [{"title": "PRISMA 2020 flow diagram", "path": fig}]
     results.append(prisma_sec)
 
-    desc_tables = _apa_descriptive_tables(descriptives, records) \
-        + _apa_moderator_descriptives(moderator_names)
+    desc_tables = _apa_descriptive_tables(descriptives, records, rows) \
+        + _apa_moderator_descriptives(moderator_names, _pool_studies)
     results.append({"heading": "Study characteristics",
                     "paragraphs": [analyses_set_note,
                                    f"The synthesis comprised {len(records):,} experiments from "
@@ -1291,12 +1309,12 @@ def _apa_context(payload):
                     "tables": desc_tables})
 
     synth_tables, synth_paras = [], []
-    freq = _apa_freq_models(layer, spec, exclusions, scope)
+    freq = _apa_freq_models(rows, layer)
     if freq and ("pooled_freq" in analyses or "heterogeneity" in analyses):
         if "pooled_freq" in analyses:
             dep = freq.get("dep") or {}
             synth_tables.append({
-                "title": "Pooled effect estimates (frequentist)",
+                "title": "Pooled Effect Estimates (Frequentist)",
                 "columns": ["Model", "k", "Studies", "Estimate", "95% CI"],
                 "rows": [
                     {"Model": "DerSimonian–Laird random effects", "k": freq["k"],
@@ -1373,12 +1391,9 @@ def _apa_context(payload):
                 f"{share['cluster']}% between {unit}s within a study and {share['study']}% "
                 f"between studies.")
     if freq and "pooled_bayes" in analyses:
-        bp = _bayes_for(layer, spec, exclusions, scope)
-        if bp is None:
-            rows = [r for r in _bayes_rows(_spec_rows_for(layer, spec, exclusions))]
-            mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(priors)
-            bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
-                             mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior) if rows else None
+        mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(priors)
+        bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
+                         mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
         if bp:
             def _bf(x):
                 try:
@@ -1405,7 +1420,8 @@ def _apa_context(payload):
             # Bayes-appropriate small-study-effect analysis: the frequentist
             # Egger/PET battery is not a Bayesian procedure, so the report carries
             # the Bayesian analogue (meta-regression of the effect on its SE).
-            if layer != "sdt":
+            if layer != "sdt" and not flt[0] and scope != "restricted" \
+                    and _stored_tables_match(layer, spec, exclusions, rows)[0]:
                 _, bpb = _sel_rows(os.path.join(S.ROOT, "temp", "pb_bayes_pooled.csv"),
                                    layer, spec, exclusions)
                 if bpb:
@@ -1436,9 +1452,35 @@ def _apa_context(payload):
     results.append({"heading": "Synthesis of effects", "paragraphs": synth_paras,
                     "tables": synth_tables})
 
+    rows_all = rows
     sub_tables = []
-    if "domain" in analyses:
+    # The pipeline's robustness tables are only quoted when they describe the
+    # same rows as this report; otherwise the report says what it left out.
+    base = _apa_rows(layer, spec, exclusions, include_fully_within=fully_within)
+    stored_ok, stored_k = _stored_tables_match(layer, spec, exclusions, base)
+    whole_set = not flt[0] and scope != "restricted"
+    use_stored = stored_ok and whole_set
+    _stored_sections = [("domain", "outcome domain"), ("intervention", "intervention type"),
+                        ("data_available", "primary-data availability"),
+                        ("metric", "effect-size metric"), ("r_sensitivity", "pretest correlation"),
+                        ("exclusions", "author exclusions"), ("leave_one_out", "leave-one-out"),
+                        ("bias", "publication bias")]
+    domain_ok = stored_ok and not flt[0]
+    omitted = [label for key, label in _stored_sections
+               if key in analyses and not use_stored and not (key == "domain" and domain_ok)
+               and not (key == "bias" and layer == "sdt" and use_stored)]
+    omitted_note = ""
+    if omitted:
+        why = ("the report is restricted to a subgroup or to susceptibility outcomes and the "
+               "stored tables cover the whole specification" if stored_ok else
+               "the stored tables do not match the current rows of this specification "
+               "(recompute the analysis, or they are not built for this specification)")
+        omitted_note = (f"The following analyses are not reported because {why}: "
+                        + ", ".join(omitted) + ".")
+    if "domain" in analyses and domain_ok:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_domain.csv"), layer, spec, exclusions)
+        if scope == "restricted":
+            rows = [r for r in rows if r.get("dv_domain") in SUSCEPTIBILITY]
         if rows:
             t = [{"Outcome domain": _apa_domain(r.get("dv_domain")), "k": r.get("k"),
                   "Studies": r.get("n_studies"), "Estimate": _ap_num(r.get("est")),
@@ -1446,7 +1488,7 @@ def _apa_context(payload):
             sub_tables.append({"title": "Pooled effects by outcome domain",
                                "columns": ["Outcome domain", "k", "Studies", "Estimate", "95% CI"],
                                "rows": t})
-    if "intervention" in analyses:
+    if "intervention" in analyses and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_intervention_type.csv"),
                                layer, spec, exclusions)
         if rows:
@@ -1456,7 +1498,7 @@ def _apa_context(payload):
             sub_tables.append({"title": "Pooled effects by intervention type",
                                "columns": ["Intervention type", "k", "Studies", "Estimate", "95% CI"],
                                "rows": t})
-    if "data_available" in analyses:
+    if "data_available" in analyses and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_moderator.csv"), layer, spec, exclusions)
         if rows:
             t = [{"Moderator": r.get("moderator"), "Level": r.get("level_label"), "k": r.get("k"),
@@ -1465,14 +1507,14 @@ def _apa_context(payload):
             sub_tables.append({"title": "Pooled effects by primary-data availability",
                                "columns": ["Moderator", "Level", "k", "Estimate", "95% CI"],
                                "rows": t})
-    if "metric" in analyses:
+    if "metric" in analyses and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_metric_family.csv"), layer, spec, exclusions)
         if rows:
             t = [{"Metric family": _apa_metric(r.get("metric")), "k": r.get("k"), "Estimate": _ap_num(r.get("est")),
                   "95% CI": _ap_ci(r.get("lo"), r.get("hi"))} for r in rows]
             sub_tables.append({"title": "Pooled effects by effect-size metric family",
                                "columns": ["Metric family", "k", "Estimate", "95% CI"], "rows": t})
-    if "r_sensitivity" in analyses and layer == "meta":
+    if "r_sensitivity" in analyses and layer == "meta" and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_r_sensitivity.csv"), layer, spec, exclusions)
         if rows:
             t = [{"Specification": _apa_spec(r.get("spec")), "r": r.get("r_used"), "k": r.get("k"),
@@ -1480,7 +1522,7 @@ def _apa_context(payload):
                  for r in rows]
             sub_tables.append({"title": "Sensitivity to the assumed pretest correlation (r)",
                                "columns": ["Specification", "r", "k", "Estimate", "95% CI"], "rows": t})
-    if "exclusions" in analyses:
+    if "exclusions" in analyses and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_exclusions_onoff.csv"),
                                layer, spec, exclusions)
         if rows:
@@ -1505,8 +1547,7 @@ def _apa_context(payload):
         label = label_of.get(name, name)
         kind = kind_of.get(name, "categorical")
         try:
-            fit, kept = _apa_moderator(name, label, kind, layer, spec, exclusions,
-                                       scope, model, priors)
+            fit, kept = _apa_moderator(name, label, kind, rows_all, model, priors)
         except Exception:
             fit, kept = None, []
         if not fit:
@@ -1531,7 +1572,9 @@ def _apa_context(payload):
         try:
             _le = _moderator_level_effects(kept, [name], kind_of, model)
             _fgs = _moderator_figures(kept, [name], kind_of, _le)
-            _p = os.path.join(_figures_dir(), _fgs[0]["file"]) if _fgs else None
+            # freshly drawn into the transient folder; an older file of the same
+            # name in Results/figures must not be embedded instead
+            _p = _figure_path(_fgs[0]["file"]) if _fgs else None
             if _p and os.path.isfile(_p):
                 mod_figures.append({"title": f"Moderator: {label}", "path": _p})
                 mod_audit["figure"].append(name)
@@ -1541,7 +1584,7 @@ def _apa_context(payload):
             mod_audit["skipped_empty_figure"].append(name)
     if moderator_names:
         comb = _apa_combined_moderators(moderator_names, apa_interactions,
-                                        layer, spec, exclusions, scope, model, priors)
+                                        rows_all, model, priors)
         if comb:
             cols = (["Term", "k", "Post. mean", "95% CrI", "BF₁₀", "p"] if model == "bayes"
                     else ["Term", "k", "Estimate", "SE", "95% CI", "p"])
@@ -1552,7 +1595,7 @@ def _apa_context(payload):
                                "note": note})
             mod_para.append(f"A combined model including all {len(moderator_names)} selected "
                             f"moderator(s) was also fitted.")
-    if "leave_one_out" in analyses:
+    if "leave_one_out" in analyses and use_stored:
         loo_cols, loo_rows = _loo_summary(layer, spec, exclusions)
         if loo_rows:
             sub_tables.append({"title": "Leave-one-out influence", "columns": loo_cols,
@@ -1564,7 +1607,7 @@ def _apa_context(payload):
         results.append({"heading": "Subgroup and moderator analyses",
                         "paragraphs": mod_para, "tables": sub_tables})
 
-    if "bias" in analyses and layer == "sdt":
+    if "bias" in analyses and layer == "sdt" and use_stored:
         # For the SDT layer the meta publication-bias battery is not meaningful;
         # report the decomposition into true score, fake score and response bias
         # (discrimination is already the pooled effect in the synthesis table).
@@ -1586,7 +1629,7 @@ def _apa_context(payload):
                             "tables": [{"title": "True score, fake score and response bias",
                                         "columns": ["Component", "k", "n_studies", "Estimate", "95% CI"],
                                         "rows": rows}]})
-    elif "bias" in analyses:
+    elif "bias" in analyses and layer != "sdt" and use_stored:
         cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_publication_bias.csv"),
                                layer, spec, exclusions)
         if rows:
@@ -1609,15 +1652,15 @@ def _apa_context(payload):
                 "tables": [{"title": "Publication-bias analyses",
                             "columns": ["Test", "Value", "Statistic", "p"], "rows": bias}]})
 
+    if omitted_note:
+        results.append({"heading": "Analyses not reported", "paragraphs": [omitted_note]})
+
     # (Inter-rater reliability is reported once, in the Method above — not here.)
 
     if "figures" in analyses:
         figs = _figure_index()
         forest = [f for f in figs if f.get("ext") == ".png" and f.get("kind") == "forest"
-                  and f.get("layer") == layer and f.get("spec") == spec]
-        if not forest:
-            forest = [f for f in figs if f.get("ext") == ".png" and f.get("kind") == "forest"
-                      and f.get("layer") == layer]
+                  and f.get("layer") == layer and f.get("spec") == spec] if use_stored else []
         section = {"heading": "Figures", "paragraphs": [], "tables": [], "figures": []}
         n_forest = 0
         for f in forest[:1]:

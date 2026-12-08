@@ -79,6 +79,10 @@ def _section(ctx, heading):
     raise KeyError(heading)
 
 
+def _result_headings(ctx):
+    return [sec["heading"] for sec in ctx["results"]]
+
+
 def _table(ctx, title_start):
     for part in ("methods", "results"):
         for sec in ctx[part]:
@@ -113,3 +117,73 @@ def test_a_component_that_cannot_be_estimated_is_marked_fixed(project):
     AL._invalidate_analysis_caches()
     table = _table(_context(), "Variance Decomposition")
     assert table["rows"][1]["Variance"] == "0 (fixed)"
+
+
+def _bias_row(k, est, spec="post_all"):
+    return {"layer": "meta", "spec": spec, "exclusions": "on", "k": k, "dl_est": est,
+            "n_studies": 4, "egger_slope": 1.5, "egger_slope_se": 0.5, "egger_slope_t": 3.0,
+            "egger_slope_p": 0.012, "egger_intercept": 0.05, "egger_se": 0.02,
+            "egger_t": 2.5, "egger_p": 0.03, "peese": 0.07, "peese_p": 0.0004,
+            "pet_peese_prefer": "PEESE", "pet_peese_est": 0.07, "pet_peese_lo": 0.02,
+            "pet_peese_hi": 0.12, "tf_k0": 2, "tf_side": "right-suppressed(trim left)",
+            "tf_adj_est": 0.4, "tf_adj_lo": 0.3, "tf_adj_hi": 0.5, "pc_n_sig": 20,
+            "pc_prop_below_025": 0.9, "pc_p_right_skew": 0.0002, "pcurve_status": "ok"}
+
+
+def _store(project, row):
+    for name in ("pb_pooled.csv", "pb_publication_bias.csv"):
+        _write(project / "temp" / name, [row])
+
+
+def _live_dl(spec="post_all"):
+    rows = _spec_rows(spec)
+    return len(rows), SC.dl_random([r["effect"] for r in rows], [r["var"] for r in rows])["est"]
+
+
+def test_stored_tables_are_quoted_only_for_the_same_rows(project):
+    _store(project, _bias_row(*_live_dl()))
+    ctx = _context(analyses=["pooled_freq", "bias"])
+    assert "Publication bias" in _result_headings(ctx)
+
+    _store(project, _bias_row(999, 0.5))                 # built from other rows
+    ctx = _context(analyses=["pooled_freq", "bias"])
+    assert "Publication bias" not in _result_headings(ctx)
+    assert "publication bias" in _section(ctx, "Analyses not reported")["paragraphs"][0]
+
+
+def test_the_subgroup_filter_applies_to_every_number(project, monkeypatch):
+    monkeypatch.setattr(AL, "_mods_for_row",
+                        lambda r: {"Setting": "Lab" if r["study_key"] == "Study A" else "Field"})
+    _store(project, _bias_row(*_live_dl()))
+    ctx = _context(analyses=["pooled_freq", "bias"], filter_name="Setting", filter_value="Lab")
+    row = _table(ctx, "Pooled Effect")["rows"][0]
+    assert (row["k"], row["Studies"]) == (4, 1)
+    assert _section(ctx, "Analyses not reported")      # the stored tables cover all studies
+
+
+def test_an_empty_selection_is_refused(project):
+    with pytest.raises(ValueError):
+        _context(spec="did_all")
+
+
+def test_outcome_domains_count_the_pooled_contrasts(project):
+    table = _table(_context(descriptives=["domains"]), "Outcome Domains")
+    assert [r["Contrasts"] for r in table["rows"]] == [len(_spec_rows("post_all"))]
+
+
+def test_the_persistence_report_pools_only_follow_up_rows(project):
+    rows = _spec_rows("persistence_all", shift=-0.2)
+    want = SC.dl_random([r["effect"] for r in rows], [r["var"] for r in rows])["est"]
+    table = _table(_context(spec="persistence_all"), "Pooled Effect")
+    assert table["rows"][0]["Estimate"] == f"{want:.2f}"
+    assert table["rows"][0]["k"] == len(rows)
+
+
+def test_the_sdt_table_of_the_open_project_is_read(project):
+    _write(project / "temp" / "sdt_specs.csv",
+           [dict(r, layer="sdt") for r in _spec_rows("post_all")])
+    AL._invalidate_analysis_caches()
+    assert AL._sdt_spec_path() == str(project / "temp" / "sdt_specs.csv")
+    assert len(RA._apa_rows("sdt", "post_all", "on", include_fully_within=False)) == len(
+        _spec_rows("post_all"))
+
