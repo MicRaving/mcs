@@ -190,6 +190,7 @@ CLASSIFICATION: dict[str, str] = {
     "online.api_connect": DESKTOP_ONLY,               # local login/session
     "online.api_done_list": ALLOW,
     "online.api_done_mark": ALLOW,
+    "online.api_done_reopen": ALLOW,                  # the share enforces owner
     # share-link projects (D11): a link invitation and the link's password are
     # desktop things (the local mirror, the OS keyring, the OCS call from the
     # owner's own Nextcloud connection); a browser worker has neither
