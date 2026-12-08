@@ -178,3 +178,61 @@ def test_the_tab_never_upper_cases_text():
     css = os.path.join(os.path.dirname(AL.__file__), "static", "analysis.css")
     with open(css, encoding="utf-8") as fh:
         assert "uppercase" not in fh.read()
+
+
+# ---------------------------------------------------------------- transfer outcomes
+def test_the_transfer_table_is_served_as_the_last_run_wrote_it(client, project):
+    assert client.get("/api/analysis/transfer").get_json() == {"built": False, "rows": []}
+    _write(project / "temp" / "pb_transfer.csv", [{
+        "question": "posttest", "group": "attitude_policy", "dl_k": 4, "n_studies": 2,
+        "three_est": 0.1, "dl_est": 0.12, "rve_est": ""}])
+    body = client.get("/api/analysis/transfer").get_json()
+    assert body["built"] is True
+    assert (body["rows"][0]["group"], body["rows"][0]["dl_k"]) == ("attitude_policy", 4)
+    assert body["rows"][0]["rve_est"] is None
+
+
+def test_the_transfer_table_does_not_change_the_headline(client, project):
+    before = _headline(client, "post_all")
+    _write(project / "temp" / "pb_transfer.csv", [{"question": "posttest", "group": "x"}])
+    assert _headline(client, "post_all") == before
+
+
+@pytest.mark.parametrize("sent", [True, False])
+def test_the_run_gets_the_transfer_switch(client, monkeypatch, sent):
+    got = []
+    monkeypatch.setattr(routes_analysis, "start_background_run",
+                        lambda *a, **k: got.append(a) or "started")
+    client.post("/api/analysis/run", json={"kind": "full", "transfer": sent})
+    assert got[0][3] is sent
+
+
+@pytest.mark.parametrize("had, wants, rerun", [(False, True, ["publication_bias.py"]),
+                                              (True, False, ["publication_bias.py"]),
+                                              (True, True, [])])
+def test_changing_only_the_switch_reruns_only_the_script_that_writes_the_pool(
+        project, monkeypatch, had, wants, rerun):
+    scripts = project / "Scripts"
+    scripts.mkdir()
+    for name in AL.ANALYSIS_RUN_KINDS["full"]:
+        (scripts / name).write_text("", encoding="utf-8")
+    cache = {"fingerprint": "f", "fully_within": False, "transfer": had,
+             "scripts": {name: True for name in AL.ANALYSIS_RUN_KINDS["full"]}}
+    started = []
+
+    class Child:
+        stdout = []
+
+        def __init__(self, cmd, **kwargs):
+            started.append((os.path.basename(cmd[-1]), kwargs["env"].get("INCLUDE_TRANSFER")))
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(AL, "_analysis_fingerprint", lambda: "f")
+    monkeypatch.setattr(AL, "_load_analysis_cache", lambda: cache)
+    monkeypatch.setattr(AL, "_save_analysis_cache", lambda value: None)
+    monkeypatch.setattr(AL, "_python_interpreter", lambda: "python")
+    monkeypatch.setattr(AL.subprocess, "Popen", Child)
+    AL._analysis_worker("full", include_transfer=wants)
+    assert started == [(name, "1" if wants else None) for name in rerun]

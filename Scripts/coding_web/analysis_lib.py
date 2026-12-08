@@ -2651,7 +2651,23 @@ def _python_interpreter():
         _INTERP_CACHE["checked"] = exe
     return exe
 
-def _analysis_worker(kind, force=False, include_fully_within=False):
+def _transfer_table():
+    """The transfer pool of the last run (``temp/pb_transfer.csv``).
+
+    ``built`` is False when the last run had the switch off.
+    """
+    path = os.path.join(S.ROOT, "temp", "pb_transfer.csv")
+    if not os.path.isfile(path):
+        return {"built": False, "rows": []}
+    rows = [{"question": r.get("question"), "group": r.get("group"),
+             **{f: _num_or_none(r.get(f)) for f in ("dl_k", "n_studies", "three_est", "three_lo",
+                                                    "three_hi", "dl_est", "dl_lo", "dl_hi",
+                                                    "rve_est", "rve_lo", "rve_hi")}}
+            for r in _read_table(path)[1]]
+    return {"built": True, "rows": rows}
+
+
+def _analysis_worker(kind, force=False, include_fully_within=False, include_transfer=False):
     state = _analysis_run
     scripts_dir = os.path.join(S.ROOT, "Scripts")
     exe = _python_interpreter()
@@ -2688,6 +2704,9 @@ def _analysis_worker(kind, force=False, include_fully_within=False):
             or bool(cache.get("fully_within")) != bool(include_fully_within)):
         cache = {"fingerprint": fp, "fully_within": bool(include_fully_within), "scripts": {}}
     done = cache.get("scripts", {})
+    if bool(cache.get("transfer")) != bool(include_transfer):
+        done.pop("publication_bias.py", None)      # the only script that writes that pool
+    cache["transfer"] = bool(include_transfer)
     todo = wanted if force else [s for s in wanted if not done.get(s)]
     if not todo:
         emit("up to date (cached)\n")
@@ -2707,6 +2726,11 @@ def _analysis_worker(kind, force=False, include_fully_within=False):
     else:
         env.pop("INCLUDE_FULLY_WITHIN", None)
         emit("fully-within studies excluded (set the checkbox to include)\n")
+    if include_transfer:
+        env["INCLUDE_TRANSFER"] = "1"
+        emit("INCLUDE_TRANSFER=1 (transfer outcomes pooled separately)\n")
+    else:
+        env.pop("INCLUDE_TRANSFER", None)
     ok = True
     for script in todo:
         emit(f"$ {os.path.basename(script)}\n")
@@ -2743,7 +2767,8 @@ def _analysis_worker(kind, force=False, include_fully_within=False):
     state["finished"] = datetime.now().isoformat(timespec="seconds")
     log(f"analysis run kind={kind} ok={ok}")
 
-def start_background_run(kind="essential", force=False, include_fully_within=None):
+def start_background_run(kind="essential", force=False, include_fully_within=None,
+                         include_transfer=False):
     """Start an analysis run in a daemon thread.
 
     Returns ``"running"`` when one is already in progress, ``"cached"`` when the
@@ -2753,6 +2778,7 @@ def start_background_run(kind="essential", force=False, include_fully_within=Non
     place that owns the lock.
     """
     include = _include_fully_within(include_fully_within)
+    transfer = _fw_truthy(include_transfer)
     wanted = ANALYSIS_RUN_KINDS.get(kind, [])
     # An online project runs its analysis on the studio server (INTERFACES §4):
     # the pipeline needs every Extraction/ and Datasets/*/- harmonized file and
@@ -2790,7 +2816,9 @@ def start_background_run(kind="essential", force=False, include_fully_within=Non
                 cache = _load_analysis_cache()
                 fresh = (cache.get("fingerprint") == fp
                          and bool(cache.get("fully_within")) == include)
-                done = cache.get("scripts", {}) if fresh else {}
+                done = dict(cache.get("scripts", {})) if fresh else {}
+                if bool(cache.get("transfer")) != transfer:
+                    done.pop("publication_bias.py", None)
                 if all(done.get(s) for s in wanted):
                     now = datetime.now().isoformat(timespec="seconds")
                     _analysis_run.update(running=False, kind=kind, ok=True, cached=True,
@@ -2802,17 +2830,17 @@ def start_background_run(kind="essential", force=False, include_fully_within=Non
                              cached=False, fully_within=include,
                              started=datetime.now().isoformat(timespec="seconds"),
                              finished=None)
-    threading.Thread(target=_analysis_worker_safe, args=(kind, force, include),
+    threading.Thread(target=_analysis_worker_safe, args=(kind, force, include, transfer),
                      daemon=True).start()
     return "started"
 
 
-def _analysis_worker_safe(kind, force=False, include_fully_within=False):
+def _analysis_worker_safe(kind, force=False, include_fully_within=False, include_transfer=False):
     """Run the worker so that an unexpected exception can never leave
     ``running=True`` behind -- that would block every later run with a 409
     ("a run is already in progress") until the app is restarted."""
     try:
-        _analysis_worker(kind, force, include_fully_within)
+        _analysis_worker(kind, force, include_fully_within, include_transfer)
     except Exception as e:  # noqa: BLE001
         _analysis_run.update(ok=False, error=f"analysis run crashed: {type(e).__name__}: {e}")
         _analysis_run["log"] = (_analysis_run.get("log") or "") + f"! {_analysis_run['error']}\n"

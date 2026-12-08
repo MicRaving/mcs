@@ -7,7 +7,7 @@ import glob
 import math
 import os
 import re
-from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, bf_presentation, spec_estimand, start_background_run
+from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
 from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_meta, _bayes_pool, _bayes_tau_within, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
 from studio_lib import _norm, _values
 from studio_state import FROZEN, S
@@ -802,6 +802,10 @@ def api_analysis_note():
                     "sections": out,
                     "stale_sections": sum(1 for s in out if s["stale"])})
 
+@bp.get("/api/analysis/transfer")
+def api_analysis_transfer():
+    return jsonify(_transfer_table())
+
 @bp.post("/api/analysis/run")
 def api_analysis_run():
     payload = request.get_json(force=True, silent=True) or {}
@@ -809,7 +813,8 @@ def api_analysis_run():
     force = bool(payload.get("force"))
     if kind not in ANALYSIS_RUN_KINDS:
         return jsonify({"ok": False, "error": "unknown run kind"}), 400
-    status = start_background_run(kind, force, payload.get("fully_within"))
+    status = start_background_run(kind, force, payload.get("fully_within"),
+                                  payload.get("transfer"))
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
     if status == "disabled":

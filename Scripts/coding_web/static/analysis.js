@@ -18,6 +18,7 @@
     exclusions: "on",
     cred: false,
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
+    transfer: false,      // show the transfer outcomes' own pool
     model: "freq",
     muSd: 10,
     tauSd: 0.5,
@@ -382,6 +383,7 @@
     const cred = $("#an-cred"); if (cred) cred.checked = !!state.cred;
     const ex = $("#an-excl-on"); if (ex) ex.checked = state.exclusions !== "off";
     const fw = $("#an-fully-within"); if (fw) fw.checked = !!state.fullyWithin;
+    const tr = $("#an-transfer"); if (tr) tr.checked = !!state.transfer;
     renderChips();
   }
 
@@ -398,6 +400,7 @@
     if (state.cred) out.push(["Credibility only", () => { state.cred = false; }]);
     if (state.exclusions === "off") out.push(["Author exclusions ignored", () => { state.exclusions = "on"; }]);
     if (state.fullyWithin) out.push(["Fully-within included", () => { state.fullyWithin = false; }]);
+    if (state.transfer) out.push(["Transfer outcomes shown", () => { state.transfer = false; }]);
     return out;
   }
 
@@ -431,6 +434,36 @@
     updateHint();
     updateApaStale();
     renderApaEcho();
+    loadTransfer();
+  }
+
+  // The transfer outcomes' own pool, as the last run wrote it.  It is shown
+  // beside the main estimates and never changes them.
+  async function loadTransfer() {
+    const card = $("#an-transfer-card");
+    if (!card) return;
+    const current = ticket("transfer");
+    card.hidden = !state.transfer;
+    if (!state.transfer) { card.innerHTML = ""; return; }
+    let data;
+    try { data = await api("api/analysis/transfer"); }
+    catch (e) { data = { failed: String(e.message || e) }; }
+    if (!current()) return;
+    const head = "<h3>Transfer outcomes</h3><p class=\"an-note\">A pool of their own: reported " +
+      "effects of rows coded as transfer outcomes, author exclusions applied. They are in none " +
+      "of the other estimates, and the subgroup and sensitivity settings do not apply here. " +
+      "The line for all of them mixes different constructs.</p>";
+    let body;
+    if (data.failed) body = `<div class="an-empty">${esc(data.failed)}</div>`;
+    else if (!data.built) body = `<div class="an-empty">Not computed yet. Press Recompute at the top.</div>`;
+    else if (!data.rows.length) body = `<div class="an-empty">No result is coded as a transfer outcome yet.</div>`;
+    else body = `<table class="an-table"><thead><tr><th>Question</th><th>Outcomes</th><th>k</th>` +
+      `<th>Studies</th><th>Multilevel</th><th>DL</th><th>RVE</th></tr></thead><tbody>` +
+      data.rows.map((r) => `<tr><td>${esc(r.question)}</td><td>${esc(r.group)}</td>` +
+        `<td class="num">${esc(count(r.dl_k))}</td><td class="num">${esc(count(r.n_studies))}</td>` +
+        ["three", "dl", "rve"].map((p) => `<td class="num">${esc(estCI(r, p))}</td>`).join("") +
+        `</tr>`).join("") + `</tbody></table>`;
+    card.innerHTML = head + `<div style="overflow-x:auto">${body}</div>`;
   }
 
   // ---------------------------------------------------------------- render
@@ -1601,7 +1634,7 @@
     try {
       const res = await api("api/analysis/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, fully_within: state.fullyWithin }),
+        body: JSON.stringify({ kind, fully_within: state.fullyWithin, transfer: state.transfer }),
       });
       if (res && res.cached) {
         toast("Already up to date", "ok", "Nothing changed since the last run.");
@@ -1624,7 +1657,8 @@
   // changed setting.  It overwrites saved results, so it asks first.
   async function askRecompute() {
     if (state.runActive) return;
-    const within = state.fullyWithin ? " Fully-within studies will be included." : "";
+    const within = (state.fullyWithin ? " Fully-within studies will be included." : "") +
+      (state.transfer ? " Transfer outcomes will be pooled separately." : "");
     const ok = await window.CS.confirmDialog("Recompute the analysis?",
       "This rebuilds the effect tables, the pooled models, the publication-bias tests and the " +
       "figures from the current codings and datasets, and replaces the saved results. " +
@@ -1698,6 +1732,7 @@
     updateFreshness();
     const summary = loadSummary();
     loadFilterOptions();
+    loadTransfer();
     try {
       if (!await loadOverview()) return;
     } catch (e) {
@@ -1961,6 +1996,10 @@
     // Only changes what is shown; the saved tables are rebuilt on Recompute.
     $("#an-fully-within")?.addEventListener("change", (e) => {
       state.fullyWithin = e.target.checked;
+      selectionChanged();
+    });
+    $("#an-transfer")?.addEventListener("change", (e) => {
+      state.transfer = e.target.checked;
       selectionChanged();
     });
     $("#an-filter")?.addEventListener("change", (e) => {
