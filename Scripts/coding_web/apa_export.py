@@ -280,6 +280,7 @@ _STAT = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
     r"(?:p|k|t|Q|z|n|N|r|b|G|df|SE|SD|M)(?=(?:\([0-9,.]+\))?\s?(?:=|<|>)\s)"
     r"|t(?=\([Gk])|G(?= − 1)|k(?= − 2)|k(?=₀)"
+    r"|p(?=-curve| values?\b)"
     r"|[IR](?=²))"
     r"|(?<![A-Za-z])d(?=′)|(?<=\|)d(?=\|)"
     r"|(?<=Hedges' )g\b|(?<=Cohen's )d\b|(?<=Fisher )z\b")
@@ -292,6 +293,8 @@ def runs(text, header=False):
     text = _MINUS.sub("−", str(text))
     if header and text in _SYMBOL_HEADS:
         return [(text, True)]
+    if header and text.startswith("k ("):
+        return [("k", True), (text[1:], False)]
     out, last = [], 0
     for m in _STAT.finditer(text):
         if m.start() > last:

@@ -158,7 +158,7 @@ def test_the_subgroup_filter_applies_to_every_number(project, monkeypatch):
     _store(project, _bias_row(*_live_dl()))
     ctx = _context(analyses=["pooled_freq", "bias"], filter_name="Setting", filter_value="Lab")
     row = _table(ctx, "Pooled Effect")["rows"][0]
-    assert (row["k"], row["Studies"]) == (4, 1)
+    assert (row["k"], row["Studies"]) == ("4", "1")
     assert _section(ctx, "Analyses not reported")      # the stored tables cover all studies
 
 
@@ -169,7 +169,7 @@ def test_an_empty_selection_is_refused(project):
 
 def test_outcome_domains_count_the_pooled_contrasts(project):
     table = _table(_context(descriptives=["domains"]), "Outcome Domains")
-    assert [r["Contrasts"] for r in table["rows"]] == [len(_spec_rows("post_all"))]
+    assert [r["Contrasts"] for r in table["rows"]] == [str(len(_spec_rows("post_all")))]
 
 
 def test_the_persistence_report_pools_only_follow_up_rows(project):
@@ -177,8 +177,8 @@ def test_the_persistence_report_pools_only_follow_up_rows(project):
     want = SC.dl_random([r["effect"] for r in rows], [r["var"] for r in rows])["est"]
     table = _table(_context(spec="persistence_all"), "Pooled Effect")
     by_model = {r["Model"]: r for r in table["rows"]}
-    assert by_model["DerSimonian-Laird"]["Estimate"] == f"{want:.2f}"
-    assert by_model["DerSimonian-Laird"]["k"] == len(rows)
+    assert by_model["DerSimonian\u2013Laird"]["Estimate"] == f"{want:.2f}"
+    assert by_model["DerSimonian\u2013Laird"]["k"] == str(len(rows))
 
 
 def test_the_sdt_table_of_the_open_project_is_read(project):
@@ -315,7 +315,7 @@ def test_prisma_counts_come_from_the_open_project(project):
     assert (counts["total"], counts["duplicates"], counts["coded"]) == (4, 1, 1)
     assert counts["tracks"]["other"]["abstract_excluded"] == 1
     text = _section(_context(), "Study selection")["paragraphs"][0]
-    assert "1 reports were excluded on title and abstract (0 from database searches, 1 from "         "other methods)" in text
+    assert "excluded 1 reports (0 from database searches, 1 from other methods)" in text
     RA._APA_PRISMA_CACHE.update(mtime=None, data=None)
 
 

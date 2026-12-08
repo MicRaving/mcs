@@ -601,7 +601,7 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
                                 for r in pooled_rows)
         tables.append({"title": "Outcome Domains of the Pooled Contrasts",
                        "columns": ["Outcome domain", "Contrasts"],
-                       "rows": [{"Outcome domain": k, "Contrasts": v}
+                       "rows": [{"Outcome domain": k, "Contrasts": f"{v:,}"}
                                 for k, v in c.most_common()]})
     if "year" in keys:
         ys = []
@@ -764,7 +764,7 @@ def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
             return None
         for a, term in enumerate(terms):
             t = bfit["terms"][a]
-            out_rows.append({"Term": term, "k": k_by_term.get(term),
+            out_rows.append({"Term": term, "k": _n(k_by_term.get(term)),
                              "Post. mean": _ap_num(t["estimate"]),
                              "95% CrI": _ap_ci(t["lo"], t["hi"]),
                              "BF₁₀": _bf_text(t["bf10"]),
@@ -783,9 +783,9 @@ def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
             p = 2.0 * sf if sf is not None else float("nan")
             lo = fit["beta"][a] - tcrit * fit["se"][a] if tcrit is not None else math.nan
             hi = fit["beta"][a] + tcrit * fit["se"][a] if tcrit is not None else math.nan
-            out_rows.append({"Term": term, "k": k_by_term.get(term),
+            out_rows.append({"Term": term, "k": _n(k_by_term.get(term)),
                              "Estimate": _ap_num(fit["beta"][a]),
-                             "SE": _ap_num(fit["se"][a]),
+                             "SE": _ap_num(fit["se"][a], 3),
                              "95% CI": _ap_ci(lo, hi),
                              "p": _ap_p(p)})
     return {"rows": out_rows, "k": comp["k"], "tau_between": comp["tau2_between"],
@@ -818,7 +818,7 @@ def _model_note(fit):
     ref = fit.get("reference_level") or fit.get("reference_levels")
     if ref:
         if isinstance(ref, dict):
-            ref = ", ".join(f"{k}: {v}" for k, v in ref.items())
+            ref = ", ".join(f"{_human_mod_label(k)}: {v}" for k, v in ref.items())
         note += f"; reference level (most common): {ref}"
     for sub in (fit.get("substitutions") or []):
         note += (f"; {sub.get('n_studies', 0)} studies with several codes were assigned "
@@ -1218,7 +1218,7 @@ _REFERENCES = {
         "meta-regression. *Psychological Methods, 20*(3), 375–393. "
         "https://doi.org/10.1037/met0000011"),
     "wagen": ("Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian "
-        "hypothesis testing for psychologists: A tutorial on the Savage-Dickey method. "
+        "hypothesis testing for psychologists: A tutorial on the Savage–Dickey method. "
         "*Cognitive Psychology, 60*(3), 158–189. "
         "https://doi.org/10.1016/j.cogpsych.2009.12.001"),
 }
@@ -1349,7 +1349,7 @@ def _apa_context(payload):
                f"failed a criterion at full text were still coded: {counts.get('coded', 0):,} papers "
                f"carry a full coding, of which {counts.get('coded_excluded', 0):,} carry a full-text "
                f"exclusion ({_coded_excl_txt(counts)}; a paper can fail several criteria). "
-               f"{_ft_src(counts, 'in_master_excluded_reports'):,} of these are also excluded at full "
+               f"Of these, {_ft_src(counts, 'in_master_excluded_reports'):,} are also excluded at full "
                "text in the screening list. Excluded studies are not pooled.")
 
     if layer == "sdt":
@@ -1372,7 +1372,7 @@ def _apa_context(payload):
             "separate effects where possible), never together with its own components.")
         n_z = sum(1 for r in rows if r.get("metric") == "z")
         if n_z:
-            extraction += (f" {n_z:,} of the pooled effects are on the Fisher z scale (derived "
+            extraction += (f" Of the pooled effects, {n_z:,} are on the Fisher z scale (derived "
                            "from t or r) and were pooled with the standardised differences "
                            "without rescaling.")
     if "_did" in "_" + spec:
@@ -1381,20 +1381,21 @@ def _apa_context(payload):
            _timing_text(spec) + restriction_txt)
 
     paragraphs = [f"The analyses concern the {layer_label} under the specification "
-                  f"'{spec_label}' ({excl_label})."]
+                  f"“{spec_label}” ({excl_label})."]
+    bayes_text, freq_text = [], []
     if want_bayes:
         refs.add("wagen")
-        paragraphs.append(
+        bayes_text.append(
             ("The primary estimate is the posterior mean with a 95% credible interval from a "
              if model == "bayes" else "In addition, we fitted a ")
-            + "Bayesian normal-normal random-effects model, which treats the contrasts as "
+            + "Bayesian normal–normal random-effects model, which treats the contrasts as "
               f"independent. Priors were μ ~ N(0, {mu_sd:g}²) and τ ~ "
               f"{tau_prior}({tau_sd:g}); the posterior was evaluated on a grid of τ from 0 "
-              "to 3. Bayes factors were obtained with the Savage-Dickey density ratio "
+              "to 3. Bayes factors were obtained with the Savage–Dickey density ratio "
               "(Wagenmakers et al., 2010).")
     if want_freq:
         refs.update(("cheung", "konst", "rve", "tipton", "dl", "higgins"))
-        paragraphs.append(
+        freq_text.append(
             ("The frequentist models are reported alongside. " if model == "bayes" else
              "The primary model was ")
             + ("In the primary frequentist model, " if model == "bayes" else "")
@@ -1407,14 +1408,16 @@ def _apa_context(payload):
               "sampling errors ρ = .5, which enters the τ² estimate), the CR2 "
               "small-sample correction and Satterthwaite degrees of freedom (Tipton, 2015), "
               f"clustered on {cluster_txt}.")
-        paragraphs.append(
-            "Three further estimates are given for comparison: DerSimonian-Laird random effects "
+        freq_text.append(
+            "Three further estimates are given for comparison: DerSimonian–Laird random effects "
             "over all contrasts (DerSimonian & Laird, 1986), which treats them as independent; a "
             "two-stage estimate, which averages the contrasts within each study by inverse "
-            "variance and then applies DerSimonian-Laird across studies; and a fixed-effect "
+            "variance and then applies DerSimonian–Laird across studies; and a fixed-effect "
             "estimate with study-clustered (CR1) standard errors and a normal-theory CI. "
             "Heterogeneity is described by Cochran's Q over all contrasts (which also assumes "
             "independence), the variance components and I².")
+    paragraphs += (bayes_text + freq_text if model == "bayes"
+                   else freq_text + bayes_text)
     method("Statistical analysis", *paragraphs)
 
     if "heterogeneity" in analyses:
@@ -1457,7 +1460,7 @@ def _apa_context(payload):
     if subgroup_keys & set(analyses) and (use_stored or domain_ok):
         refs.add("dl")
         method("Subgroup and sensitivity analyses",
-               "Subgroup, sensitivity and leave-one-out analyses are DerSimonian-Laird "
+               "Subgroup, sensitivity and leave-one-out analyses are DerSimonian–Laird "
                "random-effects models (DerSimonian & Laird, 1986) fitted to each subset. They "
                "treat contrasts as independent, so their intervals are narrower than those of "
                "the multilevel model; they are descriptive.")
@@ -1511,7 +1514,7 @@ def _apa_context(payload):
         sel_txt = (
             f"Of {counts.get('total', 0):,} records identified, {counts.get('duplicates', 0):,} "
             f"duplicates were removed, leaving {counts.get('screened', 0):,} reports. "
-            f"{counts.get('abstract_excluded', 0):,} reports were excluded on title and abstract "
+            f"Title and abstract screening excluded {counts.get('abstract_excluded', 0):,} reports "
             f"({db.get('abstract_excluded', 0):,} from database searches, "
             f"{oth.get('abstract_excluded', 0):,} from other methods). Of the "
             f"{counts.get('fulltext_assessed', 0):,} reports assessed at full text, "
@@ -1527,7 +1530,7 @@ def _apa_context(payload):
     desc_tables = _apa_descriptive_tables(descriptives, records, rows) \
         + _apa_moderator_descriptives(moderator_names, _pool_studies)
     characteristics = (
-        f"The analysis of '{spec_label}' ({excl_label}) comprised {size_txt}.")
+        f"The analysis of “{spec_label}” ({excl_label}) comprised {size_txt}.")
     if counts:
         characteristics += (
             " These are the studies with at least one poolable eligible contrast for this "
@@ -1545,11 +1548,12 @@ def _apa_context(payload):
 
     # ---------------- synthesis ----------------
     synth_tables, synth_paras = [], []
+    bayes_tables, bayes_paras = [], []
     if want_bayes:
         bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
                          mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
         if bp:
-            synth_tables.append({
+            bayes_tables.append({
                 "title": "Bayesian Random-Effects Estimate",
                 "columns": ["k", "Studies", "Estimate", "95% CrI", "τ",
                             "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
@@ -1560,7 +1564,7 @@ def _apa_context(payload):
                           "BF₀₁ (τ = 0)": _bf_text(bp.get("bf01_tau0"))}],
                 "note": f"Priors: μ ~ N(0, {mu_sd:g}²); τ ~ {tau_prior}({tau_sd:g}). "
                         "CrI = credible interval. Contrasts are treated as independent."})
-            synth_paras.append(
+            bayes_paras.append(
                 ("The posterior mean of " + ("Δd′" if layer == "sdt" else
                                              "the pooled standardised effect")
                  + f" was {_ap_num(bp['est'])}, 95% CrI {_ap_ci(bp['lo'], bp['hi'])}, with "
@@ -1573,7 +1577,8 @@ def _apa_context(payload):
             table = []
 
             def line(name, est, se, lo, hi, p):
-                table.append({"Model": name, "k": freq["k"], "Studies": freq["n_studies"],
+                table.append({"Model": name, "k": _n(freq["k"]),
+                              "Studies": _n(freq["n_studies"]),
                               "Estimate": _ap_num(est), "SE": _ap_num(se, 3),
                               "95% CI": _ap_ci(lo, hi), "p": _ap_p(p)})
 
@@ -1587,14 +1592,14 @@ def _apa_context(payload):
                 rve_p = math.nan
             line(f"RVE, correlated effects, CR2 (df = {_ap_num(rve_df, 1)})", dep.get("rve_est"),
                  dep.get("rve_se"), dep.get("rve_lo"), dep.get("rve_hi"), rve_p)
-            line("DerSimonian-Laird", dl["est"], dl["se"], dl["lo"], dl["hi"],
+            line("DerSimonian–Laird", dl["est"], dl["se"], dl["lo"], dl["hi"],
                  _z_p(dl["est"], dl["se"]))
-            line("Two-stage (study means, then DerSimonian-Laird)", two["est"], two["se"],
+            line("Two-stage (study means, then DerSimonian–Laird)", two["est"], two["se"],
                  two["lo"], two["hi"], _z_p(two["est"], two["se"]))
             line("Fixed effect, study-clustered (CR1)", cl["est"], cl["se"], cl["lo"], cl["hi"],
                  _z_p(cl["est"], cl["se"]))
             note = ("The multilevel model is the primary estimate. RVE = robust variance "
-                    f"estimation, clustered on {cluster_txt}. DerSimonian-Laird treats all "
+                    f"estimation, clustered on {cluster_txt}. DerSimonian–Laird treats all "
                     "contrasts as independent. SE = standard error; CI = confidence interval.")
             try:
                 if float(rve_df) < 4:
@@ -1618,7 +1623,7 @@ def _apa_context(payload):
                     f"{_p_text(_z_p(dep['three_est'], dep.get('three_se')))} (multilevel model; "
                     f"{size_txt}). The robust variance estimate was "
                     f"{_ap_num(dep.get('rve_est'))}, 95% CI "
-                    f"{_ap_ci(dep.get('rve_lo'), dep.get('rve_hi'))}, and the DerSimonian-Laird "
+                    f"{_ap_ci(dep.get('rve_lo'), dep.get('rve_hi'))}, and the DerSimonian–Laird "
                     f"estimate {_ap_num(dl['est'])}, 95% CI {_ap_ci(dl['lo'], dl['hi'])}.")
         if "heterogeneity" in analyses:
             var = freq["variance"]
@@ -1626,7 +1631,7 @@ def _apa_context(payload):
             df_q = len(rows) - 1
             if df_q > 0:
                 synth_paras.append(
-                    f"Heterogeneity was Q({df_q:,}) = {_ap_num(q)}, {_p_text(_chi2_sf(q, df_q))}, "
+                    f"Heterogeneity was Q({df_q:,}) = {q:,.2f}, {_p_text(_chi2_sf(q, df_q))}, "
                     f"with a total between-effect variance of τ² = "
                     f"{_ap_num(var['tau2_total'], 3)} and I² = "
                     f"{_ap_num(var['total_i2'], 1)}% (multilevel model).")
@@ -1655,6 +1660,11 @@ def _apa_context(payload):
                 f"{share['effect']}% lay between contrasts within one {unit}, "
                 f"{share['cluster']}% between {unit}s within a study and {share['study']}% "
                 f"between studies.")
+    if model == "bayes":
+        synth_tables[:0], synth_paras[:0] = bayes_tables, bayes_paras
+    else:
+        synth_tables += bayes_tables
+        synth_paras += bayes_paras
     # Bayes-appropriate small-study-effect analysis: the frequentist Egger/PET
     # battery is not a Bayesian procedure, so the report carries the Bayesian
     # analogue (meta-regression of the effect on its SE).
@@ -1686,7 +1696,7 @@ def _apa_context(payload):
 
     # ---------------- subgroups, sensitivity, moderators ----------------
     sub_tables, sub_paras = [], []
-    dl_note = ("DerSimonian-Laird random effects per subset; contrasts are treated as "
+    dl_note = ("DerSimonian–Laird random effects per subset; contrasts are treated as "
                "independent.")
 
     def stored(name):
@@ -1723,7 +1733,7 @@ def _apa_context(payload):
                 "title": "Pooled Effects by Intervention Type",
                 "columns": ["Intervention type", "k", "Studies", "Estimate", "95% CI"], "rows": t,
                 "note": dl_note + " An experiment with several intervention types counts under "
-                                  "each, so k adds up to more than the total."})
+                                  "each, so these counts add up to more than the total."})
     if "data_available" in analyses and use_stored:
         t = [dict({"Level": r.get("level_label"), "k": _n(r.get("k"))},
                   **dict(est_ci(r), p=_ap_p(r.get("p")) if r.get("p") not in (None, "") else ""))
@@ -1748,12 +1758,12 @@ def _apa_context(payload):
         if len({r.get("r_used") for r in with_r}) > 1:
             t = [dict({"r": _ap_bounded(r.get("r_used"), 1), "k": _n(r.get("k"))}, **est_ci(r))
                  for r in with_r]
-            sub_tables.append({"title": "Sensitivity to the Assumed Pretest-Posttest Correlation",
+            sub_tables.append({"title": "Sensitivity to the Assumed Pretest–Posttest Correlation",
                                "columns": ["r", "k", "Estimate", "95% CI"], "rows": t,
                                "note": dl_note + " Only derived differences in differences "
                                                  "depend on r."})
         else:
-            sub_paras.append("Sensitivity to the assumed pretest-posttest correlation is not "
+            sub_paras.append("Sensitivity to the assumed pretest–posttest correlation is not "
                              "reported: the stored tables hold only one value of r.")
     if "exclusions" in analyses and use_stored:
         # one stored row compares both settings
@@ -1766,7 +1776,7 @@ def _apa_context(payload):
                 "title": "Author Exclusions Applied Versus Ignored",
                 "columns": ["k (applied)", "Estimate (applied)", "k (ignored)",
                             "Estimate (ignored)", "Change"], "rows": t,
-                "note": "DerSimonian-Laird estimates. " + (
+                "note": "DerSimonian–Laird estimates. " + (
                     "The exclusion rules were re-applied to the participant data."
                     if layer == "sdt" else
                     "Ignoring exclusions recomputes an effect from the participant data where "
@@ -1823,7 +1833,7 @@ def _apa_context(payload):
                              if kind == "continuous" else
                              ("Posterior means with 95% credible intervals per level, from a "
                               "separate model for each level." if model == "bayes" else
-                              "DerSimonian-Laird estimates with 95% confidence intervals per "
+                              "DerSimonian–Laird estimates with 95% confidence intervals per "
                               "level; contrasts are treated as independent.")
                              + " These are descriptive and differ from the regression "
                                "coefficients.")})
@@ -1856,7 +1866,7 @@ def _apa_context(payload):
                           "Influential omissions": r["Influential studies"],
                           "Largest changes": r["Most extreme LOO"]} for r in loo_rows],
                 "note": "Each omission leaves out one contrast or one study and re-estimates "
-                        "the DerSimonian-Laird model. An omission is influential when the 95% "
+                        "the DerSimonian–Laird model. An omission is influential when the 95% "
                         "CI without it excludes the full estimate. Values in parentheses are "
                         "the change of the estimate."})
     if sub_tables or sub_paras:
@@ -1942,7 +1952,7 @@ def _bias_section(r):
                 f"{_ap_ci(r.get('pet_peese_lo'), r.get('pet_peese_hi'))}")
     text = [
         f"In Egger's regression the slope of the effect on its standard error was b = "
-        f"{_ap_num(r.get('egger_slope'))}, SE = {_ap_num(r.get('egger_slope_se'))}, "
+        f"{_ap_num(r.get('egger_slope'))}, SE = {_ap_num(r.get('egger_slope_se'), 3)}, "
         f"t({df:,}) = {_ap_num(r.get('egger_slope_t'))}, {_p_text(r.get('egger_slope_p'))}. The "
         f"PET intercept was {_ap_num(r.get('egger_intercept'))}, "
         f"{_p_text(r.get('egger_p'))}, so the {prefer} estimate applies: {adjusted}."]
@@ -1950,7 +1960,7 @@ def _bias_section(r):
         text.append(
             f"Trim-and-fill imputed k₀ = {k0:,} effects"
             + (f" {where} the pooled estimate" if k0 and where else "")
-            + f", giving an adjusted DerSimonian-Laird estimate of {_ap_num(r.get('tf_adj_est'))}, "
+            + f", giving an adjusted DerSimonian–Laird estimate of {_ap_num(r.get('tf_adj_est'))}, "
               f"95% CI {_ap_ci(r.get('tf_adj_lo'), r.get('tf_adj_hi'))}.")
     if r.get("pcurve_status") == "ok":
         text.append(
