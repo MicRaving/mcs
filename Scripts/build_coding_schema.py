@@ -341,6 +341,50 @@ def ensure_outcome_scope(payload):
                                options=[dict(o) for o in OUTCOME_SCOPE_FIELD["options"]]))
 
 
+# 2026-12-09 (owner): change effects are pooled on the raw-score scale.  Which SD
+# a coded effect divides by is a fact about the number, so the row states it.
+STANDARDISER_FIELDS = [
+    {"name": "effect_standardiser", "label": "Standardised by", "after": "effect_size_type_reported",
+     "type": "string|null", "base_type": "string", "editor": "select",
+     "options": [{"value": "raw_pre", "label": "Pretest SD"},
+                 {"value": "raw_post_pooled", "label": "Posttest or pooled SD"},
+                 {"value": "change_score", "label": "Change-score SD"},
+                 {"value": "model_residual", "label": "Residual SD after the pretest"},
+                 {"value": "unknown", "label": "The paper does not say"}],
+     "description": (
+         "Which standard deviation the coded effect (yi, d, g, t, F, r) divides by.\n"
+         "raw_pre - the pretest SD\n"
+         "raw_post_pooled - the posttest SD, or SDs pooled over timepoints or arms\n"
+         "change_score - the SD of change scores: paired or change-score t, "
+         "time x condition t or F of a repeated-measures or mixed model, d_z\n"
+         "model_residual - the residual SD of a model with the pretest as covariate "
+         "(ANCOVA, posttest regressed on condition and pretest)\n"
+         "unknown - the paper does not say\n"
+         "change_score and model_residual are converted to the raw-score scale. Leave "
+         "empty for odds ratios and effects computed from the arm descriptives.")},
+    {"name": "prepost_r", "label": "Pre-post correlation", "after": "delay_weeks",
+     "type": "number|null", "base_type": "number", "editor": "number",
+     "description": (
+         "The study's own correlation between pretest and posttest of this outcome, "
+         "from the paper or its data (-1 to 1). Empty = the project default is used.")},
+]
+
+
+def ensure_standardiser_fields(payload):
+    """Add ``effect_standardiser`` and ``prepost_r`` to the DV fields."""
+    fields = payload.get("dv_fields") or []
+    for new in STANDARDISER_FIELDS:
+        if any(f.get("name") == new["name"] for f in fields):
+            continue
+        at = next((i for i, f in enumerate(fields) if f.get("name") == new["after"]),
+                  len(fields) - 1)
+        field = {k: v for k, v in new.items() if k not in ("after", "options")}
+        field.update(group="Other", required=False, derived=False, module=None)
+        if "options" in new:
+            field["options"] = [dict(o) for o in new["options"]]
+        fields.insert(at + 1, field)
+
+
 def ensure_source_fields(payload):
     """Append the D8 ``source_location``/``source_quote`` DV fields when missing."""
     dv = payload.setdefault("dv_fields", [])
@@ -665,6 +709,7 @@ def apply_campaign_overrides(payload):
     ensure_source_fields(payload)
     ensure_fisher_z(payload)
     ensure_outcome_scope(payload)
+    ensure_standardiser_fields(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

@@ -26,7 +26,7 @@ ROWS = [
     row(),                                                                   # 1 core
     row(dv_name="sharing", dv_domain="sharing_intention", outcome_scope="core"),  # 2 core
     transfer(),                                                              # 3 transfer
-    transfer(dv_name="Confidence in own judgments"),                         # 4 transfer, metacog
+    transfer(dv_name="own judgments", dv_domain="confidence"),               # 4 transfer, metacog
     transfer(dv_name="intention (delayed)", posttest_type=2),                # 5 transfer, follow-up
     row(dv_name="screen time", dv_domain="other", outcome_scope="unrelated"),  # 6 neither
     transfer(dv_name="flagged eligible", eligible_primary=1),                # 7 transfer only
@@ -94,10 +94,33 @@ def test_a_refused_core_row_says_why(corpus):
     assert reasons[7].startswith("outcome_scope transfer")
 
 
-@pytest.mark.parametrize("scope, pooled", [("core", [1]), ("", [])])
-def test_a_belief_measure_named_certainty_is_core_only_when_coded_so(corpus, scope, pooled):
-    corpus([row(dv_name="Truth discernment with certainty", outcome_scope=scope)])
-    assert core() == pooled
+@pytest.mark.parametrize("name", ["Truth discernment with certainty",
+                                  "Confidence in the rumor", "Metacognition"])
+def test_the_name_never_decides_what_is_confidence(corpus, name):
+    corpus([row(dv_name=name)])
+    assert core() == [1]
+
+
+def test_a_blank_domain_is_not_read_from_the_name(corpus):
+    corpus([row(dv_name="decision_confidence", dv_domain=None)])
+    assert core() == [1]
+    assert AM.DR.resolve_domain("", "S", "decision_confidence") == "other"
+
+
+@pytest.mark.parametrize("scope", ["transfer", "unrelated"])
+def test_outcome_scope_keeps_a_row_out_of_core(corpus, scope):
+    corpus([row(dv_name="Confidence in own judgments", dv_domain="other", outcome_scope=scope)])
+    assert core() == []
+
+
+def test_the_gate_lists_unjudged_confidence_names_without_changing_them(corpus, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
+    import validate_transfer as V
+
+    folder = corpus([row(dv_name="Confidence in the rumor"), row(dv_name="accuracy"),
+                     row(dv_name="certainty", outcome_scope="core")])
+    assert V.check_names(folder) == [("Study (2020)", "Confidence in the rumor")]
+    assert core() == [1, 2, 3]
 
 
 def test_the_confidence_domain_stays_out_of_core_even_when_coded_core(corpus):

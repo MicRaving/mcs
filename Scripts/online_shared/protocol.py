@@ -184,6 +184,9 @@ _RESULTS_BLIND = re.compile(
     r"|(?:^|/)sb_|(?:^|/)mm_|settle",
     re.IGNORECASE,
 )
+# The screening recall check lists records the abstract screener excluded, with
+# the model's rank and score: hidden while the abstract stage is blinded.
+_RESULTS_SCREEN_BLIND = re.compile(r"(?:^|/)screening_recall_", re.IGNORECASE)
 
 # Rule 13b: the owner's compile inputs under ``Project/``.  ``master_records`` is
 # the decision-free record table the screening tab reads when the master
@@ -343,7 +346,10 @@ def classify(path: str) -> FileClass:
         # so it is as sensitive as the master workbook
         return FileClass("admin", blind_stages=("abstract", "fulltext"))
     if _DERIVED.match(p) is not None:
-        blind = ("coding",) if _RESULTS_BLIND.search(p[len("Results/"):]) else ()
+        name = p[len("Results/"):]
+        blind = ("coding",) if _RESULTS_BLIND.search(name) else ()
+        if _RESULTS_SCREEN_BLIND.search(name):
+            blind = ("abstract",)
         return FileClass("derived", blind_stages=blind)
 
     # 14 — Project/, non-JSON Screening/, everything else

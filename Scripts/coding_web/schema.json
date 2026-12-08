@@ -2014,6 +2014,20 @@
    "advanced": false
   },
   {
+   "name": "prepost_r",
+   "label": "Pre-post correlation",
+   "type": "number|null",
+   "base_type": "number",
+   "editor": "number",
+   "description": "The study's own correlation between pretest and posttest of this outcome, from the paper or its data (-1 to 1). Empty = the project default is used.",
+   "group": "Other",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "layer": "numbers",
+   "advanced": true
+  },
+  {
    "name": "n1i_pre",
    "label": "N before, group 1",
    "group": "Other",
@@ -2796,6 +2810,42 @@
     {
      "value": "other",
      "label": "Other (describe in Conversion Method)"
+    }
+   ],
+   "layer": "detail",
+   "advanced": false
+  },
+  {
+   "name": "effect_standardiser",
+   "label": "Standardised by",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "select",
+   "description": "Which standard deviation the coded effect (yi, d, g, t, F, r) divides by.\nraw_pre - the pretest SD\nraw_post_pooled - the posttest SD, or SDs pooled over timepoints or arms\nchange_score - the SD of change scores: paired or change-score t, time x condition t or F of a repeated-measures or mixed model, d_z\nmodel_residual - the residual SD of a model with the pretest as covariate (ANCOVA, posttest regressed on condition and pretest)\nunknown - the paper does not say\nchange_score and model_residual are converted to the raw-score scale. Leave empty for odds ratios and effects computed from the arm descriptives.",
+   "group": "Other",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "options": [
+    {
+     "value": "raw_pre",
+     "label": "Pretest SD"
+    },
+    {
+     "value": "raw_post_pooled",
+     "label": "Posttest or pooled SD"
+    },
+    {
+     "value": "change_score",
+     "label": "Change-score SD"
+    },
+    {
+     "value": "model_residual",
+     "label": "Residual SD after the pretest"
+    },
+    {
+     "value": "unknown",
+     "label": "The paper does not say"
     }
    ],
    "layer": "detail",

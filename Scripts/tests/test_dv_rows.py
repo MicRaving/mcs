@@ -73,7 +73,7 @@ def test_blank_post_fields_do_not_lose_the_pre_post_effect(AM):
     assert AM.did_effect(blank, 0.5)[:2] == pytest.approx(want)
     assert want[0] == pytest.approx(0.5)
     assert SC.meta_did(blank)["effect"] == pytest.approx(0.5)
-    assert SC.meta_did(blank)["var"] == pytest.approx(want[1])
+    assert SC.meta_did(blank, 0.5)["var"] == pytest.approx(want[1])
 
 
 def test_every_eligible_row_is_pooled_or_counted_with_a_reason(AM):

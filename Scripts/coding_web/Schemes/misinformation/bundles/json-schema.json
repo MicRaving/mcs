@@ -2412,7 +2412,7 @@
       "type": "string"
      },
      "title": "Domains",
-     "description": "Domains — The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
+     "description": "Domains — The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name — Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Confidence in one's own judgement and other metacognition is not a core outcome: code domain 'other', outcome_scope 'transfer' and eligible_primary 0. A belief or accuracy outcome that is only measured with certainty ('truth discernment with certainty') is a credibility outcome (outcome_scope 'core'). The retired label 'affect' is read as 'other'. The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
      "x-role": "dv_domain"
     },
     "score_types": {
@@ -2643,6 +2643,15 @@
      "title": "Delay (weeks)",
      "description": "Delay (weeks) — Numeric delay in weeks; null if only immediate effects are reported. — The numeric delay in weeks between the intervention and the measured outcome; null if only immediate effects are reported. Code only if posttest_type is not_equals 1.",
      "x-role": "delay_weeks"
+    },
+    "prepost_r": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "title": "Pre-post correlation",
+     "description": "Pre-post correlation — The study's own correlation between pretest and posttest of this outcome, from the paper or its data (-1 to 1). Empty = the project default is used. — The study's own pretest-posttest correlation for this outcome, from the paper or its data. Never an assumed or typical value.",
+     "x-role": "prepost_r"
     },
     "n1i_pre": {
      "type": [
@@ -3142,6 +3151,23 @@
      "title": "Reported effect size",
      "description": "Reported effect size — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nfisher_z - Fisher z of a correlation\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, fisher_z, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
      "x-role": "effect_type_reported"
+    },
+    "effect_standardiser": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "raw_pre",
+      "raw_post_pooled",
+      "change_score",
+      "model_residual",
+      "unknown",
+      null
+     ],
+     "title": "Standardised by",
+     "description": "Standardised by — Which standard deviation the coded effect (yi, d, g, t, F, r) divides by.\nraw_pre - the pretest SD\nraw_post_pooled - the posttest SD, or SDs pooled over timepoints or arms\nchange_score - the SD of change scores: paired or change-score t, time x condition t or F of a repeated-measures or mixed model, d_z\nmodel_residual - the residual SD of a model with the pretest as covariate (ANCOVA, posttest regressed on condition and pretest)\nunknown - the paper does not say\nchange_score and model_residual are converted to the raw-score scale. Leave empty for odds ratios and effects computed from the arm descriptives. — Which SD the coded effect divides by: raw_pre, raw_post_pooled, change_score (paired or change-score t, time x condition t or F, d_z), model_residual (ANCOVA or regression with the pretest as covariate), unknown. Decide from what the paper says it did, never from the size of the value. Empty for odds ratios and effects computed from the arm descriptives.",
+     "x-role": "effect_standardiser"
     },
     "effect_favors": {
      "type": [

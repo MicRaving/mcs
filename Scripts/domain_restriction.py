@@ -218,8 +218,9 @@ def _as_list(raw):
 def resolve_domain(raw, study_key="", dv_name=""):
     """Return one controlled dv_domain for a coded `DV_Metrics` record.
 
-    Confidence/certainty records return the non-outcome label `confidence` (never `other`),
-    so metaanalysis.py can drop them from every pooled model.
+    A record coded in the domain `confidence` keeps that non-outcome label (never
+    `other`), so metaanalysis.py can drop it from every pooled model.  The DV name
+    is never read for this: "truth discernment with certainty" is a belief outcome.
     """
     for v in _as_list(raw):
         v = OFF_VOCAB_MAP.get(v, v)
@@ -227,9 +228,6 @@ def resolve_domain(raw, study_key="", dv_name=""):
             return v
         if v in _RESOLVABLE_DOMAINS:
             return merge_domain(v)
-    # Confidence/certainty DVs stay a separate strand even when coded under an outcome domain.
-    if is_confidence_name(dv_name):
-        return "confidence"
     key = (str(study_key), str(dv_name))
     if key in BLANK_RESOLUTION:
         return merge_domain(BLANK_RESOLUTION[key])

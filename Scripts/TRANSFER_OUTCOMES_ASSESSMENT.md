@@ -29,6 +29,9 @@ their own pool, per question, broken down by outcome family.
 
 ## What the pipeline did before with confidence / metacognition
 
+*(Changed on 2026-12-09: pooling now goes by the domain and `outcome_scope` only,
+never by words in the name.)*
+
 Any row whose domain is `confidence`, or whose **name** contains "confidence",
 "certainty" or "metacog", is left out of every pool (reported effects and SDT).
 Today that is 168 eligible rows in 52 studies. The name match is too wide: at

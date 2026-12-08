@@ -51,7 +51,7 @@ SPECS = ["did_all", "did_cred", "post_all", "post_cred",
          "persistence_all", "persistence_cred",
          "didpost_all", "didpost_cred", "fupost_all", "fupost_cred"]
 EXCL = ["on", "off"]
-PRIMARY_R = 0.5
+PRIMARY_R = SC.CT.DEFAULT_PREPOST_R
 MIN_K_EGGER = 3
 MIN_K_TF = 4
 MIN_N_PCURVE = 10
@@ -84,7 +84,7 @@ def select_raw(specs, layer, spec, exclusions):
     d = specs[(specs["layer"] == layer) & (specs["spec"] == spec)
               & (specs["exclusions"] == exclusions)].copy()
     if layer == "meta" and "r_used" in d.columns:
-        d = d[d["r_used"].isna() | np.isclose(d["r_used"], PRIMARY_R)]
+        d = d[SPECS_API.primary_r_mask(d["r_used"])]
     if "fully_within" in d.columns and not SC.include_fully_within():
         fw = d["fully_within"].fillna(False)
         try:
@@ -277,22 +277,6 @@ def moderator_rows(specs, layer, spec, exclusions):
                      "se_model": res.get("se_b_model"),
                      "t_model": res.get("t_b_model"),
                      "p_model": res.get("p_b_model")})
-    return rows
-
-
-def r_sensitivity(specs):
-    rows = []
-    meta = specs[(specs["layer"] == "meta") & (specs["spec"].isin(["did_all", "did_cred"]))]
-    for (spec, excl, r), g in meta.groupby(["spec", "exclusions", "r_used"], dropna=False):
-        g = g[g["effect"].abs() <= QUALITY_ABS_MAX]
-        g = g[np.isfinite(g["effect"]) & np.isfinite(g["var"]) & (g["var"] > 0)]
-        if not len(g):
-            continue
-        rres = SC.dl_random(g["effect"], g["var"])
-        rows.append({"layer": "meta", "spec": spec, "exclusions": excl, "r_used": r,
-                     "k": rres["k"], "n_studies": g["study_key"].nunique(),
-                     "est": rres["est"], "se": rres["se"], "lo": rres["lo"],
-                     "hi": rres["hi"], "tau2": rres["tau2"], "i2": rres["i2"]})
     return rows
 
 
@@ -572,7 +556,7 @@ def main():
     loo = pd.DataFrame(loo)
     dom = pd.DataFrame(dom)
     mod = pd.DataFrame(mod)
-    rsens = pd.DataFrame(r_sensitivity(specs))
+    rsens = pd.DataFrame(AM.r_sensitivity_results())
     excl_tbl = pd.DataFrame(exclusions_rows(pooled))
     inv = pd.DataFrame(inventory_rows(specs, pooled))
     metric = pd.DataFrame(metric)
