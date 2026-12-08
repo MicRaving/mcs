@@ -161,6 +161,16 @@ def test_each_derived_file_follows_its_own_stage():
                         coding_blinded)
 
 
+def test_the_screening_recall_files_follow_the_abstract_stage():
+    for name in ("screening_recall_check.csv", "screening_recall_key.csv",
+                 "screening_recall_model.json", "screening_recall_estimate.json"):
+        fc = classify(f"Results/{name}")
+        assert fc.blind_stages == ("abstract",), name
+        assert not can_read(ANNA, fc, set(), BLINDED), name
+        assert can_read(OWNER, fc, set(), BLINDED), name
+        assert can_read(ANNA, fc, set(), VISIBLE), name
+
+
 def test_the_records_file_is_readable_while_the_master_and_base_are_not():
     """A blinded coder screens from ``Project/master_records.csv.gz``.
 
