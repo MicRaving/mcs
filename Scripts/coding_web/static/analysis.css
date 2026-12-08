@@ -377,3 +377,5 @@ body.view-analysis #an-full-top { display: inline-flex !important; }
 .an-modindicators h4 { margin: 0; font-size: 12px; color: var(--muted); }
 .an-modindicators .an-kpis { margin: 8px 0 4px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 table.an-table td.p-sig { color: var(--danger); font-weight: 700; }
+
+#an-transfer-card { padding: 4px 16px 12px; }

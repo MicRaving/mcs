@@ -437,6 +437,8 @@
     loadTransfer();
   }
 
+  const TRANSFER_QUESTION = { posttest: "Posttest", persistence: "Persistence", "pre->post": "Pre\u2192post" };
+
   // The transfer outcomes' own pool, as the last run wrote it.  It is shown
   // beside the main estimates and never changes them.
   async function loadTransfer() {
@@ -459,7 +461,8 @@
     else if (!data.rows.length) body = `<div class="an-empty">No result is coded as a transfer outcome yet.</div>`;
     else body = `<table class="an-table"><thead><tr><th>Question</th><th>Outcomes</th><th>k</th>` +
       `<th>Studies</th><th>Multilevel</th><th>DL</th><th>RVE</th></tr></thead><tbody>` +
-      data.rows.map((r) => `<tr><td>${esc(r.question)}</td><td>${esc(r.group)}</td>` +
+      data.rows.map((r) => `<tr><td>${esc(TRANSFER_QUESTION[r.question] || r.question)}</td>` +
+        `<td>${esc(String(r.group).replace(/_/g, " "))}</td>` +
         `<td class="num">${esc(count(r.dl_k))}</td><td class="num">${esc(count(r.n_studies))}</td>` +
         ["three", "dl", "rve"].map((p) => `<td class="num">${esc(estCI(r, p))}</td>`).join("") +
         `</tr>`).join("") + `</tbody></table>`;
