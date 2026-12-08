@@ -938,6 +938,13 @@ def conversion_text(dv):
 def source_is_standardised(src, reported_type="", conv_text=""):
     """True when the pooled effect behind ``src`` is standardised."""
     s = str(src or "").strip().lower()
+    # The follow-up and pre->post questions prefix the route; a coded d/g (or a
+    # converted statistic) is the same value there as at the posttest and must be
+    # judged the same.  ``reported_type`` says what the PAPER reported (a beta, an
+    # odds ratio), not what the coded d/g is.
+    for prefix in ("reported:followup:", "reported:prepost:"):
+        if s.startswith(prefix):
+            s = s[len(prefix):]
     if s in ("g", "d", "t->z", "r->z"):
         return True
     if s.endswith("->g") or any(tok in s for tok in ("t->z", "r->z", "means/sd")):
