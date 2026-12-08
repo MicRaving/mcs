@@ -14,6 +14,7 @@ the master ``Reproduction`` sheet can be a projection without losing report-only
 
 Run:  python Scripts/build_repro_dossier.py
       python Scripts/build_repro_dossier.py --only "Adamus,Arechar"
+      python Scripts/build_repro_dossier.py --keys-file keys.txt   # exact keys, one per line
 """
 import argparse
 import json
@@ -36,12 +37,20 @@ sys.path.insert(0, _HERE)
 import repro_dossier_lib as L  # noqa: E402
 
 
-def enumerate_keys(only=None):
+def read_keys_file(path):
+    """Exact study keys, one per line (UTF-8).  An empty file selects nothing."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return {line.strip() for line in fh if line.strip()}
+
+
+def enumerate_keys(only=None, keys=None):
     """dict key -> {'dataset_backed':bool,'report':path,'extraction':path}."""
     out = {}
     onlys = [s.strip().lower() for s in (only or "").split(",") if s.strip()]
 
     def _want(k):
+        if keys is not None:
+            return k in keys
         return (not onlys) or any(o in k.lower() for o in onlys)
 
     ds = L.DATASETS
@@ -97,8 +106,12 @@ def _load_report_maps():
     return md_status, audit
 
 
-def build(only=None, write=True):
-    keys = enumerate_keys(only)
+def build(only=None, write=True, keys=None):
+    selected = keys
+    keys = enumerate_keys(only, selected)
+    if selected is not None and not keys:
+        print("repro dossier: none of the selected studies exists; nothing written")
+        return None
     domains_df = _load_domains()
     woe = L.load_woe()
     prov = L.load_provenance()
@@ -156,10 +169,14 @@ def build(only=None, write=True):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", default=None, help="comma-separated key substrings")
+    pick = ap.add_mutually_exclusive_group()
+    pick.add_argument("--only", default=None, help="comma-separated key substrings")
+    pick.add_argument("--keys-file", default=None,
+                      help="only these studies: a file with one exact study key per line")
     ap.add_argument("--dry-run", action="store_true", help="do not write products")
     args = ap.parse_args(argv)
-    build(only=args.only, write=not args.dry_run)
+    build(only=args.only, write=not args.dry_run,
+          keys=read_keys_file(args.keys_file) if args.keys_file else None)
     return 0
 
 

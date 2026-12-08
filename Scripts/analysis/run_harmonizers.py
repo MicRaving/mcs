@@ -119,14 +119,22 @@ def read_csv(path):
 # ---------------------------------------------------------------------------
 # discovery / running
 # ---------------------------------------------------------------------------
-def discover_studies(only=None):
-    """Sorted (key, folder) for every Datasets/ subdirectory (honours --only)."""
+def read_keys_file(path):
+    """Exact study keys, one per line (UTF-8).  An empty file selects nothing."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return {line.strip() for line in fh if line.strip()}
+
+
+def discover_studies(only=None, keys=None):
+    """Sorted (key, folder) for every Datasets/ subdirectory (honours the filters)."""
     out = []
     for d in sorted(glob.glob(os.path.join(DS, "*"))):
         if not os.path.isdir(d):
             continue
         key = os.path.basename(d)
         if only and only.lower() not in key.lower():
+            continue
+        if keys is not None and key not in keys:
             continue
         out.append((key, d))
     return out
@@ -297,11 +305,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Run harmonizers and report the variable mapping.")
     ap.add_argument("--no-run", action="store_true",
                     help="report from existing sidecars without re-running the harmonizers")
-    ap.add_argument("--only", default=None, metavar="SUBSTR",
-                    help="only studies whose key contains SUBSTR (case-insensitive)")
+    pick = ap.add_mutually_exclusive_group()
+    pick.add_argument("--only", default=None, metavar="SUBSTR",
+                      help="only studies whose key contains SUBSTR (case-insensitive)")
+    pick.add_argument("--keys-file", default=None,
+                      help="only these studies: a file with one exact study key per line")
     args = ap.parse_args(argv)
 
-    studies = discover_studies(args.only)
+    keys = read_keys_file(args.keys_file) if args.keys_file else None
+    studies = discover_studies(args.only, keys)
     # Only folders that are part of the harmonization contract count as
     # candidates: those with a harmonizer.py and/or an existing sidecar.
     # (Datasets/temp, Datasets/_meta_analyses etc. are not harmonized studies.)

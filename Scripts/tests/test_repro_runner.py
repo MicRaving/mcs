@@ -22,10 +22,12 @@ from studio_state import S, configure, refresh_keys
 
 FAKE_REPRODUCERS = r'''
 import os, sys, time
-only = ""
+only, keys = "", None
 for a in sys.argv[1:]:
     if a.startswith("--only="):
         only = a.split("=", 1)[1]
+    if a.startswith("--keys-file="):               # "--keys-file"
+        keys = open(a.split("=", 1)[1], encoding="utf-8").read().split("\n")
 mode = open(os.path.join("Scripts", "mode.txt")).read().strip() if os.path.exists(os.path.join("Scripts", "mode.txt")) else "ok"
 out = os.path.join("Results", "reproduction_summary.xlsx")
 if mode == "sleep":
@@ -47,6 +49,8 @@ for k in ("Alpha (2020)", "Beta (2021)", "Gamma (2022)"):
     parts = [p.strip().lower() for p in only.split(",") if p.strip()]
     if parts and not any(p in k.lower() for p in parts):
         continue
+    if keys is not None and k not in keys:
+        continue
     ws.append([k, "new"])
     dom.append([k, "new-domain"])
 wb.save(out)
@@ -55,12 +59,14 @@ print("wrote", out, flush=True)
 
 FAKE_DOSSIER = r'''
 import os, sys
-only = ""
+only, keys = "", None
 for a in sys.argv[1:]:
     if a.startswith("--only="):
         only = a.split("=", 1)[1]
+    if a.startswith("--keys-file="):               # "--keys-file"
+        keys = open(a.split("=", 1)[1], encoding="utf-8").read().split("\n")
 rows = [k for k in ("Alpha (2020)", "Beta (2021)", "Gamma (2022)")
-        if not only or only.lower() in k.lower()]
+        if (not only or only.lower() in k.lower()) and (keys is None or k in keys)]
 with open(os.path.join("Results", "repro_dossier_index.csv"), "w", encoding="utf-8-sig") as fh:
     fh.write("study_key,reproduced_status\n")
     for k in rows:

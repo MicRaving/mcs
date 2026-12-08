@@ -200,7 +200,13 @@ def persist_study_artifacts(key, fact=None):
     return report
 
 
-def enumerate_scripts(only=None, kind=None):
+def read_keys_file(path):
+    """Exact study keys, one per line (UTF-8).  An empty file selects nothing."""
+    with open(path, encoding="utf-8-sig") as fh:
+        return {line.strip() for line in fh if line.strip()}
+
+
+def enumerate_scripts(only=None, kind=None, keys=None):
     """[(key, script_path, kind)] for every Datasets/<Key>/<Key> - reproduction.py."""
     out = []
     if not os.path.isdir(DS):
@@ -214,6 +220,8 @@ def enumerate_scripts(only=None, kind=None):
         if not os.path.isfile(script):
             continue
         if onlys and not any(o in name.lower() for o in onlys):
+            continue
+        if keys is not None and name not in keys:
             continue
         with open(script, encoding="utf-8", errors="replace") as f:
             head = f.read(4000)
@@ -539,7 +547,9 @@ def parse_wrapper(out):
                     cur["note"] = line.split(":", 1)[1].strip()
                 continue
             s = line.strip()
-            if not s or s.startswith("summary:") or s.startswith("REPRODUCED (within"):
+            if s == "summary:":
+                break               # the lists below repeat the table's rows
+            if not s:
                 continue
             if " | " in line:
                 left, verdict = line.rsplit(" | ", 1)
@@ -553,16 +563,23 @@ def parse_wrapper(out):
                 cur = {"domain": dom, "coded_effect": coded, "recalc_twin": twin,
                        "verdict": verdict, "contrast": "", "note": ""}
                 f["contrasts"].append(cur)
-    for line in rv.splitlines():
-        s = line.strip()
-        for label in ("REPRODUCED (within ~2%, same-scale):",
-                      "reproduced in direction (scale-mismatched coded metric):",
-                      "NOT REPRODUCED", "NOT COMPARABLE (unsigned coded metric, "
-                      "no sign to compare):", "NOT CHECKABLE"):
-            if s.startswith(label):
-                rest = s[len(label):].strip()
-                f["summary"][label] = [x.strip() for x in rest.split(",") if x.strip()] \
-                    if rest and rest.lower() != "none" else []
+    # One list per verdict, from the table (one row per contrast).  The report's
+    # "summary:" lines join "domain: name" with commas, and outcome names contain
+    # commas, so splitting them over-counted.
+    if mm:
+        labels = ("REPRODUCED (within ~2%, same-scale):",
+                  "reproduced in direction (scale-mismatched coded metric):",
+                  "NOT REPRODUCED",
+                  "NOT COMPARABLE (unsigned coded metric, no sign to compare):",
+                  "NOT CHECKABLE")
+        f["summary"] = {label: [] for label in labels}
+        for c in f["contrasts"]:
+            v = c["verdict"]
+            label = (labels[0] if v == "REPRODUCED" else
+                     labels[1] if v == "reproduced in direction" else
+                     labels[2] if v.startswith("NOT REPRODUCED") else
+                     labels[3] if v == "NOT COMPARABLE" else labels[4])
+            f["summary"][label].append(f"{c['domain']}: {c['contrast']}")
     return f
 
 
@@ -956,8 +973,11 @@ def _crash_evidence(err, rc):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", default=None, help="only studies whose key contains this "
-                                                 "substring (case-insensitive)")
+    pick = ap.add_mutually_exclusive_group()
+    pick.add_argument("--only", default=None, help="only studies whose key contains this "
+                                                   "substring (case-insensitive)")
+    pick.add_argument("--keys-file", default=None,
+                      help="only these studies: a file with one exact study key per line")
     ap.add_argument("--no-run", action="store_true", help="aggregate from existing logs "
                                                           "in temp/reproduce_logs/")
     ap.add_argument("--timeout", type=int, default=900, help="per-script timeout (s)")
@@ -968,9 +988,15 @@ def main():
                     help="run only wrapper (repro_lib thin) or only bespoke scripts")
     args = ap.parse_args()
 
-    scripts = enumerate_scripts(args.only, args.kind)
+    keys = read_keys_file(args.keys_file) if args.keys_file else None
+    scripts = enumerate_scripts(args.only, args.kind, keys)
+    if keys is not None and not scripts:
+        print("run_reproducers: none of the selected studies has a reproduction script; "
+              "nothing written")
+        return 0
     print(f"run_reproducers: {len(scripts)} reproduction script(s)"
-          + (f" (filter: '{args.only}')" if args.only else ""))
+          + (f" (filter: '{args.only}')" if args.only else "")
+          + (f" (exact selection of {len(keys)})" if keys is not None else ""))
 
     persist_reports = []
     facts = []
@@ -1071,7 +1097,8 @@ def main():
 
     json.dump({"reproduction": rep_rows, "domains": dom_rows,
                "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
-               "no_run": args.no_run, "only": args.only},
+               "no_run": args.no_run, "only": args.only,
+               "keys": sorted(keys) if keys is not None else None},
               open(os.path.join(TMP, "reproduce_aggregate.json"), "w", encoding="utf-8"),
               indent=1, ensure_ascii=False)
     print("wrote temp/reproduce_aggregate.json")
