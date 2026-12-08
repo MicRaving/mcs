@@ -203,7 +203,7 @@ def test_pooled_rows_name_the_estimators_and_carry_their_numbers(project):
     assert names[1] == f"RVE, correlated effects, CR2 (df = {dep['rve_df']:.1f})"
     assert table["rows"][0]["Estimate"] == f"{dep['three_est']:.2f}"
     assert table["rows"][0]["SE"] == f"{dep['three_se']:.3f}"
-    assert "experiment \u00d7 control-arm units (G = 6)" in table["note"]
+    assert "clustered on studies (G = 4)" in table["note"]
     synthesis = " ".join(_section(ctx, "Synthesis of effects")["paragraphs"])
     q = SC.dl_random(y, v)["q"]
     assert f"Q({len(rows) - 1}) = {q:.2f}" in synthesis
