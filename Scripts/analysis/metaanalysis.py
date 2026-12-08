@@ -280,7 +280,8 @@ def main():
                     "reported": dv.get("effect_size_type_reported"),
                     "missing_reason": dv.get("missing_metrics_reason"),
                     "study_excluded": excl,
-                    "fully_within": fw,
+                    # a single within-person change without a control follows the same switch
+                    "fully_within": fw or CT.is_uncontrolled_within(dv),
                     "fulltext_excluded": ft_excl}
                 if _iid:
                     row["Intervention_ID"] = _iid

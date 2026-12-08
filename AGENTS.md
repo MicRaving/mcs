@@ -593,7 +593,10 @@ python Scripts/validate_scheme.py                  # scheme structure, roles, co
 python Scripts/check_scheme_module.py              # the scheme library's own invariants
 ```
 
-Fully-within (single-arm, no-control) experiments are **excluded from every pooled
+Fully-within (single-arm, no-control) experiments - and single rows that are a
+within-person change with no control contrast (`contrast_type` 4 against the pretest),
+whatever other arms the experiment has - are **excluded from every pooled
 product by default** and included only on opt-in (`INCLUDE_FULLY_WITHIN=1` /
-`--include-fully-within`); the switch moves the DiD (pre→post) pool only. Enforced by
+`--include-fully-within`); the switch moves the DiD (pre→post) pool, plus the follow-up pool for such single rows
+measured at follow-up. Enforced by
 `Scripts/validate_fully_within.py`.

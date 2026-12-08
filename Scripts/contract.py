@@ -84,6 +84,28 @@ def is_fully_within(record):
     return all(str(dv.get("contrast_type")).strip() == "4" for dv in eligible)
 
 
+# a contrast side that is the same people before the intervention ("Pre fact-check",
+# "Baseline (pre-intervention)", "own pretest"); not "Pre-bunking", and not a
+# within-subject control condition such as "Test-only baseline"
+_PRE_SIDE = re.compile(
+    r"(?<![a-z])(?:pre(?![a-z-])|pre[\s_-]?(?:intervention|test|correction|fact|treatment|exposure))"
+    r"|^\s*before(?![a-z])", re.I)
+
+
+def is_uncontrolled_within(dv):
+    """True when one row is a within-person change with no control contrast.
+
+    ``contrast_type`` 4 (within-person) and one side of the contrast is the
+    measurement before the intervention.  The experiment may have other,
+    between-subject arms (so :func:`is_fully_within` does not catch it); such a
+    row follows the same switch.  A within-subject comparison with a control
+    condition is not affected.
+    """
+    if str(dv.get("contrast_type")).strip() not in ("4", "4.0"):
+        return False
+    return any(_PRE_SIDE.search(str(dv.get(k) or "")) for k in ("group1_label", "group2_label"))
+
+
 def write_fully_within_marker(path):
     """Record the include/exclude state beside a spec table (cache correctness)."""
     try:

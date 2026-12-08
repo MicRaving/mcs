@@ -726,6 +726,11 @@ def load_contrasts(verbose=True, force=False):
                 if not isinstance(dv, dict) or dv.get("eligible_primary") != 1:
                     continue
                 dv = SC.with_arm_context(dv, eff)
+                uncontrolled = CT.is_uncontrolled_within(dv)
+                if uncontrolled and not SC.include_fully_within():
+                    _refuse("within-person change without a control contrast (fully-within switch)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
+                    continue
                 # W7-STRUCT omnibus guard: never pool a multi-df omnibus (or a
                 # contrast_type==11 model term) as an intervention-vs-control effect.
                 if SC.is_omnibus_eligible(dv):
@@ -844,6 +849,7 @@ def load_contrasts(verbose=True, force=False):
                     "cluster_id": SC.contrast_cluster_id(key, o.get("Study_ID"), dv),
                     "oriented": bool(pol_known),
                     "contrast_type": dv.get("contrast_type"),
+                    "uncontrolled_within": uncontrolled,
                     "comparison": dv.get("comparison_label"),
                     "group1_label": dv.get("group1_label"), "group2_label": dv.get("group2_label"),
                     "timepoint_1": dv.get("timepoint_1"), "timepoint_2": dv.get("timepoint_2"),
@@ -1377,6 +1383,7 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         # schema, and ``ensure_specs`` can detect a pre-unification file.
         "r_used": df[src_col].map(_r_of) if spec.startswith("did") else np.nan,
         "spans_pre_post": df["spans_pre_post"],
+        "uncontrolled_within": df.get("uncontrolled_within", pd.Series(False, index=df.index)),
         "data_available": df["study_key"].map(study_has_data).astype(int),
         "restricted": df["dv_domain"].isin(DR.SUSCEPTIBILITY_DOMAINS),
         "exclusions_embedded": (~df[src_col].astype(str).str.contains("no-exclusions|harm:")).astype(int),
@@ -1461,7 +1468,8 @@ def write_meta_spec_table(out=None, coded=None):
         # under the default switch, but the specs are sometimes rebuilt under
         # opt-in; the column makes the filter robust to that).
         tidy["fully_within"] = False
-        tidy.loc[fw_did, "fully_within"] = True
+        tidy.loc[fw_did | tidy["uncontrolled_within"].fillna(False).astype(bool),
+                 "fully_within"] = True
         tidy = SC.derive_specs(tidy, "meta")
     comp = (pd.concat(components_all, ignore_index=True) if components_all
             else pd.DataFrame())

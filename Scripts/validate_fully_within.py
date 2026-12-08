@@ -310,10 +310,16 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
             m = m & (pd.to_numeric(d["r_used"], errors="coerce").round(3) == r)
         return int(m.sum())
 
-    for spec in ("post_all", "persistence_all"):
-        check(spec_n(d1, spec) == spec_n(d0, spec),
-              f"meta specs: {spec} unchanged by the switch "
-              f"({spec_n(d0, spec)} -> {spec_n(d1, spec)})")
+    check(spec_n(d1, "post_all") == spec_n(d0, "post_all"),
+          f"meta specs: post_all unchanged by the switch "
+          f"({spec_n(d0, 'post_all')} -> {spec_n(d1, 'post_all')})")
+    # follow-up grows only by single within-person changes without a control
+    flag = d1.get("uncontrolled_within", pd.Series(False, index=d1.index)).fillna(False).astype(bool)
+    extra = int((flag & (d1["spec"] == "persistence_all")).sum())
+    grown = spec_n(d1, "persistence_all") - spec_n(d0, "persistence_all")
+    check(0 <= grown <= extra,
+          f"meta specs: persistence_all changes only by uncontrolled within-person rows "
+          f"({spec_n(d0, 'persistence_all')} -> {spec_n(d1, 'persistence_all')}, {extra} such rows)")
     check(spec_n(d1, "did_all", 0.5) > spec_n(d0, "did_all", 0.5),
           f"meta specs: did_all grows ({spec_n(d0, 'did_all', 0.5)} -> {spec_n(d1, 'did_all', 0.5)})")
     fw_did = d1[fw_pair_mask(d1, fw_records) & (d1["spec"] == "did_all")]
