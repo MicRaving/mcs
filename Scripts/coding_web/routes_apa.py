@@ -1361,15 +1361,18 @@ def _apa_context(payload):
             "with public datasets, not from reported statistics. Outcomes were rescaled to "
             "0–1 and oriented so that higher values are more desirable.")
     else:
-        refs.add("hedges")
+        if not spec.startswith("did"):
+            refs.add("hedges")
         extraction = (
             "Each study was coded for sample, design, intervention type, control type and "
             "outcomes. Only contrasts of a misinformation intervention with a control that "
             "received no misinformation intervention were eligible. Effects are standardised "
             "intervention-minus-control differences, oriented so that positive values are more "
-            "desirable: a reported standardised effect was used where available, and otherwise "
-            "it was derived from test statistics or cell means and standard deviations "
-            "(Hedges' g; Hedges, 1981). Where an outcome was reported for true and for false "
+            "desirable" + ("." if spec.startswith("did") else
+                           ": a reported standardised effect was used where available, and "
+                           "otherwise it was derived from test statistics or cell means and "
+                           "standard deviations (Hedges' g; Hedges, 1981).") + " "
+            "Where an outcome was reported for true and for false "
             "items separately and combined, the combined index was pooled (built from the two "
             "separate effects where possible), never together with its own components.")
         n_z = sum(1 for r in rows if r.get("metric") == "z")
