@@ -86,6 +86,7 @@
     origin: new Map(),                // field object -> its saved name
     stash: new WeakMap(),             // field -> choices set aside by a type change
     named: new WeakSet(),             // new fields whose name was typed by hand
+    placed: new WeakMap(),            // field -> its result-row placement before it left
     loaded: false, loading: null, stale: false, loadedRoot: "",
     source: null, roles: { study: [], metric: [] }, usage: null,
     tab: "fields",
@@ -365,7 +366,7 @@
 
   /* A new stored name: every reference inside the scheme follows.  A saved
      field is only renamed while no coding holds an answer for it (see
-     renameBlock), so no old spelling has to be remembered. */
+     lockedBy), so no old spelling has to be remembered. */
   function renameField(f, name) {
     const old = f.name;
     if (old) {
@@ -426,7 +427,13 @@
     f.scope = scope;
     f.module = scope === "module" ? group : null;
     f.group = group;
-    if (scope !== "metric") { f.layer = null; f.advanced = false; }
+    if (scope !== "metric") {
+      if (from === state.draft.metrics.fields) state.placed.set(f, { layer: f.layer, advanced: f.advanced });
+      f.layer = null;
+      f.advanced = false;
+    } else if (state.placed.has(f)) {
+      Object.assign(f, state.placed.get(f));
+    }
     if (scope === "study") state.draft.fields.push(f);
     else if (scope === "metric") state.draft.metrics.fields.push(f);
     else (state.draft.modules[group].fields || (state.draft.modules[group].fields = [])).push(f);
@@ -1351,7 +1358,8 @@
     const code = el("code", "sc-code", f.name || "(from the question)");
     code.id = "sc-name";
     name.appendChild(code);
-    const why = renameBlock(f);
+    const locked = lockedBy(f);
+    const why = locked && `The stored name cannot change ${locked} To change what coders see, edit “Question shown to coders”.`;
     if (!why) {
       const rename = el("button", "btn", "Rename…");
       rename.type = "button";
@@ -1395,12 +1403,25 @@
     const modules = Object.entries(state.draft.modules);
     const kinds = [["study", "Study field"], ["metric", "Result-row field"]].concat(modules.length ? [["module", "Module field"]] : []);
     const place = el("div", "sc-line");
-    place.appendChild(select(kinds.map(([value, label]) => ({ value, label })), scope, (v) => {
+    const kindSelect = select(kinds.map(([value, label]) => ({ value, label })), scope, async (v) => {
+      if (state.origin.has(f) && levelOf(v) !== levelOf(scope) && levelOf(v) !== savedLevel(f)) {
+        // someone may have coded the field since the tab was opened
+        await fetchUsage();
+        if (lockedBy(f)) {
+          renderEditor();
+          renderSide();
+          return;
+        }
+      }
       const group = v === "study" ? (state.draft.groups[0] || {}).name || "Study" : v === "metric" ? metricsGroup() : modules[0][0];
       moveToScope(f, v, group);
       changed();
       render();
-    }, "Kind of field"));
+    }, "Kind of field");
+    if (locked) {
+      Array.from(kindSelect.options).forEach((o) => { o.disabled = levelOf(o.value) !== savedLevel(f); });
+    }
+    place.appendChild(kindSelect);
     if (scope !== "metric") {
       const groups = scope === "study"
         ? state.draft.groups.map((g) => ({ value: g.name, label: g.label || g.name }))
@@ -1411,7 +1432,10 @@
         render();
       }, "Section"));
     }
-    det.appendChild(block("Where it belongs", place));
+    const stays = locked && el("div", "sc-note", savedLevel(f) === "row"
+      ? `It stays a result-row field ${locked}`
+      : `It cannot become a result-row field ${locked}`);
+    det.appendChild(block("Where it belongs", place, stays));
 
     const order = el("div", "sc-line");
     const move = (delta) => {
@@ -1469,27 +1493,35 @@
       + `(${plural(u.coder_files, "file")}) hold an answer.`;
   }
 
-  /* Why the stored name cannot change, or "" when it can: the codings are not
-     rewritten, so a name that holds answers has to stay. */
-  function renameBlock(f) {
+  /* Codings are not rewritten, so a field that holds answers keeps its stored
+     name and its level (experiment record or result row).  Returns "" when
+     both may change, else the end of the sentence saying why not. */
+  function lockedBy(f) {
     if (!state.origin.has(f)) return "";
     const u = usageOf(f);
-    if (!u) return state.usage ? "The stored name cannot change: its answers could not be counted." : "Counting the answers…";
-    if (u.renamable) return "";
-    const label = "To change what coders see, edit “Question shown to coders”.";
+    if (!u) return state.usage ? "until its answers can be counted." : "until its answers are counted.";
+    if (!u.locked) return "";
+    const unread = state.usage.totals.unread;
     if (!u.n && !u.coder_n) {
-      return `The stored name cannot change: ${plural(state.usage.totals.unread, "coding file")} cannot be read or `
-        + `${state.usage.totals.unread === 1 ? "is" : "are"} not on this computer, so the answers cannot be counted. ${label}`;
+      return `until every coding file can be counted: ${plural(unread, "file")} cannot be read or `
+        + `${unread === 1 ? "is" : "are"} not on this computer.`;
     }
-    return `The stored name cannot change while answers use it: ${plural(u.n, unitWord(u))} in the corpus, `
-      + `${plural(u.coder_n, unitWord(u))} in coder files. ${label}`;
+    return `while answers use it: ${plural(u.n, unitWord(u))} in the corpus, `
+      + `${plural(u.coder_n, unitWord(u))} in coder files.`;
   }
+
+  /* study and module fields are stored on the experiment, the others per row */
+  const levelOf = (scope) => (scope === "metric" ? "row" : "record");
+  const savedLevel = (f) => {
+    const name = state.origin.get(f);
+    return levelOf((state.base.metrics.fields || []).some((x) => x.name === name) ? "metric" : "study");
+  };
 
   async function renameSheet(f) {
     if (state.origin.has(f)) {
       // someone may have coded the field since the tab was opened
       await fetchUsage();
-      if (renameBlock(f)) {
+      if (lockedBy(f)) {
         renderEditor();
         renderSide();
         return;

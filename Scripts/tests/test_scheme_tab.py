@@ -149,7 +149,7 @@ def test_a_stored_name_with_answers_cannot_be_renamed(client, folder, name, reco
     http, root, scheme_dir = client
     _write(root / folder / name, [record])
     before = (scheme_dir / "scheme.json").read_text(encoding="utf-8")
-    assert http.get("/api/scheme/usage").get_json()["fields"]["Setting"]["renamable"] is False
+    assert http.get("/api/scheme/usage").get_json()["fields"]["Setting"]["locked"] is True
     answer = _renamed(http, "Setting", "Place")
     assert answer.status_code == 409 and answer.get_json()["stranded"] == ["Setting"]
     assert (scheme_dir / "scheme.json").read_text(encoding="utf-8") == before
@@ -161,8 +161,8 @@ def test_a_stored_name_without_answers_can_be_renamed(client):
     _write(root / "Codings" / "A (2020) - XY.json",
            [{"Setting": None, "Cues": ["a"], "DV_Metrics": [{"yi": 1}]}])
     fields = http.get("/api/scheme/usage").get_json()["fields"]
-    assert fields["Setting"]["renamable"] is True
-    assert fields["Cues"]["renamable"] is False and fields["yi"]["renamable"] is False
+    assert fields["Setting"]["locked"] is False
+    assert fields["Cues"]["locked"] is True and fields["yi"]["locked"] is True
     assert _renamed(http, "Setting", "Place").status_code == 200
     saved = http.get("/api/scheme").get_json()
     assert saved["fields"][0]["name"] == "Place"
@@ -174,8 +174,78 @@ def test_a_coding_file_that_cannot_be_read_blocks_renaming(client):
     (root / "Codings" / "A (2020) - XY.json").write_text("[{", encoding="utf-8")
     data = http.get("/api/scheme/usage").get_json()
     assert data["totals"]["unread"] == 1
-    assert data["fields"]["Setting"]["renamable"] is False
+    assert data["fields"]["Setting"]["locked"] is True
     assert _renamed(http, "Setting", "Place").status_code == 409
+
+
+def _moved(draft, name, to):
+    """Move one field of a draft, as "Where it belongs" does."""
+    buckets = {"study": draft["fields"], "row": draft["metrics"]["fields"],
+               "module": draft["modules"]["m"]["fields"]}
+    for bucket in buckets.values():
+        for field in list(bucket):
+            if field["name"] == name:
+                bucket.remove(field)
+                field["scope"] = {"row": "metric"}.get(to, to)
+                field["module"] = "m" if to == "module" else None
+                field["group"] = {"study": "Study", "row": "DV_Metrics", "module": "m"}[to]
+                buckets[to].append(field)
+                return draft
+    raise AssertionError(name)
+
+
+# every coding file below answers the field being moved
+ANSWERS = [{"Setting": 1, "Module_Only_Field": "x", "DV_Metrics": [{"yi": 0.5}]}]
+
+
+@pytest.mark.parametrize("name, to", [
+    ("Setting", "row"), ("Module_Only_Field", "row"), ("yi", "study"), ("yi", "module")])
+def test_a_used_field_cannot_change_level(client, name, to):
+    http, root, scheme_dir = client
+    _write(root / "Codings" / "A (2020) - XY.json", ANSWERS)
+    before = (scheme_dir / "scheme.json").read_text(encoding="utf-8")
+    answer = http.put("/api/scheme", json=_moved(http.get("/api/scheme").get_json(), name, to))
+    assert answer.status_code == 409 and answer.get_json()["stranded"] == [name]
+    assert (scheme_dir / "scheme.json").read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("name, to", [("Setting", "module"), ("Module_Only_Field", "study")])
+def test_a_used_field_may_move_within_the_experiment(client, name, to):
+    http, root, _ = client
+    _write(root / "Extraction" / "A (2020).json", ANSWERS)
+    assert http.put("/api/scheme", json=_moved(http.get("/api/scheme").get_json(), name, to)).status_code == 200
+    assert http.get("/api/scheme/usage").get_json()["fields"][name]["n"] == 1
+
+
+@pytest.mark.parametrize("layer", ["outcome", "contrast", "numbers", "detail", None])
+def test_a_used_row_field_may_change_its_place_in_the_row(client, layer):
+    http, root, _ = client
+    _write(root / "Extraction" / "A (2020).json", ANSWERS)
+    draft = http.get("/api/scheme").get_json()
+    draft["metrics"]["fields"][0]["layer"] = layer
+    assert http.put("/api/scheme", json=draft).status_code == 200
+
+
+def test_an_unused_field_may_change_level_and_unreadable_files_block_it(client):
+    http, root, _ = client
+    draft = http.get("/api/scheme").get_json()
+    broken = root / "Codings" / "A (2020) - XY.json"
+    broken.write_text("[{", encoding="utf-8")
+    assert http.put("/api/scheme", json=_moved(draft, "Setting", "row")).status_code == 409
+    broken.unlink()
+    assert http.put("/api/scheme", json=draft).status_code == 200
+
+
+def test_restoring_a_version_does_not_move_a_used_field(client):
+    http, root, scheme_dir = client
+    draft = http.get("/api/scheme").get_json()
+    assert http.put("/api/scheme", json=_moved(draft, "Setting", "row")).status_code == 200
+    version = http.get("/api/scheme/history").get_json()["versions"][0]["name"]
+    _write(root / "Codings" / "A (2020) - XY.json", [{"DV_Metrics": [{"Setting": 1}]}])
+    before = (scheme_dir / "scheme.json").read_text(encoding="utf-8")
+    answer = http.post(f"/api/scheme/history/{version}/restore")
+    assert answer.status_code == 409 and answer.get_json()["stranded"] == ["Setting"]
+    assert (scheme_dir / "scheme.json").read_text(encoding="utf-8") == before
 
 
 @pytest.mark.parametrize("op, value, words", [

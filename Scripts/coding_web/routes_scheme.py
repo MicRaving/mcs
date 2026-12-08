@@ -223,10 +223,9 @@ def api_put_scheme():
     except Exception as exc:  # noqa: BLE001
         return _fail(f"the scheme could not be read: {exc}", 400)
     with project_context.WRITE_LOCK:
-        stuck = _stranded(request.args.getlist("renamed"))
+        stuck = _stranded(normalised, request.args.getlist("renamed"))
         if stuck:
-            return _fail("answers use the stored name of " + ", ".join(stuck)
-                         + ", so it cannot be renamed", 409, stranded=stuck)
+            return _refuse_stranding(stuck)
         normalised = _keep_floats(normalised, _scheme())
         failure = _save(normalised)
     if failure:
@@ -982,8 +981,9 @@ def _not_downloaded():
 
 def _usage():
     """The usage of the stored scheme's fields, counted again when a coding
-    file changed.  A field is ``renamable`` only when no coding holds an answer
-    under its stored name and every coding file could be counted."""
+    file changed.  A field is ``locked`` - its stored name and its level stay -
+    when a coding holds an answer under it, or when not every coding file
+    could be counted."""
     scheme = _scheme()
     extraction = _json_files(S.EXTRACTION or "")
     coders = _json_files(S.CODINGS or "")
@@ -995,17 +995,39 @@ def _usage():
         _USAGE.update(stamp=stamp, payload=payload)
     counted = _USAGE["payload"]
     unread = counted["totals"]["unread"] + _not_downloaded()
-    fields = {name: dict(entry, renamable=not (entry["n"] or entry["coder_n"] or unread))
+    fields = {name: dict(entry, locked=bool(entry["n"] or entry["coder_n"] or unread))
               for name, entry in counted["fields"].items()}
     return {"fields": fields, "totals": dict(counted["totals"], unread=unread)}
 
 
-def _stranded(names):
-    """Those of the stored names that may not be renamed."""
+def _levels(scheme):
+    """``{field name: where its answers are stored}``: on the experiment record
+    (study and module fields) or on a result row."""
+    levels = {f["name"]: "record" for f in scheme.get("fields") or []}
+    for mod in (scheme.get("modules") or {}).values():
+        levels.update({f["name"]: "record" for f in mod.get("fields") or []})
+    rows = (scheme.get("metrics") or {}).get("fields") or []
+    levels.update({f["name"]: "row" for f in rows})
+    return levels
+
+
+def _stranded(scheme, renamed=()):
+    """The locked fields that writing ``scheme`` would cut off from their
+    answers: the renamed ones, and those that change level."""
+    after = _levels(scheme)
+    moved = {n for n, level in _levels(_scheme()).items()
+             if after.get(n, level) != level}
+    names = moved.union(renamed)
     if not names:
         return []
     fields = _usage()["fields"]
-    return [n for n in names if n in fields and not fields[n]["renamable"]]
+    return sorted(n for n in names if n in fields and fields[n]["locked"])
+
+
+def _refuse_stranding(stuck):
+    return _fail("answers use " + ", ".join(stuck) + ", so the stored name and "
+                 "the level (study or result row) cannot change", 409,
+                 stranded=stuck)
 
 
 @bp.get("/api/scheme/usage")
@@ -1134,6 +1156,9 @@ def api_scheme_history_restore(name):
         if kind == "scheme":
             doc = scheme_lib.normalise_scheme(doc)
             doc["id"] = _scheme().get("id") or sid
+            stuck = _stranded(doc)
+            if stuck:
+                return _refuse_stranding(stuck)
             project_context.write_scheme(doc, scheme_id=sid, prune=False)
         else:
             project_context.write_criteria(doc, scheme_id=sid, prune=False)

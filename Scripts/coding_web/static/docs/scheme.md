@@ -84,9 +84,16 @@ never removes one.
 
 ## Things to be careful about
 
-* **The stored name** can only be renamed while no coding holds an answer for
-  the field (corpus and coder files), because saved codings are not rewritten.
-  Once it is used, change the *Question shown to coders* instead.
+* **A field that holds answers** (in the corpus or in coder files) keeps its
+  stored name, because saved codings are not rewritten: change the *Question
+  shown to coders* instead. It also cannot move between the experiment
+  (study and module fields) and the result row. Moving it to another section
+  or module, or to another place in the result row, is fine. A coding file
+  that cannot be read, or is not downloaded, locks every field.
+* **The coding form** still takes its list of fields from the original v3.1
+  schema. A new or renamed field is saved in the scheme and the prompts but is
+  not yet offered to coders, and a field moved out of a module may still be
+  listed there as well.
 * **Changing a choice's code** changes the meaning of every coding that used
   it.
 * **Deleting a field** leaves the stored values in the files; the form just no
