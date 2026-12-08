@@ -5,6 +5,8 @@ is what a settlement writes into; every decision is recorded in
 ``Codings/_settlements.json`` (see ``agreement_lib``).
 """
 
+import hashlib
+
 from flask import Blueprint, Response, jsonify, request
 
 from agreement_lib import (AGREEMENT_REFERENCE, CONSENSUS, no_majority_fields,
@@ -14,7 +16,8 @@ from agreement_lib import (AGREEMENT_REFERENCE, CONSENSUS, no_majority_fields,
                            abstract_settlements, clear_settlement, gwet_ac, load_settlements,
                            majority_value, masters, reliability_rows, set_study_status,
                            settle_abstract, settle_cases, settlements_csv, SettleError,
-                           SettlementIndex, study_conflicts)
+                           SettlementIndex, study_conflicts, conflict_field_defs, for_raters,
+                           identical_raters, progress, set_progress)
 from screening_lib import ai_screen_decision, human_screen_decision, screening_index
 from studio_state import S, log, paper_keys
 
@@ -31,7 +34,15 @@ def _int_arg(name, default, lo, hi):
         return default
 
 
-def _paper_conflicts(data, key):
+def _excluded(raw=None):
+    """The coders switched off in the tab (``?exclude=a,b`` or a JSON list)."""
+    if raw is None:
+        raw = request.args.get("exclude") or ""
+    parts = raw.split(",") if isinstance(raw, str) else raw
+    return {str(x).strip() for x in parts if str(x).strip()}
+
+
+def _paper_conflicts(data, key, defs=None):
     d = data["by_key"].get(key)
     if d is None:
         return []
@@ -39,7 +50,7 @@ def _paper_conflicts(data, key):
     hit = _CONFLICTS.get(key)
     if hit and hit[0] == sig and hit[1] is d:
         return hit[2]
-    cases = study_conflicts(d)
+    cases = study_conflicts(d, defs=defs)
     _CONFLICTS[key] = (sig, d, cases)
     return cases
 
@@ -50,6 +61,22 @@ def _store_or_error():
     except RuntimeError as exc:
         log(f"agreement: {exc}")
         return None, (jsonify({"ok": False, "error": str(exc)}), 500)
+
+
+def _selected_conflicts(data, key, exclude, sidx, defs=None):
+    """``(case, state, entry)`` of one paper for the selected coders.
+
+    A recorded settlement is always listed, even when the coders that disagreed
+    are switched off: it changed data and must stay visible and undoable.
+    """
+    for c in _paper_conflicts(data, key, defs):
+        state, entry = conflict_state(c, sidx)
+        shown = for_raters(c, exclude)
+        if shown is None:
+            if not entry:
+                continue
+            shown = c
+        yield shown, state, entry
 
 
 def _fetch_note(data):
@@ -65,9 +92,27 @@ def _fetch_note(data):
             "not_available_offline": list(fetch.get("missing") or [])}
 
 
+@bp.get("/api/agreement/progress")
+def api_agreement_progress():
+    return jsonify(progress())
+
+
+@bp.get("/api/agreement/raters")
+def api_agreement_raters():
+    """Every coder tag of one stage with the number of papers it rated."""
+    if (request.args.get("scope") or "") == "abstract":
+        index = _abstract_agreement_index()
+        raters = [{"rater": r, "papers": len(index[r])} for r in sorted(index, key=str.lower)]
+    else:
+        raters = [{"rater": s["rater"], "papers": s["keys"]}
+                  for s in _agreement_index()["rater_summary"]]
+    project = hashlib.sha1(str(S.ROOT).encode("utf-8")).hexdigest()[:10]
+    return jsonify({"project": project, "raters": raters, "masters": masters()})
+
+
 @bp.get("/api/agreement/reliability")
 def api_agreement_reliability():
-    exclude = {x.strip() for x in (request.args.get("exclude") or "").split(",") if x.strip()}
+    exclude = _excluded()
     data = _agreement_index()
     rows, overall, summary = reliability_rows(data, exclude)
     return jsonify({"reference": AGREEMENT_REFERENCE if data.get("ext_rater") else None,
@@ -119,6 +164,7 @@ def api_agreement_conflicts():
     status = (request.args.get("status") or "open").strip().lower()
     limit = _int_arg("limit", 300, 1, 2000)
     offset = _int_arg("offset", 0, 0, 10 ** 9)
+    exclude = _excluded()
     data = _agreement_index()
     store, err = _store_or_error()
     if err:
@@ -126,8 +172,12 @@ def api_agreement_conflicts():
     sidx = SettlementIndex(store)
     study_state = store.get("studies") or {}
     counts, field_order, studies, rows = {}, [], {}, []
-    for key in data["by_key"]:
-        for c in _paper_conflicts(data, key):
+    defs, blocked, majority_available = conflict_field_defs(), no_majority_fields(), 0
+    keys = list(data["by_key"])
+    for i, key in enumerate(keys):
+        if not i % 20:
+            set_progress("Comparing the codings", i, len(keys))
+        for c, state, entry in _selected_conflicts(data, key, exclude, sidx, defs):
             if kind_filter and c["kind"] != kind_filter:
                 continue
             f = c["fdef"]
@@ -136,7 +186,6 @@ def api_agreement_conflicts():
                 counts[f["name"]] = {"name": f["name"], "label": f["label"], "kind": f["kind"],
                                      "group": f["group"], "multi": f["multi"],
                                      "open": 0, "settled": 0, "rater_only": 0}
-            state, entry = conflict_state(c, sidx)
             st = studies.setdefault(key, {"key": key, "label": key, "n_open": 0,
                                          "n_settled": 0, "n_rater_only": 0, "fields": set()})
             st["n_" + state] += 1
@@ -147,9 +196,13 @@ def api_agreement_conflicts():
             counts[f["name"]][state] += 1
             if field_filter and f["name"] != field_filter:
                 continue
+            # what "Settle majority" would write for the study shown
+            if state == "open" and f["name"] not in blocked and c.get("majority"):
+                majority_available += 1
             if status in ("open", "settled") and state != status:
                 continue
             rows.append(_row_json(c, entry, state))
+    set_progress()
     study_list = [{"key": k, "label": v["label"], "n_open": v["n_open"],
                    "n_settled": v["n_settled"], "n_rater_only": v["n_rater_only"],
                    "n_fields": len(v["fields"]),
@@ -167,6 +220,7 @@ def api_agreement_conflicts():
                     "studies": study_list, "study": study_filter,
                     "study_status": study_state.get(study_filter) if study_filter else None,
                     "totals": totals,
+                    "majority_available": majority_available if study_filter else 0,
                     "raters": data["rater_names"], "consensus": CONSENSUS,
                     "store": SETTLEMENTS_NAME,
                     **_fetch_note(data)})
@@ -263,10 +317,10 @@ def api_agreement_settle_bulk():
     sidx = SettlementIndex(store)
     decisions, skipped = [], 0
     blocked = no_majority_fields()
-    for c in _paper_conflicts(_agreement_index(), key):
+    exclude = _excluded(payload.get("exclude") or "")
+    for c, state, _entry in _selected_conflicts(_agreement_index(), key, exclude, sidx):
         if (field and c["field"] != field):
             continue
-        state, _entry = conflict_state(c, sidx)
         if state != "open":
             if state == "rater_only":
                 skipped += 1
@@ -289,7 +343,10 @@ def api_agreement_settle_bulk():
         log(f"agreement: bulk settle failed for {key}: {exc!r}")
         return jsonify({"ok": False, "error": f"could not save: {exc}"}), 500
     return jsonify({"ok": True, "settled": len(out), "skipped": skipped,
-                    "not_applied": sum(1 for e in out if not e["applied"])})
+                    "not_applied": sum(1 for e in out if not e["applied"]),
+                    # what an Undo has to clear again
+                    "entries": [{"key": e["study_key"], "case_id": e["case_id"],
+                                 "field": e["field"]} for e in out]})
 
 
 @bp.post("/api/agreement/study-status")
@@ -311,8 +368,10 @@ def api_agreement_study_status():
         if err:
             return err
         sidx = SettlementIndex(store)
-        open_n = sum(1 for c in _paper_conflicts(_agreement_index(), key)
-                     if conflict_state(c, sidx)[0] == "open")
+        exclude = _excluded(payload.get("exclude") or "")
+        open_n = sum(1 for _c, state, _e in
+                     _selected_conflicts(_agreement_index(), key, exclude, sidx)
+                     if state == "open")
     try:
         set_study_status(key, status, master, scope=scope, open_conflicts=open_n)
     except (OSError, RuntimeError) as exc:
@@ -352,7 +411,7 @@ def api_agreement_settlements_csv():
 # ---------------------------------------------------------------- abstract stage
 @bp.get("/api/agreement/abstract/reliability")
 def api_agreement_abstract_reliability():
-    exclude = {x.strip() for x in (request.args.get("exclude") or "").split(",") if x.strip()}
+    exclude = _excluded()
     index = _abstract_agreement_index()
     maps = _abstract_case_maps(index)
     fields = []
@@ -373,6 +432,7 @@ def api_agreement_abstract_reliability():
         fields.append({"name": lab, "label": name, "group": "Abstract screening",
                        "kind": "exp", "multi": False, "ordered": False, "n_levels": 3,
                        "n_items": len(cmap), "n_multi": len(case_ratings),
+                       "n_disagree": sum(1 for v in case_ratings if len(set(v)) > 1),
                        "n_raters": len(raters_seen),
                        "ac1": ac1, "ac1_pa": res["pa"] if res else None,
                        "ac1_pe": res["pe"] if res else None,
@@ -381,7 +441,7 @@ def api_agreement_abstract_reliability():
     return jsonify({"reference": AGREEMENT_REFERENCE, "exclude": sorted(exclude), "raters": raters,
                     "rater_summary": [{"rater": r, "keys": len(index[r]),
                                        "experiments": len(index[r])} for r in raters],
-                    "fields": fields,
+                    "fields": fields, "identical_raters": identical_raters(maps, exclude),
                     "overall": {"ac1": (acc / wsum) if wsum else None, "ac2": None,
                                 "n_fields": len([f for f in fields if f["ac1"] is not None]),
                                 "n_items_total": sum(f["n_multi"] for f in fields)}})
@@ -394,6 +454,7 @@ def api_agreement_abstract_conflicts():
     status = (request.args.get("status") or "open").strip().lower()
     limit = _int_arg("limit", 300, 1, 2000)
     offset = _int_arg("offset", 0, 0, 10 ** 9)
+    exclude = _excluded()
     title_of = {}
     try:
         for rec in (screening_index().get("rows") or []):
@@ -406,26 +467,35 @@ def api_agreement_abstract_conflicts():
     settled_of = abstract_settlements(store)
     maps = _abstract_case_maps(_abstract_agreement_index())
     rows, counts, studies = [], [], {}
+    totals = {"open": 0, "settled": 0, "rater_only": 0}
     for lab, name in abstract_fields():
-        if field_filter and lab != field_filter:
-            continue
         open_n = settled_n = 0
         for uid, vals in (maps.get(lab) or {}).items():
-            if len(set(vals.values())) < 2:
-                continue
             entry = (settled_of.get(uid) or {}).get(lab)
+            shown = {r: v for r, v in vals.items() if r not in exclude}
+            if len(set(shown.values())) < 2:
+                # a recorded decision stays visible whatever is switched off
+                if not entry:
+                    continue
+                shown = vals
+            vals = shown
             settled = bool(entry)
+            state = "settled" if settled else "open"
+            totals[state] += 1
+            st = studies.setdefault(uid, {"key": uid, "label": title_of.get(uid, uid),
+                                          "n_open": 0, "n_settled": 0, "fields": set()})
+            st["n_" + state] += 1
+            st["fields"].add(lab)
+            if study_filter and uid != study_filter:
+                continue
+            # field counts describe the selected record, whatever criterion is selected
             if settled:
                 settled_n += 1
             else:
                 open_n += 1
-            st = studies.setdefault(uid, {"key": uid, "label": title_of.get(uid, uid),
-                                          "n_open": 0, "n_settled": 0, "fields": set()})
-            st["n_settled" if settled else "n_open"] += 1
-            st["fields"].add(lab)
-            if (status == "open" and settled) or (status == "settled" and not settled):
+            if field_filter and lab != field_filter:
                 continue
-            if study_filter and uid != study_filter:
+            if (status == "open" and settled) or (status == "settled" and not settled):
                 continue
             rows.append({"key": uid, "study_id": uid, "case_id": "abs:" + uid,
                          "dv_index": None, "field": lab,
@@ -452,7 +522,7 @@ def api_agreement_abstract_conflicts():
     study_list.sort(key=lambda s: (-s["n_open"], str(s["label"]).lower()))
     return jsonify({"total": len(rows), "offset": offset, "limit": limit,
                     "rows": rows[offset:offset + limit], "fields": counts,
-                    "studies": study_list, "study": study_filter,
+                    "studies": study_list, "study": study_filter, "totals": totals,
                     "raters": sorted({r for m in maps.values() for v in m.values() for r in v}),
                     "store": SETTLEMENTS_NAME})
 
@@ -486,6 +556,7 @@ def api_agreement_abstract_llm_excluded():
     """Records the LLM abstract screen excluded but at least one human rater would include."""
     idx = screening_index()
     index = _abstract_agreement_index()
+    exclude = _excluded()
     rows = []
     for rec in (idx.get("rows") or []):
         if ai_screen_decision(rec) != "Exclude":
@@ -493,7 +564,7 @@ def api_agreement_abstract_llm_excluded():
         uid = str(rec.get("id"))
         raters = {}
         for coder, by_uid in index.items():
-            if coder == AGREEMENT_REFERENCE:
+            if coder == AGREEMENT_REFERENCE or coder in exclude:
                 continue
             vals = by_uid.get(uid) or {}
             if not vals:

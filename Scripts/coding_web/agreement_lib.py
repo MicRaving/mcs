@@ -71,6 +71,29 @@ _LABEL_MAX_LEVELS = 50
 
 _AGREE_LOCK = threading.RLock()
 
+#: What the index / conflict build is doing right now, so the tab can show a
+#: progress bar on a slow first load.  Written without a lock on purpose: a
+#: reader only ever shows it.
+_PROGRESS = {"stage": "", "done": 0, "total": 0}
+
+
+def set_progress(stage="", done=0, total=0):
+    _PROGRESS.update(stage=stage, done=done, total=total)
+
+
+def progress():
+    return dict(_PROGRESS)
+
+
+#: Screening states that say "nobody has judged this yet".  They are missing
+#: data: never a rating, never part of a majority, never a disagreement.
+_NOT_A_RATING = frozenset({"", "unscreened", "not screened", "not assessed",
+                           "not retrieved / not assessed"})
+
+
+def is_rating(value):
+    return str(value if value is not None else "").strip().lower() not in _NOT_A_RATING
+
 #: Cached exclude-filtered DV alignments, keyed by (index signature, excluded raters).
 _DV_ALIGN_CACHE = {}
 
@@ -786,10 +809,23 @@ def _split_coder_name(base, keys):
 
 
 def is_rater_coder(coder):
-    """Paper-coding rater files only: no harmonizer overrides, no store files."""
+    """Paper-coding rater files only: no harmonizer overrides, no store files.
+
+    A coder file is ``<Key> - <tag>.json`` and a tag is ONE segment.  Every
+    other artefact names its kind in a further segment
+    (``<Key> - assignments - <tag>``, ``<Key> - harmonizer - <tag>``, see
+    ``online_shared.protocol``), so anything containing `` - `` is not a coder.
+    """
     c = str(coder or "").strip()
-    return (bool(c) and not c.startswith("harmonizer") and c != CONSENSUS
-            and c != AGREEMENT_REFERENCE and not c.startswith("_"))
+    return (bool(c) and " - " not in c and c not in ("harmonizer", "assignments", CONSENSUS,
+                                                    AGREEMENT_REFERENCE)
+            and not c.startswith("_"))
+
+
+def is_screening_coder(name):
+    """Whether ``Screening/<name>.json`` is a coder's abstract decision file."""
+    c = str(name or "").strip()
+    return is_rater_coder(c) and c != "fulltext_agreed"
 
 
 def corpus_files():
@@ -1153,13 +1189,16 @@ def _agreement_index():
         _ROLE_NAMES["pin"] = None
         _ROLE_NAMES["pin"] = _role_names()
         try:
-            for k, sig in sigs.items():
+            for i, (k, sig) in enumerate(sigs.items()):
                 hit = _KEY_CACHE.get(k)
                 if hit is None or hit[0] != sig:
+                    if not i % 10:
+                        set_progress("Reading the codings", i, len(sigs))
                     _KEY_CACHE[k] = (sig, _derive_key(k, files[k], fields, dv_defs, ext_rater))
                     rebuilt += 1
         finally:
             _ROLE_NAMES["pin"] = None
+            set_progress()
         for k in [k for k in _KEY_CACHE if k not in sigs]:
             del _KEY_CACHE[k]
         by_key = {k: _KEY_CACHE[k][1] for k in sorted(sigs, key=str.lower)}
@@ -1274,6 +1313,7 @@ def reliability_rows(data=None, exclude=()):
                 ac2 = gwet_ac(case_ratings, cats, _linear_weights(len(cats)))
         _add_row(f, ac1, ac2, {"n_levels": len(cats), "n_items": len(case_ratings),
                                "n_multi": sum(1 for v in case_ratings if len(v) >= 2),
+                               "n_disagree": sum(1 for v in case_ratings if len(set(v)) > 1),
                                "n_raters": len(raters_seen)})
 
     # ---- DV-level labels (canonical two-stage alignment, closed labels only)
@@ -1289,6 +1329,11 @@ def reliability_rows(data=None, exclude=()):
     else:
         pooled_cov = summary["coverage"]
         pooled_unmatched = summary["unmatched"]
+    # the coefficients below come from the studies that pass the gate, so the
+    # headline coverage must describe those studies too
+    scored = dv_alignment_summary(passing_blocks, study_pass)
+    summary.update({"scored_" + k: scored[k] for k in
+                    ("matched_pairs", "unmatched", "aligned_items", "total_items", "coverage")})
     n_dv_raters = len({r["rater"] for b in passing_blocks for r in b["raters"]})
     for f in _dv_agreement_defs():
         cases_by_study = {}
@@ -1306,14 +1351,20 @@ def reliability_rows(data=None, exclude=()):
                 pooled2 = pool_gwet(cases_by_study, cats, _linear_weights(len(cats)))
                 if pooled2["coeff"] is not None:
                     res2 = pooled2
-        matched_pairs = res1["n_multi"] if res1 else 0
+        all_cases = [c for cases in cases_by_study.values() for c in cases]
+        n_pairs = sum(1 for c in all_cases if len(c) >= 2)
+        matched_pairs = res1["n_multi"] if res1 else n_pairs
         insufficient = bool(matched_pairs < DV_MIN_MATCHED or pooled_cov < DV_MIN_COVERAGE)
         note = insufficient_note(pooled_cov, matched_pairs) if insufficient else None
+        if not insufficient and len(cats) >= _LABEL_MAX_LEVELS:
+            insufficient = True
+            note = f"not scored: {len(cats)} different label combinations"
         n_items = res1["n_items"] if res1 else sum(len(c) for c in cases_by_study.values())
         if insufficient:
             res1 = res2 = None
         _add_row(f, res1, res2, {
             "n_levels": len(cats), "n_items": n_items, "n_multi": matched_pairs,
+            "n_disagree": sum(1 for c in all_cases if len(set(c)) > 1),
             "n_raters": n_dv_raters, "matched_pairs": matched_pairs,
             "unmatched": pooled_unmatched, "coverage": pooled_cov,
             "insufficient": insufficient, "note": note,
@@ -1359,8 +1410,22 @@ def abstract_fields():
     return list(_ABSTRACT_FIELDS)
 
 
+_ABSTRACT_CACHE = {"sig": None, "data": None}
+
+
+def _abstract_files():
+    if not S.SCREENING or not os.path.isdir(S.SCREENING):
+        return []
+    return [p for p in sorted(glob.glob(os.path.join(S.SCREENING, "*.json")))
+            if is_screening_coder(os.path.splitext(os.path.basename(p))[0])]
+
+
 def _abstract_agreement_index():
-    """{coder: {uid: {C1..C4: verdict}}} from Screening/<coder>.json."""
+    """{coder: {uid: {C1..C4: verdict}}} from Screening/<coder>.json.
+
+    Cached until a decision file, the record table or the criteria change (the
+    result is read-only).  Only actual verdicts are kept (:func:`is_rating`).
+    """
     out = {}
     if not S.SCREENING or not os.path.isdir(S.SCREENING):
         return out
@@ -1373,6 +1438,18 @@ def _abstract_agreement_index():
         idx = screening_index()
     except Exception:  # noqa: BLE001
         idx = {}
+    paths = _abstract_files()
+    stamps = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+            stamps.append((p, st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamps.append((p, None, None))
+    sig = (tuple(stamps), tuple(labels), id(idx.get("rows")))
+    if _ABSTRACT_CACHE["sig"] == sig:
+        return _ABSTRACT_CACHE["data"]
+    set_progress("Reading the abstract decisions")
     by_id = idx.get("by_id") or {}
     # a decision file may key a duplicate-accession record by its row
     # ("row-30348") while another uses "X#2": compare them as ONE record
@@ -1384,7 +1461,7 @@ def _abstract_agreement_index():
     def canon(v):
         v = str(v).strip()
         return cats.get(v.lower(), v)
-    for p in sorted(glob.glob(os.path.join(S.SCREENING, "*.json"))):
+    for p in paths:
         coder = os.path.splitext(os.path.basename(p))[0]
         try:
             dec = load_screening_decisions(coder)    # cached by file stamp
@@ -1403,7 +1480,7 @@ def _abstract_agreement_index():
             vals = {}
             for lab in labels:
                 v = (crits.get(lab) or {}).get("verdict")
-                if v and str(v).strip():
+                if is_rating(v):
                     vals[lab] = canon(v)
             if vals:
                 by_uid[alias.get(str(uid), str(uid))] = vals
@@ -1417,13 +1494,39 @@ def _abstract_agreement_index():
         vals = {}
         for lab in labels:
             v = str(ai_entry(ai, lab).get("verdict") or "").strip()
-            if v:
+            if is_rating(v):
                 vals[lab] = canon(v)
         if vals:
             llm[str(rec.get("id"))] = vals
     if llm:
         out.setdefault(AGREEMENT_REFERENCE, llm)
+    _ABSTRACT_CACHE.update(sig=sig, data=out)
+    set_progress()
     return out
+
+
+#: Shared ratings from which an identical pair of raters is worth a warning.
+_IDENTICAL_MIN = 200
+
+
+def identical_raters(maps, exclude=()):
+    """Rater pairs that never differ on many shared ratings: ``[{a, b, n}]``.
+
+    Two independent raters do not agree on every one of hundreds of judgements;
+    such a pair is almost always one set of ratings stored twice, and it pushes
+    the coefficient towards 1.
+    """
+    shared, differ = {}, set()
+    for cmap in maps.values():
+        for vals in cmap.values():
+            names = sorted(r for r in vals if r not in exclude)
+            for i, a in enumerate(names):
+                for b in names[i + 1:]:
+                    shared[(a, b)] = shared.get((a, b), 0) + 1
+                    if vals[a] != vals[b]:
+                        differ.add((a, b))
+    return [{"a": a, "b": b, "n": n} for (a, b), n in sorted(shared.items())
+            if n >= _IDENTICAL_MIN and (a, b) not in differ]
 
 def _abstract_case_maps(index):
     """{label: {uid: {rater: verdict}}}."""
@@ -1451,7 +1554,7 @@ def majority_value(values):
     """The value a strict majority of >= 2 raters carries, else ''."""
     counts = {}
     for v in values.values():
-        if v:
+        if is_rating(v):
             counts[v] = counts.get(v, 0) + 1
     if not counts:
         return ""
@@ -1462,7 +1565,30 @@ def majority_value(values):
     return ""
 
 
-def study_conflicts(d, field_names=None, kind=None):
+def conflict_field_defs():
+    """``(experiment+DV field defs, scored DV defs)``; resolve once per request.
+
+    Each lookup re-stats the scheme files, which cost about 40 s over a corpus
+    of 800 papers when it ran once per paper.
+    """
+    return _agreement_field_defs(), _dv_agreement_defs()
+
+
+def for_raters(case, exclude):
+    """The case as the selected coders see it, or None when they do not disagree.
+
+    The case id, the member rows and the target stay those of the full case, so
+    switching a coder off never moves a recorded settlement.
+    """
+    if not exclude:
+        return case
+    values = {r: v for r, v in case["values"].items() if r not in exclude}
+    if len(set(values.values())) < 2:
+        return None
+    return dict(case, values=values, majority=majority_value(values))
+
+
+def study_conflicts(d, field_names=None, kind=None, defs=None):
     """Every rater disagreement of one paper (consensus value and target attached).
 
     Experiment cases are keyed by the spelling-insensitive experiment id
@@ -1473,8 +1599,9 @@ def study_conflicts(d, field_names=None, kind=None):
     wanted = set(field_names) if field_names else None
     out = []
     key = d["key"]
+    all_defs, scored_dv = defs or conflict_field_defs()
     if kind in (None, "", "experiment"):
-        for f in _agreement_field_defs():
+        for f in all_defs:
             if f["kind"] != "experiment" or (wanted and f["name"] not in wanted):
                 continue
             for csid, vals in (d["exp"].get(f["name"]) or {}).items():
@@ -1492,7 +1619,7 @@ def study_conflicts(d, field_names=None, kind=None):
                     "span": d["rec_spans"].get((csid, f["name"])),
                 })
     if kind in (None, "", "dv"):
-        defs = [f for f in _dv_agreement_defs() if not wanted or f["name"] in wanted]
+        dv_defs = [f for f in scored_dv if not wanted or f["name"] in wanted]
         for block in d["blocks"]:
             for ui, unit in enumerate(block["_units"]):
                 anchor = _anchor_of(unit)
@@ -1508,7 +1635,7 @@ def study_conflicts(d, field_names=None, kind=None):
                         break
                 members = {r: [unit[r]["rec_index"], unit[r]["dv_index"]] for r in raters}
                 names = {r: unit[r]["name"] for r in raters}
-                for f in defs:
+                for f in dv_defs:
                     vals = {r: unit[r]["values"].get(f["name"]) for r in raters
                             if unit[r]["values"].get(f["name"])}
                     if len(set(vals.values())) < 2:

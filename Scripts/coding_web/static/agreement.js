@@ -1,20 +1,24 @@
 /* ============================================================
    Coding Studio — Agreement tab
-   Gwet's AC1/AC2 across deterministic labels (<50 levels) and a
-   Master conflict resolver.  Raters = every Codings/<Key> - <coder>.json;
-   the consensus Extraction/<Key>.json is what a settlement writes into and
-   is not a rater (unless the project has no second coder).  Raters need
-   not overlap.
+   Two views over the same coder selection: "Resolve" (the open
+   disagreements, settled one by one) and "Reliability" (Gwet's
+   AC1/AC2).  Raters = every Codings/<Key> - <coder>.json; the
+   consensus Extraction/<Key>.json is what a settlement writes into
+   and is not a rater (unless the project has no second coder).
+   Raters need not overlap.
 
-   The resolver has a *fast mode* (like the coding tab's coder mode):
-   the next conflict is selected automatically, the PDF follows the
-   field/value, pressing a coder's number settles with their value and
-   the resolver advances; a dropdown settles with any level when every
-   coder is wrong.
+   Nothing is written unless a value is chosen: no preselected
+   answer, number keys and Enter only in *Fast resolve*, and every
+   settlement offers Undo.
 
-   Endpoints: /api/agreement/reliability, /api/agreement/conflicts,
-   /api/agreement/resolve, /settle-bulk, /study-status, /masters, /settlements(.csv)
-   (+ /abstract/* and /abstract/llm-excluded).
+   Fast resolve (like the coding tab's coder mode): the next
+   conflict is selected automatically, the PDF follows the
+   field/value, a coder's number settles with their value and the
+   resolver advances.
+
+   Endpoints: /api/agreement/raters, /progress, /reliability,
+   /conflicts, /resolve, /settle-bulk, /study-status,
+   /settlements(.csv) (+ /abstract/* and /abstract/llm-excluded).
    ============================================================ */
 (() => {
   "use strict";
@@ -22,144 +26,319 @@
   const { $, $$, esc, api, toast } = window.CS;
   const icon = window.CS.svg;
 
-  const S = { started: false, master: "", scope: "fulltext", tab: "reliability",
-              rel: null, conf: null, field: "", status: "open", busy: false, shown: 0,
+  const S = { started: false, master: "", scope: "fulltext", tab: "conflicts",
+              group: "study", conf: null, field: "", status: "open", busy: false, shown: 0,
               studies: [], study: "", viewer: "pdf",
-              exclude: new Set(), fast: false, activeKey: null, viewerStudy: null,
+              raters: [], masters: [], project: "", exclude: new Set(),
+              fast: false, viewerStudy: null,
               pages: null, pageSize: null, page: 1, fit: true, zoom: 1, spans: {},
-              showSettled: false,
+              expanded: new Set(), seq: 0, relSeq: 0,
               /* online edit lock of the study under settlement (see holdStudyLock) */
               lockKey: "", locked: null };
 
   const acClass = (v) => v === null || v === undefined ? "ac-na"
     : v >= 0.8 ? "ac-good" : v >= 0.6 ? "ac-mid" : "ac-low";
-  const fmt = (v) => (v === null || v === undefined) ? "–" : Number(v).toFixed(3);
+  /* A coefficient below 1 is never shown as "1.000". */
+  const fmt = (v) => {
+    if (v === null || v === undefined) return "–";
+    const text = Number(v).toFixed(3);
+    return text === "1.000" && v < 1 ? ">0.999" : text;
+  };
   const pct = (v) => (v === null || v === undefined) ? "–" : `${Math.round(100 * Number(v))}%`;
-  const labelOf = (row, v) => (row.labels && row.labels[v]) || v;
+  const num = (v) => Number(v || 0).toLocaleString("en-US");
+  const labelOf = (row, v) => String(v ?? "").split(" + ")
+    .map((p) => (row.labels && row.labels[p]) || p).join(" + ");
+  const apiBase = (what) => S.scope === "abstract" ? `api/agreement/abstract/${what}`
+                                                   : `api/agreement/${what}`;
 
-  // ---------------------------------------------------------------- reliability
-  function excludeParam() {
-    const names = [...S.exclude].filter(Boolean);
-    return names.join(",");
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify(body) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    return data;
   }
 
+  // ---------------------------------------------------------------- explanations
+  const INFO = {
+    about: "Compares what the coders recorded for the same paper. Resolve lists the places where they differ; " +
+      "Reliability summarises how often they agree (Gwet's AC1 and AC2). The coders' own files are never changed.",
+    coders: "Switch a coder on or off. The conflicts, their counts, the majority and the coefficients all use only " +
+      "the coders that are on. The number is how many papers each one rated. Your choice is remembered on this computer. " +
+      "A decision you already recorded stays listed even when its coders are off.",
+    resolve: "Click the value that is right, or choose another one and press Settle. The decision is recorded and " +
+      "written into the consensus coding. Undo is offered right afterwards and stays available on the settled card. " +
+      "In Fast resolve, keys 1-9 pick a value, Enter settles a value chosen from the list and Tab moves on. " +
+      "“Not in consensus” rows exist only in a coder's file, so there is nothing to settle them into.",
+    ac1: "Gwet's AC1: agreement corrected for chance, for unordered categories. Pooled over the fields, weighted by " +
+      "the number of compared items. 1 means every compared item agreed. Above 0.8 is good, 0.6 to 0.8 moderate.",
+    ac2: "Gwet's AC2: like AC1 but a near miss counts as partial agreement. Only for fields with ordered levels.",
+    differ: "Compared items are those that at least two of the selected coders rated. A blank or unscreened entry is " +
+      "missing data, not a rating. “Differ” counts the compared items on which the coders did not all agree.",
+    dvalign: "Coders list outcome measures in their own order and with their own names, so rows are matched first " +
+      "(domain, stimulus truth, time point, contrast and arm, then name similarity). Outcome fields are scored only " +
+      "in papers with at least 5 matched outcomes and 60% coverage. Unmatched rows are left out, never guessed.",
+  };
+
+  let pop = null;
+  function closeInfo() { if (pop) { pop.remove(); pop = null; } }
+  function showInfo(btn) {
+    const again = pop && pop.dataset.for === btn.dataset.info;
+    closeInfo();
+    if (again) return;
+    pop = document.createElement("div");
+    pop.className = "ag-pop";
+    pop.dataset.for = btn.dataset.info;
+    pop.textContent = btn.dataset.text || INFO[btn.dataset.info] || "";
+    document.body.appendChild(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + "px";
+    const below = r.bottom + 6;
+    pop.style.top = (below + pop.offsetHeight > window.innerHeight - 8
+      ? Math.max(8, r.top - pop.offsetHeight - 6) : below) + "px";
+  }
+  const infoBtn = (id, text = "") =>
+    `<button type="button" class="ag-i" data-info="${id}"${text ? ` data-text="${esc(text)}"` : ""} aria-label="Explain">i</button>`;
+
+  // ---------------------------------------------------------------- progress
+  let pending = 0, progressTimer = null;
+  /* Run a slow request behind a progress bar that appears after half a second. */
+  async function withProgress(run) {
+    pending += 1;
+    if (!progressTimer) progressTimer = setTimeout(pollProgress, 500);
+    try { return await run(); }
+    finally {
+      pending -= 1;
+      if (!pending) {
+        clearTimeout(progressTimer);
+        progressTimer = null;
+        const box = $("#ag-progress");
+        if (box) box.hidden = true;
+      }
+    }
+  }
+
+  async function pollProgress() {
+    const box = $("#ag-progress");
+    if (!pending || !box) return;
+    let p = {};
+    try { p = await api("api/agreement/progress"); } catch { /* keep the plain bar */ }
+    if (!pending) return;
+    box.hidden = false;
+    const bar = $(".ag-progressbar", box);
+    bar.classList.toggle("unknown", !p.total);
+    $("i", bar).style.width = p.total ? `${Math.round(100 * p.done / p.total)}%` : "";
+    $("span", box).textContent = p.stage
+      ? `${p.stage}…${p.total ? ` ${num(p.done)} of ${num(p.total)} papers` : ""}`
+      : "Working… the first load of a large project takes a while.";
+    progressTimer = setTimeout(pollProgress, 700);
+  }
+
+  // ---------------------------------------------------------------- coders
+  const offKey = () => `cs.ag.off.${S.project}.${S.scope}`;
+  const excludeParam = () => [...S.exclude].join(",");
+  const activeRaters = () => S.raters.filter((r) => !S.exclude.has(r.rater)).map((r) => r.rater);
+  const tooFew = () => S.raters.length > 1 && activeRaters().length < 2;
+
+  async function loadRaters() {
+    const scope = S.scope;
+    const d = await withProgress(() => api(`api/agreement/raters?scope=${scope}`));
+    if (scope !== S.scope) return;
+    S.raters = d.raters || [];
+    S.masters = d.masters || [];
+    S.project = d.project || "";
+    let off = [];
+    try { off = JSON.parse(localStorage.getItem(offKey()) || "[]"); } catch { /* ignore */ }
+    const known = new Set(S.raters.map((r) => r.rater));
+    S.exclude = new Set((Array.isArray(off) ? off : []).filter((r) => known.has(r)));
+    renderRaters();
+    renderMaster();
+  }
+
+  function renderRaters() {
+    const host = $("#ag-raters");
+    if (!host) return;
+    const unit = S.scope === "abstract" ? "records" : "papers";
+    host.innerHTML = S.raters.map((r) => {
+      const off = S.exclude.has(r.rater);
+      const name = r.rater === "LLM/base" ? "AI screen" : r.rater;
+      return `<button type="button" class="ag-rater${off ? " off" : ""}" data-rater="${esc(r.rater)}" aria-pressed="${!off}"` +
+        ` title="${esc(name)} rated ${num(r.papers)} ${unit}. Click to switch ${off ? "on" : "off"}.">` +
+        `<span class="tick">${off ? "" : "✓"}</span><b>${esc(name)}</b><span class="n">${num(r.papers)}</span></button>`;
+    }).join("") +
+      (S.exclude.size ? `<button type="button" class="ag-allon" data-allon="1">Switch all on</button>` : "") ||
+      `<span class="ag-muted">No coder files yet.</span>`;
+  }
+
+  function toggleRater(name) {
+    if (!name) S.exclude.clear();
+    else if (S.exclude.has(name)) S.exclude.delete(name);
+    else S.exclude.add(name);
+    try { localStorage.setItem(offKey(), JSON.stringify([...S.exclude])); } catch { /* ignore */ }
+    renderRaters();
+    S.field = S.group === "field" ? S.field : "";
+    refresh();
+    loadLlmExcluded();
+  }
+
+  // ---------------------------------------------------------------- master name
+  function setMaster(name) {
+    S.master = String(name || "").trim() || "Master";
+    try { localStorage.setItem("cs.master", S.master); } catch { /* ignore */ }
+    renderMaster();
+  }
+
+  /* A list of known names plus "New name…", instead of free typing. */
+  function renderMaster() {
+    const input = $("#ag-master");
+    if (!input) return;
+    let sel = $("#ag-master-sel");
+    if (!sel) {
+      sel = document.createElement("select");
+      sel.id = "ag-master-sel";
+      sel.className = "select";
+      sel.title = "Your decisions are recorded under this name";
+      sel.setAttribute("aria-label", "Settle as");
+      input.parentNode.insertBefore(sel, input);
+      sel.addEventListener("change", () => {
+        if (sel.value !== "\u0000new") { setMaster(sel.value); return; }
+        sel.hidden = true;
+        input.hidden = false;
+        input.value = "";
+        input.placeholder = "Your initials";
+        input.focus();
+      });
+      const done = () => {
+        if (input.hidden) return;
+        input.hidden = true;
+        sel.hidden = false;
+        setMaster(input.value || S.master);
+      };
+      input.addEventListener("blur", done);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") input.value = "";
+        if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); done(); }
+      });
+      input.hidden = true;
+    }
+    const names = [...new Set([S.master, "Master", ...S.masters,
+      ...S.raters.map((r) => r.rater)])].filter((n) => n && n !== "LLM/base");
+    sel.innerHTML = names.map((n) =>
+      `<option value="${esc(n)}"${n === S.master ? " selected" : ""}>Settle as ${esc(n)}</option>`).join("") +
+      `<option value="&#0;new">New name…</option>`;
+    sel.options[sel.options.length - 1].value = "\u0000new";
+  }
+
+  // ---------------------------------------------------------------- reliability
   async function loadReliability() {
-    const q = new URLSearchParams();
-    const ex = excludeParam();
-    if (ex) q.set("exclude", ex);
-    let d;
-    try {
-      const base = S.scope === "abstract" ? "api/agreement/abstract/reliability"
-                                           : "api/agreement/reliability";
-      d = await api(base + "?" + q.toString());
-    } catch (e) {
-      $("#ag-rel-table").innerHTML = `<div class="ag-empty">Could not compute agreement: ${esc(e.message)}</div>`;
+    const seq = ++S.relSeq;
+    const table = $("#ag-rel-table");
+    const clear = () => { ["#ag-kpis", "#ag-rel-warn", "#ag-dv-align"].forEach((q) => { $(q).innerHTML = ""; }); };
+    if (tooFew()) {
+      clear();
+      table.innerHTML = `<div class="ag-empty">Switch on at least two coders to compare them.</div>`;
+      $("#ag-hint").textContent = "";
       return;
     }
-    S.rel = d;
-    const o = d.overall || {};
-    const kpis = [
-      ["Overall AC1", fmt(o.ac1), `${o.n_fields || 0} fields`],
-      ["Overall AC2", fmt(o.ac2), "ordered fields"],
-      ["Items (≥2 raters)", (o.n_items_total || 0).toLocaleString(), "cells"],
-      ["Raters", (d.raters || []).length, ex ? `excluding ${ex}` : "all included"],
-    ];
-    const da = d.dv_alignment;
-    if (da) {
-      const total = (da.matched_pairs || 0) + (da.unmatched || 0);
-      kpis.splice(2, 0, ["DV alignment", `${da.matched_pairs || 0}/${total}`,
-        `${da.studies_passing || 0}/${da.studies || 0} studies · cov ${pct(da.coverage)}`]);
+    if (!table.querySelector("table")) table.innerHTML = `<div class="ag-empty">Computing agreement…</div>`;
+    table.classList.add("ag-stale");
+    let d;
+    try {
+      d = await withProgress(() => api(apiBase("reliability") + "?" + new URLSearchParams({ exclude: excludeParam() })));
+    } catch (e) {
+      if (seq !== S.relSeq) return;
+      clear();
+      table.classList.remove("ag-stale");
+      table.innerHTML = `<div class="ag-empty">Could not compute agreement: ${esc(e.message)}</div>`;
+      return;
     }
-    $("#ag-kpis").innerHTML = kpis.map(([k, v, s]) =>
-      `<div class="kpi"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
-    renderRaters(d);
+    if (seq !== S.relSeq) return;
+    table.classList.remove("ag-stale");
+    const o = d.overall || {};
     const fields = (d.fields || []).slice().sort((a, b) => {
       const x = a.ac1 === null ? -1 : a.ac1, y = b.ac1 === null ? -1 : b.ac1;
       return y - x || a.label.localeCompare(b.label);
     });
+    const differ = fields.reduce((n, f) => n + (f.n_disagree || 0), 0);
+    const kpis = [
+      ["Overall AC1", fmt(o.ac1), `${o.n_fields || 0} fields`, "ac1"],
+      ["Overall AC2", fmt(o.ac2), o.ac2 === null ? "no ordered field" : "ordered fields", "ac2"],
+      ["Disagreements", num(differ), `in ${num(o.n_items_total)} compared items`, "differ"],
+    ];
+    const da = d.dv_alignment;
+    if (da) {
+      const all = ` Here ${num(da.studies_passing)} of ${num(da.studies)} papers qualify; in those, ` +
+        `${num(da.scored_aligned_items)} of ${num(da.scored_total_items)} outcome rows are matched. ` +
+        `Over all papers, including the ones not scored, it is ${pct(da.coverage)}.`;
+      kpis.push(["Outcome rows matched", pct(da.scored_coverage),
+        `${num(da.studies_passing)} of ${num(da.studies)} papers scored`, "dvalign", INFO.dvalign + all]);
+    }
+    kpis.push(["Coders", `${activeRaters().length}`, `of ${S.raters.length} switched on`, "coders"]);
+    $("#ag-kpis").innerHTML = kpis.map(([k, v, s, id, text]) =>
+      `<div class="kpi"><div class="k">${esc(k)} ${infoBtn(id, text)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+
+    const warns = (d.identical_raters || []).map((p) =>
+      `<b>${esc(p.a === "LLM/base" ? "AI screen" : p.a)}</b> and <b>${esc(p.b === "LLM/base" ? "AI screen" : p.b)}</b> ` +
+      `gave the same verdict on all ${num(p.n)} ratings they share. One is probably a copy of the other, ` +
+      `which pushes the coefficients towards 1. Switch one off to see the agreement without it.`);
+    const missing = (d.not_available_offline || []).length;
+    if (missing) warns.push(`${num(missing)} coder files are not available offline and are not included.`);
+    if (d.extraction_role === "rater") warns.push("With fewer than two coders, the consensus coding is compared as a coder.");
+    $("#ag-rel-warn").innerHTML = warns.map((w) => `<div class="ag-warn">${w}</div>`).join("");
+
+    const full = S.scope === "fulltext";
     const rows = fields.map((f) => {
-      const align = f.kind === "dv"
-        ? `${f.matched_pairs || 0} matched` +
-          (f.unmatched ? ` · ${f.unmatched} unmat.` : "") +
-          `<br><span class="grp">cov ${pct(f.coverage)}</span>`
-        : "–";
       const ac1 = f.insufficient
-        ? `<span class="ag-insuff" title="${esc(f.note || "")}">${esc(f.note || "insufficient")}</span>`
+        ? `<span class="ag-insuff" title="${esc(f.note || "")}">${esc(f.note || "not scored")}</span>`
         : fmt(f.ac1);
       return `<tr>
       <td>${esc(f.label)}<br><span class="grp">${esc(f.group)}</span></td>
-      <td>${f.kind === "dv" ? "DV" : "Exp"}</td>
-      <td class="num">${f.n_levels}${f.multi ? "*" : ""}</td>
-      <td class="num">${f.n_multi}</td>
+      <td>${f.kind === "dv" ? "Outcome" : full ? "Experiment" : "Record"}</td>
+      <td class="num">${num(f.n_levels)}${f.multi ? "*" : ""}</td>
+      <td class="num">${num(f.n_multi)}</td>
+      <td class="num">${num(f.n_disagree)}</td>
       <td class="num">${f.n_raters}</td>
-      <td class="num ag-aligncell">${align}</td>
       <td class="num ${acClass(f.ac1)}">${ac1}</td>
       <td class="num ${acClass(f.ac2)}">${fmt(f.ac2)}</td>
     </tr>`;
     }).join("");
-    $("#ag-rel-table").innerHTML =
-      `<table class="ag-table"><thead><tr><th>Field</th><th>Unit</th><th>Levels</th>` +
-      `<th>Items</th><th>Raters</th><th>DV align</th><th>AC1</th><th>AC2</th></tr></thead><tbody>${rows}</tbody></table>`;
-    $("#ag-rel-note").textContent =
-      "DV rows are aligned by a canonical key (domains · veracity · timepoint · contrast · arm) then by " +
-      "dv_name similarity; unmatched rows are reported and excluded. A DV statistic is shown only with " +
-      "≥5 matched pairs and ≥60% coverage. AC1 is nominal; AC2 uses linear weights and is shown only for " +
-      "integer-ordered fields. Items = cases rated by at least two raters; raters may cover different items. " +
-      "Click a rater to include or exclude them from these coefficients. " +
-      (S.scope === "abstract" ? "" : d.extraction_role === "rater"
-        ? "The Extraction is scored as the rater LLM/base because the project has fewer than two coders; " +
-          "with two or more it becomes the consensus."
-        : "The consensus coding (Extraction/<Key>.json) is not a rater: it is reconciled from the raters, so scoring it would inflate the agreement.");
-    $("#ag-hint").textContent = `${fields.length} fields · ${(d.raters || []).length} raters`;
+    table.innerHTML =
+      `<table class="ag-table"><thead><tr><th>Field</th><th>Per</th>` +
+      `<th class="num" title="Number of categories; * = several can be chosen">Levels</th>` +
+      `<th class="num">Compared</th><th class="num">Differ</th><th class="num">Coders</th>` +
+      `<th class="num">AC1</th><th class="num">AC2</th></tr></thead><tbody>${rows}</tbody></table>`;
+    $("#ag-hint").textContent = `${fields.length} fields`;
     renderDvAlignment(d);
   }
 
-  // Raters are toggle buttons: click a name to include/exclude them.
-  function renderRaters(d) {
-    const host = $("#ag-raters");
-    if (!host) return;
-    host.innerHTML = (d.rater_summary || []).map((r) => {
-      const off = S.exclude.has(r.rater);
-      return `<button type="button" class="ag-rater${r.rater === d.reference ? " ref" : ""}${off ? " off" : ""}"` +
-        ` data-rater="${esc(r.rater)}" aria-pressed="${off ? "false" : "true"}"` +
-        ` title="${off ? "Include" : "Exclude"} ${esc(r.rater)} ${off ? "in" : "from"} the agreement">` +
-        `<b>${esc(r.rater)}</b><span class="n">${r.keys} keys · ${r.experiments} exp</span></button>`;
-    }).join("");
-  }
-
-  // Per-study DV alignment coverage: matched vs unmatched, with the gate state.
+  // Per-paper outcome-row matching: closed by default, filled when opened.
   function renderDvAlignment(d) {
     const host = $("#ag-dv-align");
     if (!host) return;
     const da = d && d.dv_alignment;
     const studies = (da && da.by_study) || [];
     if (!studies.length) { host.innerHTML = ""; return; }
-    const rows = studies.map((s) => {
-      const raters = (s.raters || []).map((r) =>
-        `<span class="ag-alignrater" title="${esc(r.rater)}">${esc(r.rater)}` +
-        `: ${r.n_dv} DV · ${r.matched} matched${r.unmatched ? ` · ${r.unmatched} unmat.` : ""}</span>`).join("");
-      const gate = s.gate
-        ? `<span class="ag-gate ok">shown</span>`
-        : `<span class="ag-gate off">suppressed</span>`;
-      return `<tr>
-        <td>${esc(s.key)}</td>
-        <td class="num ${s.coverage >= 0.6 ? "ac-good" : "ac-low"}">${pct(s.coverage)}</td>
-        <td class="num">${s.matched_pairs}</td>
-        <td class="num">${s.unmatched}</td>
-        <td>${gate}</td>
-        <td class="ag-alignraters">${raters}</td>
-      </tr>`;
-    }).join("");
     host.innerHTML =
-      `<details class="ag-dvalign" open><summary>DV alignment coverage — ` +
-      `${da.studies_passing || 0}/${da.studies || 0} studies pass the gate ` +
-      `(≥${da.min_matched || 5} matched pairs and ≥${Math.round(100 * (da.min_coverage || 0.6))}% coverage)</summary>` +
-      `<div class="an-tablewrap"><table class="ag-table"><thead><tr><th>Study</th><th>Coverage</th>` +
-      `<th>Matched</th><th>Unmatched</th><th>Agreement</th><th>Per rater</th></tr></thead>` +
-      `<tbody>${rows}</tbody></table></div>` +
-      `<p class="an-note">Unmatched DV rows are never silently dropped: they are excluded from the ` +
-      `coefficients and listed here. Conflicts are built from the same aligned rows, so two raters ` +
-      `listing their DVs in a different order no longer fabricate disagreements.</p></details>`;
+      `<details class="ag-dvalign"><summary>Outcome-row matching by paper — ` +
+      `${num(da.studies_passing)} of ${num(da.studies)} papers scored</summary><div class="an-tablewrap"></div></details>`;
+    const det = $("details", host);
+    det.addEventListener("toggle", () => {
+      const wrap = $(".an-tablewrap", det);
+      if (!det.open || wrap.firstChild) return;
+      const rows = studies.map((s) => {
+        const raters = (s.raters || []).map((r) =>
+          `<span class="ag-alignrater">${esc(r.rater)}: ${r.n_dv} rows · ${r.matched} matched</span>`).join("");
+        return `<tr><td>${esc(s.key)}</td>
+          <td class="num">${pct(s.coverage)}</td>
+          <td class="num">${s.matched_pairs}</td>
+          <td class="num">${s.unmatched}</td>
+          <td><span class="ag-gate ${s.gate ? "ok" : "off"}">${s.gate ? "scored" : "not scored"}</span></td>
+          <td class="ag-alignraters">${raters}</td></tr>`;
+      }).join("");
+      wrap.innerHTML = `<table class="ag-table"><thead><tr><th>Paper</th><th class="num">Coverage</th>` +
+        `<th class="num">Matched</th><th class="num">Unmatched</th><th>Status</th><th>Per coder</th></tr></thead>` +
+        `<tbody>${rows}</tbody></table>`;
+    });
   }
 
   // ---------------------------------------------------------------- conflicts
@@ -210,103 +389,178 @@
     return true;
   }
 
+  function emptyConflicts(message) {
+    $("#ag-conflist").innerHTML = `<div class="ag-empty">${esc(message)}</div>`;
+    $("#ag-conftail").innerHTML = "";
+  }
+
   async function loadConflicts({ append = false } = {}) {
+    const seq = ++S.seq;
     if (!append) S.shown = 0;
-    const q = new URLSearchParams({ master: S.master, status: S.status,
-                                    limit: "400", offset: String(S.shown) });
-    if (S.field) q.set("field", S.field);
-    if (S.study) q.set("study", S.study);
-    let d;
-    try {
-      const base = S.scope === "abstract" ? "api/agreement/abstract/conflicts"
-                                           : "api/agreement/conflicts";
-      d = await api(base + "?" + q.toString());
-    } catch (e) {
-      if (!append) $("#ag-conflist").innerHTML = `<div class="ag-empty">Could not load conflicts: ${esc(e.message)}</div>`;
+    if (tooFew()) {
+      S.conf = null; S.studies = []; S.study = "";
+      renderStudyList();
+      $("#ag-fields").innerHTML = "";
+      syncConflictToolbar(null);
+      emptyConflicts("Switch on at least two coders to compare them.");
+      loadViewer();
       return;
     }
-    S.conf = d;
-    S.studies = d.studies || [];
-    // keep the selection valid and default to the study with the most open conflicts
-    if (!S.study && S.studies.length) { S.study = S.studies[0].key; return loadConflicts(); }
-    if (S.study && !S.studies.some((s) => s.key === S.study)) {
-      S.study = S.studies.length ? S.studies[0].key : "";
-      if (S.study) return loadConflicts();
+    const byField = S.group === "field";
+    const q = new URLSearchParams({ status: S.status, limit: "200", offset: String(S.shown),
+                                    exclude: excludeParam() });
+    if (S.field) q.set("field", S.field);
+    if (!byField && S.study) q.set("study", S.study);
+    if (!append) $("#ag-conflist").classList.add("ag-stale");
+    let d;
+    try {
+      d = await withProgress(() => api(apiBase("conflicts") + "?" + q.toString()));
+    } catch (e) {
+      if (seq !== S.seq) return;
+      $("#ag-conflist").classList.remove("ag-stale");
+      if (!append) emptyConflicts(`Could not load conflicts: ${e.message}`);
+      return;
     }
-    if (!append) await holdStudyLock();
-    if (!append) { renderStudyList(); renderFieldList(d); syncConflictToolbar(d); }
-    const html = conflictCardsHtml(d.rows || []);
+    if (seq !== S.seq) return;
+    S.conf = append && S.conf ? { ...d, rows: [...S.conf.rows, ...d.rows] } : d;
+    S.studies = d.studies || [];
+    if (byField) {
+      // default to the field with the most work
+      const wanted = (d.fields || []).filter(inStatus);
+      if (!wanted.some((f) => f.name === S.field)) {
+        wanted.sort((a, b) => b.open - a.open || b.settled - a.settled);
+        const next = wanted.length ? wanted[0].name : "";
+        if (next !== S.field) { S.field = next; return loadConflicts(); }
+      }
+    } else {
+      // keep the selection valid and default to the study with the most open conflicts
+      if (S.study && !S.studies.some((s) => s.key === S.study)) S.study = "";
+      if (!S.study && S.studies.length) { S.study = S.studies[0].key; S.field = ""; return loadConflicts(); }
+      if (!append) await holdStudyLock();
+      if (seq !== S.seq) return;
+    }
+    if (!append) { renderStudyList(); renderFieldList(d); }
+    syncConflictToolbar(d);
+    const html = conflictCardsHtml(append ? d.rows || [] : S.conf.rows || []);
     const host = $("#ag-conflist");
+    host.classList.remove("ag-stale");
     if (append && html) host.insertAdjacentHTML("beforeend", html);
-    else host.innerHTML = html || `<div class="ag-empty">No ${esc(S.status)} conflicts${S.field ? " for this field" : ""} for this study.</div>`;
+    else host.innerHTML = html || `<div class="ag-empty">${esc(
+      S.status === "open" ? "Nothing open here for the selected coders."
+      : S.status === "settled" ? "Nothing settled here yet." : "No disagreements here.")}</div>`;
     S.shown += (d.rows || []).length;
     renderConflictTail(d);
-    $("#ag-confcount").textContent = `${d.total} ${S.status}`;
-    $("#ag-hint").textContent = S.field ? `field: ${S.field}` : `${(d.fields || []).length} fields`;
+    $("#ag-hint").textContent = "";
     if (!append) {
-      // Only (re)load the paper when the study actually changed, so advancing
-      // through conflicts never resets the PDF's scroll position.
-      if (S.viewerStudy !== S.study) await loadViewer();
-      if (S.fast) await activateCase(agCards()[0]);
+      if (byField) {
+        const first = agCards()[0];
+        if (first) await activateCase(first, { scroll: false });
+        else { S.study = ""; await loadViewer(); }
+      } else {
+        // Only (re)load the paper when the study actually changed, so advancing
+        // through conflicts never resets the PDF's scroll position.
+        if (S.viewerStudy !== S.study) await loadViewer();
+        if (S.fast) await activateCase(openCards()[0]);
+      }
     }
   }
 
+  const inStatus = (f) => S.status === "open" ? f.open > 0 : S.status === "settled" ? f.settled > 0
+    : f.open + f.settled + (f.rater_only || 0) > 0;
+
   function syncConflictToolbar(d) {
-    const full = S.scope === "fulltext" && !!S.study;
+    const byStudy = S.group === "study";
+    const full = S.scope === "fulltext" && byStudy && !!S.study && !!d;
     const maj = $("#ag-bulk-majority");
+    const why = $("#ag-bulk-why");
     const done = $("#ag-study-done");
-    if (maj) maj.hidden = !full;
+    const n = (d && d.majority_available) || 0;
+    if (maj) {
+      maj.hidden = !full;
+      maj.disabled = !n || !!S.locked;
+      maj.textContent = n ? `Settle majority (${n})` : "Settle majority";
+      maj.title = n ? "Give each open conflict of this paper the value most selected coders chose"
+        : "No open conflict here has a majority that may be applied automatically";
+    }
+    if (why) {
+      why.hidden = !full || !!n;
+      why.textContent = "no majority to apply";
+    }
     if (done) {
       done.hidden = !full;
       const st = d && d.study_status && d.study_status.status === "complete";
-      done.textContent = st ? "Reopen study" : "Mark complete";
+      done.textContent = st ? "Reopen paper" : "Mark complete";
       done.dataset.complete = st ? "1" : "0";
     }
     const sel = $("#ag-status");
     if (sel && sel.value !== S.status) sel.value = S.status;
-    const showSet = $("#ag-show-settled");
-    if (showSet) showSet.setAttribute("aria-pressed", S.status === "settled" ? "true" : "false");
-    const t = (d && d.totals) || {};
+    const count = $("#ag-confcount");
+    if (count) {
+      const what = S.status === "all" ? "conflicts" : S.status;
+      count.textContent = d ? `${num(d.total)} ${what} ${byStudy ? "in this " + (S.scope === "abstract" ? "record" : "paper") : "in this field"}` : "";
+      count.className = "ag-badge" + (d && d.total && S.status === "open" ? " warn" : "");
+      count.hidden = !d;
+    }
+    const t = (d && d.totals) || null;
     const cnt = $("#ag-totcounts");
     if (cnt) {
-      cnt.innerHTML = `<span class="ag-badge ok" title="Raters disagree and the consensus still has no value">${t.open || 0} open</span>` +
-        `<span class="ag-badge" title="Settled explicitly, or the reconciled consensus already holds a value">${t.settled || 0} settled</span>` +
-        `<span class="ag-badge" title="Disagreement exists only in rater files; Extraction has no such row">${t.rater_only || 0} rater-only</span>`;
+      cnt.innerHTML = !t ? "" : `<span class="lead">All ${S.scope === "abstract" ? "records" : "papers"}:</span>` +
+        `<span class="ag-badge${t.open ? " warn" : ""}" title="The coders disagree and nothing has been decided">${num(t.open)} open</span>` +
+        `<span class="ag-badge ok" title="Decided here, or the consensus coding already holds a value">${num(t.settled)} settled</span>` +
+        (S.scope === "fulltext"
+          ? `<span class="ag-badge" title="The row exists only in a coder's file, so there is nothing to settle it into">${num(t.rater_only)} not in consensus</span>`
+          : "");
     }
+    const unit = S.scope === "abstract" ? "Records" : "Papers";
+    const head = $("#ag-studyhead");
+    if (head) {
+      head.firstChild.textContent = unit + " ";
+      head.hidden = !byStudy;
+      $("#ag-studies").hidden = !byStudy;
+    }
+    $('#ag-group [data-aggroup="study"]').textContent = S.scope === "abstract" ? "By record" : "By paper";
+    const list = $("#ag-toggle-list");
+    if (list) list.textContent = (byStudy ? (labelForStudy(S.study) || `${unit} & fields`) : "Fields") + " ▾";
   }
+
+  const labelForStudy = (key) => {
+    const s = S.studies.find((x) => x.key === key);
+    return s ? s.label || s.key : key;
+  };
 
   function renderConflictTail(d) {
     const tail = $("#ag-conftail");
     if (!tail) return;
     if (S.shown < d.total) {
-      tail.innerHTML = `<button class="btn" id="ag-more">Load more (${S.shown} of ${d.total})</button>`;
+      tail.innerHTML = `<button class="btn" id="ag-more">Load more (${S.shown} of ${num(d.total)})</button>`;
       $("#ag-more").addEventListener("click", () => loadConflicts({ append: true }));
     } else {
-      tail.innerHTML = d.total ? `<p class="an-note">Showing all ${d.total} conflict(s).</p>` : "";
+      tail.innerHTML = "";
     }
   }
 
   function renderFieldList(d) {
-    let fields = (d.fields || []).slice();
-    if (S.status === "open") fields = fields.filter((f) => (f.open || 0) > 0);
-    else if (S.status === "settled") fields = fields.filter((f) => (f.settled || 0) > 0);
+    const byField = S.group === "field";
+    const fields = (d.fields || []).filter(inStatus);
     fields.sort((a, b) => (b.open - a.open) || a.label.localeCompare(b.label));
     const totalOpen = fields.reduce((n, f) => n + f.open, 0);
     const totalSettled = fields.reduce((n, f) => n + f.settled, 0);
     const item = (name, label, open, settled, active) =>
-      `<button class="ag-fieldbtn${active ? " active" : ""}" data-field="${esc(name)}">
+      `<button class="ag-fieldbtn${active ? " active" : ""}" data-field="${esc(name)}" title="${esc(label)}">
         <span class="grow">${esc(label)}</span>` +
-      `<span class="cnt${open ? "" : " zero"}">${open}</span>` +
-      (settled ? `<span class="cnt settled">${settled}</span>` : "") + `</button>`;
-    let html = item("", "All fields", totalOpen, totalSettled, !S.field);
-    const groups = {};
-    fields.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f); });
-    Object.keys(groups).sort().forEach((g) => {
-      html += `<div class="ag-fieldgrp">${esc(g)}</div>`;
-      groups[g].forEach((f) => {
-        html += item(f.name, f.label, f.open, f.settled, S.field === f.name);
+      `<span class="cnt${open ? "" : " zero"}" title="open">${num(open)}</span>` +
+      (settled ? `<span class="cnt settled" title="settled">${num(settled)}</span>` : "") + `</button>`;
+    let html = byField ? "" : item("", "All fields", totalOpen, totalSettled, !S.field);
+    if (byField) {
+      html += fields.map((f) => item(f.name, f.label, f.open, f.settled, S.field === f.name)).join("");
+    } else {
+      const groups = {};
+      fields.forEach((f) => { (groups[f.group] = groups[f.group] || []).push(f); });
+      Object.keys(groups).sort().forEach((g) => {
+        html += `<div class="ag-fieldgrp">${esc(g)}</div>`;
+        groups[g].forEach((f) => { html += item(f.name, f.label, f.open, f.settled, S.field === f.name); });
       });
-    });
+    }
     $("#ag-fields").innerHTML = html;
     const fc = $("#ag-fieldcount");
     if (fc) fc.textContent = String(fields.length);
@@ -318,24 +572,15 @@
     if (count) count.textContent = String(S.studies.length);
     if (!host) return;
     if (!S.studies.length) {
-      host.innerHTML = `<div class="ag-empty">No conflicted studies.</div>`;
+      host.innerHTML = `<div class="ag-empty">${S.status === "settled" ? "Nothing settled yet." : "No conflicts."}</div>`;
       return;
     }
-    const studiesToShow = S.studies.filter((s) => {
-      if (S.status === "open") return s.n_open > 0;
-      if (S.status === "settled") return s.n_settled > 0;
-      return true;  // "all"
-    });
-    if (!studiesToShow.length) {
-      host.innerHTML = `<div class="ag-empty">${S.showSettled ? "No studies with settled conflicts." : "No conflicted studies."}</div>`;
-      return;
-    }
-    host.innerHTML = studiesToShow.map((s) => {
+    host.innerHTML = S.studies.map((s) => {
       const act = s.key === S.study ? " active" : "";
       const done = s.status === "complete" ? " done" : "";
       return `<button type="button" class="ag-studybtn${act}${done}" data-study="${esc(s.key)}" title="${esc(s.label || s.key)}">` +
         `<span class="t">${esc(s.label || s.key)}</span>` +
-        `<span class="n">${s.n_open}<i>open</i></span>` +
+        (s.n_open ? `<span class="n">${s.n_open}<i>open</i></span>` : "") +
         (s.n_settled ? `<span class="n settled">${s.n_settled}<i>settled</i></span>` : "") +
         `</button>`;
     }).join("");
@@ -347,41 +592,28 @@
     if (!host) return;
     if (S.scope !== "abstract") { host.hidden = true; host.innerHTML = ""; return; }
     host.hidden = false;
-    host.innerHTML = `<div class="ag-llmexcl"><div class="ag-llmexcl-head">` +
-      `<h3>LLM excluded · raters would include</h3></div><p class="an-note">Loading…</p></div>`;
+    host.innerHTML = `<p class="an-note">Loading…</p>`;
     try {
-      renderLlmExcluded(await api("api/agreement/abstract/llm-excluded"));
+      renderLlmExcluded(await api("api/agreement/abstract/llm-excluded?" +
+        new URLSearchParams({ exclude: excludeParam() })));
     } catch (e) {
-      host.innerHTML = `<div class="ag-empty">Could not load LLM/rater disagreements: ${esc(e.message)}</div>`;
+      host.innerHTML = `<div class="ag-empty">Could not load the list: ${esc(e.message)}</div>`;
     }
   }
 
   function renderLlmExcluded(d) {
     const host = $("#ag-llmexcl");
-    if (!host) return;
+    if (!host || S.scope !== "abstract") return;
     const rows = (d && d.rows) || [];
-    const head = `<div class="ag-llmexcl-head"><h3>LLM excluded · raters would include</h3>` +
-      `<span class="pill">${rows.length}</span></div>`;
-    if (!rows.length) {
-      host.innerHTML = `<div class="ag-llmexcl">${head}` +
-        `<p class="an-note">No records the LLM excluded that a rater would include.</p></div>`;
-      return;
-    }
-    host.innerHTML = `<div class="ag-llmexcl">${head}` +
-      `<p class="an-note">Records the LLM abstract screen excluded (a C1–C4 “No”) but at least one ` +
-      `rater would include. Open one to re-screen it in the abstract stage.</p>` +
-      `<div class="ag-llmexcl-list">${rows.map((r) => `
+    host.innerHTML = `<details class="ag-llmexcl"><summary>AI excluded, a coder would include <span class="pill">${rows.length}</span></summary>` +
+      (rows.length ? `<div class="ag-llmexcl-list">${rows.map((r) => `
         <div class="ag-llmexcl-row">
           <div class="ag-llmexcl-info">
-            <div class="t">${esc(r.title || r.key)}</div>
-            <div class="m">${esc([r.authors, r.year, r.an ? "an " + r.an : ""].filter(Boolean).join(" · "))}</div>
+            <div class="t" title="${esc(r.title || r.key)}">${esc(r.title || r.key)}</div>
+            <div class="m">${esc([r.year, "include: " + (r.include_raters || []).join(", ")].filter(Boolean).join(" · "))}</div>
           </div>
-          <div class="ag-llmexcl-raters">${(r.include_raters || []).map((c) =>
-            `<span class="ag-chip" title="${esc(c)} would include">` +
-            `<span class="who">${esc(c)}</span><b>Include</b></span>`).join("")}</div>
-          <button class="btn" data-act="open-screen" data-uid="${esc(r.key)}">` +
-            `${icon("i-list")} Open in screening</button>
-        </div>`).join("")}</div></div>`;
+          <button class="btn icon" data-act="open-screen" data-uid="${esc(r.key)}" title="Open in screening" aria-label="Open in screening">${icon("i-list")}</button>
+        </div>`).join("")}</div>` : `<p class="an-note">None.</p>`) + `</details>`;
   }
 
   function openInScreening(uid) {
@@ -392,9 +624,77 @@
     window.dispatchEvent(new CustomEvent("cs:screen-open", { detail: { uid: id } }));
   }
 
+  // ---------------------------------------------------------------- cards
+  const caseKey = (r) => [r.key, r.case_id, r.field].join("\u0001");
+
+  function chipHtml(r, who, value, i, extra = "") {
+    const name = who === "LLM/base" ? "AI screen" : who;
+    const inner = (S.fast && !r.rater_only && i !== null ? `<span class="k">${i + 1}</span>` : "") +
+      `<span class="who">${esc(name)}</span><b>${esc(labelOf(r, value))}</b>`;
+    if (r.rater_only) return `<span class="ag-chip static">${inner}</span>`;
+    const maj = !r.settled && r.majority && r.majority === value;
+    return `<button type="button" class="ag-chip${maj ? " majority" : ""}${extra}" data-act="set" data-value="${esc(value)}"` +
+      ` title="Settle with ${esc(name)}'s value${maj ? " (the majority)" : ""}">${inner}</button>`;
+  }
+
+  function pickerHtml(r) {
+    if (r.rater_only) return "";
+    let control;
+    if (!r.multi && (r.levels || []).length) {
+      control = `<select class="select ag-levelsel" aria-label="Another value"><option value="" selected>— choose —</option>` +
+        r.levels.map((l) => `<option value="${esc(l)}">${esc(labelOf(r, l))}</option>`).join("") + `</select>`;
+    } else {
+      control = `<input class="input ag-leveltext" placeholder="Several values: a + b" spellcheck="false" aria-label="Another value">`;
+    }
+    return `<div class="ag-levels">${control}<button type="button" class="btn ag-levelset" data-act="set" disabled>Settle</button></div>`;
+  }
+
+  function cardHtml(r) {
+    const settledVal = r.resolution || r.master_value || "";
+    const dv = r.dv_name ? ` · ${r.dv_name}` : (r.dv_index !== null && r.dv_index !== undefined ? ` · outcome ${r.dv_index + 1}` : "");
+    const expanded = S.expanded.has(caseKey(r));
+    const attrs = `data-key="${esc(r.key)}" data-study="${esc(r.study_id)}" data-case="${esc(r.case_id || "")}"` +
+      ` data-dv="${r.dv_index === null || r.dv_index === undefined ? "" : r.dv_index}" data-dvname="${esc(r.dv_name || "")}"` +
+      ` data-field="${esc(r.field)}" data-label="${esc(r.field_label || r.field)}" data-ck="${esc(caseKey(r))}"`;
+    const proof = r.source_quote
+      ? `<blockquote class="ag-proof"><span class="ag-proof-tag">p. ${esc(r.source_page || "?")}${r.source_coder ? ` · quoted by ${esc(r.source_coder)}` : ""}</span>${esc(r.source_quote)}</blockquote>`
+      : "";
+    const chips = Object.entries(r.values || {}).map(([who, val], i) => chipHtml(r, who, val, i)).join("");
+    // in the field queue each card names its paper (an abstract record by its title)
+    const where = S.scope === "abstract" ? labelForStudy(r.key) : r.key;
+    const badges = (r.rater_only ? ` <span class="ag-badge" title="Only in a coder's file: there is no consensus row to settle into">not in consensus</span>` : "") +
+      (r.settled && r.applied === false && r.apply_note
+        ? ` <span class="ag-badge warn" title="${esc(r.apply_note)}">recorded, not written to consensus</span>` : "");
+
+    if (r.settled) {
+      const by = r.settled_by ? `by ${r.settled_by}` : "already in consensus";
+      return `<div class="ag-confcard settled${expanded ? " expanded" : ""}" ${attrs} data-settled="1">
+        <div class="ag-line">
+          <button type="button" class="ag-expand" data-act="expand" aria-expanded="${expanded}" title="${expanded ? "Hide" : "Show"} the coders' values">
+            <span class="tick">✓</span>
+            <span class="what">${S.group === "field" ? `<b>${esc(where)}</b> · ` : ""}${esc(r.field_label)}${esc(dv)}</span>
+            <span class="val">${esc(labelOf(r, settledVal))}</span>
+            <span class="by">${esc(by)}</span>
+          </button>
+          ${r.settled_by ? `<button type="button" class="btn ag-undo" data-act="clear" title="Remove this decision and restore what was there before">Undo</button>` : ""}
+        </div>${badges}
+        ${expanded ? `${proof}<div class="ag-values">${chips}</div>${pickerHtml(r)}` : ""}
+      </div>`;
+    }
+    return `<div class="ag-confcard${r.rater_only ? " rateronly" : ""}" ${attrs}>
+        <div class="ag-confhead">
+          ${S.group === "field" ? `<span class="sid">${esc(where)}${S.scope === "abstract" ? "" : ` · ${esc(r.study_id)}`}</span>` : ""}
+          <span class="fld">${esc(r.field_label)}${esc(dv)}${badges}</span>
+        </div>
+        ${proof}
+        <div class="ag-values">${chips}</div>
+        ${pickerHtml(r)}
+      </div>`;
+  }
+
   function conflictCardsHtml(rows) {
     if (!rows.length) return "";
-    const num = S.fast;
+    if (S.group === "field") return rows.map(cardHtml).join("");
     // Multiple experiments per paper: group the cards by Study_ID so every
     // experiment gets its own section instead of one undifferentiated list.
     const groups = new Map();
@@ -403,79 +703,43 @@
       if (!groups.has(sid)) groups.set(sid, []);
       groups.get(sid).push(r);
     });
-    const cardHtml = (r) => {
-      const entries = Object.entries(r.values || {});
-      let chips = entries.map(([rater, val], i) => {
-        const isMaj = r.majority && r.majority === val ? " majority" : "";
-        return `<button class="ag-chip${isMaj}" data-act="set" data-value="${esc(val)}" title="Settle with ${esc(rater)}'s value">` +
-          (num ? `<span class="k">${i + 1}</span>` : "") +
-          `<span class="who">${esc(rater)}</span><b>${esc(labelOf(r, val))}</b></button>`;
-      }).join("");
-      if (r.consensus_value) {
-        chips += `<button class="ag-chip consensus" data-act="set" data-value="${esc(r.consensus_value)}" title="Current value in Extraction/${esc(r.key)}.json — click to settle with it">` +
-          `<span class="who">Consensus</span><b>${esc(labelOf(r, r.consensus_value))}</b></button>`;
-      }
-      const settledVal = r.resolution || r.master_value || "";
-      const settledWho = r.settled_by ? `Master · ${r.settled_by}`
-        : (r.state === "settled" ? "Consensus" : "Master");
-      const applyBadge = (r.settled && r.applied === false && r.apply_note)
-        ? `<span class="ag-badge warn" title="${esc(r.apply_note)}">not in consensus</span>`
-        : "";
-      const master = r.settled
-        ? `<div class="ag-values"><span class="ag-chip master"><span class="who">${esc(settledWho)}</span><b>${esc(labelOf(r, settledVal))}</b></span>
-             ${applyBadge}
-             ${r.settled_by ? `<button class="ag-chip clear" data-act="clear" title="Undo this settlement and restore the consensus value">Clear</button>` : ""}</div>`
-        : (r.rater_only
-          ? `<div class="ag-values"><span class="ag-badge warn" title="This disagreement exists only in rater files; Extraction/${esc(r.key)}.json has no such row, so there is nothing to settle here.">rater-only row · not in consensus</span></div>`
-          : "");
-      let picker = "";
-      if (!r.rater_only) {
-        if (!r.multi && (r.levels || []).length) {
-          const opts = r.levels.map((l) => `<option value="${esc(l)}"${l === r.consensus_value ? " selected" : ""}>${esc(labelOf(r, l))}</option>`).join("");
-          picker = `<div class="ag-levels"><select class="select ag-levelsel">${opts}</select>` +
-                   `<button class="btn ag-levelset" data-act="set">Settle</button></div>`;
-        } else {
-          picker = `<div class="ag-levels"><input class="input ag-leveltext" placeholder="label + label" value="${esc(r.consensus_value || "")}" spellcheck="false" style="max-width:220px">` +
-                   `<button class="btn ag-levelset" data-act="set">Settle</button></div>`;
-        }
-      }
-      const dv = r.dv_name ? ` · ${esc(r.dv_name)}` : (r.dv_index !== null && r.dv_index !== undefined ? ` · DV ${r.dv_index + 1}` : "");
-      const targetBadge = r.rater_only
-        ? ` <span class="ag-badge warn" title="This row only exists in rater files, not in Extraction/${esc(r.key)}.json">rater-only row</span>`
-        : (r.derived ? ` <span class="ag-badge" title="Derived from dv_name">derived</span>` : "");
-      return `<div class="ag-confcard${r.settled ? " settled" : ""}${r.rater_only ? " rateronly" : ""}" data-key="${esc(r.key)}" data-study="${esc(r.study_id)}"
-                   data-case="${esc(r.case_id || "")}" data-dv="${r.dv_index === null || r.dv_index === undefined ? "" : r.dv_index}"
-                   data-dvname="${esc(r.dv_name || "")}" data-field="${esc(r.field)}" data-label="${esc(r.field_label || r.field)}"
-                   data-multi="${r.multi ? "1" : "0"}">
-        <div class="ag-confhead">
-          <span class="sid">${esc(r.study_id)}</span>
-          <span class="fld">${esc(r.field_label)}${dv}${targetBadge}</span>
-          <span class="meta">${esc(r.key)} · ${r.kind}${r.multi ? " · multi" : ""}</span>
-        </div>
-        ${r.source_quote ? `<div class="ag-proof"><span class="ag-proof-tag">proof · p.${r.source_page || "?"}</span><span class="ag-proof-text">${esc(r.source_quote)}</span></div>` : ""}
-        <div class="ag-values">${chips}</div>
-        ${master}${picker}
-      </div>`;
-    };
-    return [...groups.entries()].map(([sid, list]) => {
+    const ordered = [...groups.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]), undefined, { numeric: true }));
+    return ordered.map(([sid, list]) => {
       const nSettled = list.filter((r) => r.settled).length;
-      const nOpen = list.length - nSettled;
-      return `<div class="ag-exphead"><span>${esc(sid)}</span><span class="cnt">` +
-        `${nOpen} open</span>` +
+      const nOpen = list.filter((r) => !r.settled && !r.rater_only).length;
+      const head = S.scope === "abstract" ? labelForStudy(sid) : sid;
+      return `<div class="ag-exphead"><span>${esc(head)}</span><span class="cnts">` +
+        (nOpen ? `<span class="cnt">${nOpen} open</span>` : "") +
         (nSettled ? `<span class="cnt settled">${nSettled} settled</span>` : "") +
-        `</div>` + list.map(cardHtml).join("");
+        `</span></div>` + list.map(cardHtml).join("");
     }).join("");
+  }
+
+  function rerenderCards() {
+    const host = $("#ag-conflist");
+    if (!host || !S.conf) return;
+    const activeKey = $("#ag-conflist .ag-confcard.active")?.dataset.ck;
+    const html = conflictCardsHtml(S.conf.rows || []);
+    if (html) host.innerHTML = html;
+    if (activeKey) agCards().forEach((c) => c.classList.toggle("active", c.dataset.ck === activeKey));
   }
 
   // ---------------------------------------------------------------- fast mode
   const agCards = () => $$("#ag-conflist .ag-confcard");
+  const openCards = () => agCards().filter((c) => !c.dataset.settled && !c.classList.contains("rateronly"));
+  const viewerShown = () => { const v = $("#ag-viewer"); return !!v && v.offsetParent !== null; };
 
-  async function activateCase(card) {
+  async function activateCase(card, { scroll = true } = {}) {
     if (!card) return;
     agCards().forEach((c) => c.classList.toggle("active", c === card));
-    S.activeKey = card.dataset.key;
-    try { card.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { /* ignore */ }
-    if (S.scope !== "fulltext") return;
+    if (scroll) { try { card.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch { /* ignore */ } }
+    if (S.group === "field" && card.dataset.key !== S.study) {
+      S.study = card.dataset.key;
+      resetAgFind();
+      await holdStudyLock();
+    }
+    if (S.viewerStudy !== S.study) await loadViewer();
+    if (S.scope !== "fulltext" || !viewerShown()) return;
     await ensurePdfViewer();
     await locateCase(card);
   }
@@ -562,13 +826,13 @@
         return;
       }
     }
-    // Fall back to keyword search (blue) when no saved proof location.
-    // In fast mode, don't open/focus the find bar - just search for highlights.
-    if (!S.fast && agFindToggle) agFindToggle.open("");
+    // Fall back to keyword search (blue) when no saved proof location.  The find
+    // bar is not opened: a card is also activated automatically, and opening it
+    // would take the keyboard focus away from the card.
     const field = card.dataset.field || "";
     const terms = [];
     (AG_LOCATE[field] || []).forEach((t) => terms.push(t));
-    card.querySelectorAll("[data-act='set'] b").forEach((b) => terms.push(b.textContent));
+    card.querySelectorAll(".ag-chip b").forEach((b) => terms.push(b.textContent));
     if (card.dataset.label) terms.push(card.dataset.label);
     const seen = new Set();
     const inp = $("#ag-find");
@@ -594,42 +858,47 @@
     const b = $("#ag-fast");
     if (b) b.setAttribute("aria-pressed", S.fast ? "true" : "false");
     document.body.classList.toggle("ag-fast", S.fast);
-    if (S.tab !== "conflicts") return;
-    const host = $("#ag-conflist");
-    if (host) host.innerHTML = conflictCardsHtml((S.conf && S.conf.rows) || []);
-    if (S.fast) { ensurePdfViewer().then(() => activateCase(agCards()[0])); }
+    if (S.tab !== "conflicts") { if (S.fast) setTab("conflicts"); return; }
+    rerenderCards();
+    if (S.fast) { activateCase(openCards()[0]); }
     else agCards().forEach((c) => c.classList.remove("active"));
   }
 
-  async function fastKeydown(e) {
-    if (window.CS.currentView() !== "agreement" || S.tab !== "conflicts") return;
+  /* Keys settle only in Fast resolve, and only an open conflict that is
+     visibly selected: never a default, never on key repeat. */
+  function fastKeydown(e) {
+    if (e.key === "Escape") closeInfo();
+    if (!S.fast || window.CS.currentView() !== "agreement" || S.tab !== "conflicts") return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
     const t = e.target;
+    const card = $("#ag-conflist .ag-confcard.active");
+    if (t && t.classList && t.classList.contains("ag-levelsel")) {
+      if (e.key === "Enter" && t.value && !e.repeat) { e.preventDefault(); resolveCard(t.closest(".ag-confcard"), t.value); }
+      return;
+    }
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const active = $("#ag-conflist .ag-confcard.active");
-    if (!S.fast && !active) return;
     // Tab / Shift+Tab move between conflicts (Shift+Tab = previous).
     if (e.key === "Tab") {
-      const cards = agCards();
+      const cards = openCards();
       if (!cards.length) return;
       e.preventDefault();
-      let idx = active ? cards.indexOf(active) : -1;
+      let idx = card ? cards.indexOf(card) : -1;
       idx = e.shiftKey ? (idx <= 0 ? cards.length - 1 : idx - 1)
                       : (idx >= cards.length - 1 ? 0 : idx + 1);
       activateCase(cards[idx]);
       return;
     }
-    const card = active || agCards()[0];
-    if (!card) return;
+    if (!card || card.dataset.settled || card.classList.contains("rateronly") || e.repeat) return;
     if (/^[1-9]$/.test(e.key)) {
-      const chips = card.querySelectorAll("[data-act='set'][data-value]");
+      const chips = card.querySelectorAll("button.ag-chip[data-value]");
       const chip = chips[Number(e.key) - 1];
       if (chip) { e.preventDefault(); resolveCard(card, chip.dataset.value); }
       return;
     }
-    if (e.key === "Enter") {
+    // Enter on a focused button is that button's own click.
+    if (e.key === "Enter" && !(t && t.tagName === "BUTTON")) {
       const sel = card.querySelector(".ag-levelsel");
-      if (sel) { e.preventDefault(); resolveCard(card, sel.value); }
+      if (sel && sel.value) { e.preventDefault(); resolveCard(card, sel.value); }
     }
   }
 
@@ -893,7 +1162,9 @@
       host.classList.remove("pdf-mode");
       host.innerHTML = `<p class="side-hint" style="padding:16px">Loading abstract…</p>`;
       try {
-        const d = await api(`api/screening/abstract/${encodeURIComponent(S.study)}`);
+        const want = S.study;
+        const d = await api(`api/screening/abstract/${encodeURIComponent(want)}`);
+        if (want !== S.study || S.scope !== "abstract") return;
         const rec = d.record || {};
         host.innerHTML = `<article class="ag-abs">` +
           `<h2 class="ag-abs-title">${esc(rec.title || "(no title)")}</h2>` +
@@ -908,7 +1179,9 @@
       host.classList.add("pdf-mode");
       host.innerHTML = `<p class="side-hint" style="padding:16px">Loading PDF…</p>`;
       try {
-        const info = await api(`api/pdfinfo/${encodeURIComponent(S.study)}`);
+        const want = S.study;
+        const info = await api(`api/pdfinfo/${encodeURIComponent(want)}`);
+        if (want !== S.study || S.scope !== "fulltext" || S.viewer !== "pdf") return;
         S.pages = info.pages || 0;
         S.pageSize = info.size || null;
         if (!S.pages) {
@@ -928,7 +1201,9 @@
     host.classList.remove("pdf-mode");
     host.innerHTML = `<p class="side-hint" style="padding:16px">Loading text…</p>`;
     try {
-      const d = await api(`api/text/${encodeURIComponent(S.study)}`);
+      const want = S.study;
+      const d = await api(`api/text/${encodeURIComponent(want)}`);
+      if (want !== S.study || S.scope !== "fulltext" || S.viewer !== "text") return;
       host.innerHTML = d.text
         ? `<pre class="text ag-text">${esc(d.text)}</pre>`
         : `<div class="ag-empty">No extracted text for this study.</div>`;
@@ -937,181 +1212,267 @@
     }
   }
 
-  async function resolveCard(card, value) {
-    if (S.busy) return;
-    if (lockedNow()) return;
-    const master = (S.master || "Master").trim();
-    if (!master) { toast("Enter the Master name first", "err"); $("#ag-master").focus(); return; }
-    const prevIdx = Math.max(0, agCards().indexOf(card));
+  // ---------------------------------------------------------------- writing
+  /* A toast with an Undo button, long enough to reach it. */
+  function undoToast(message, sub, undo) {
+    const host = document.getElementById("toasts");
+    if (!host) return;
+    host.querySelectorAll(".ag-toast").forEach((n) => n.remove());
+    const t = document.createElement("div");
+    t.className = "toast ok ag-toast";
+    t.innerHTML = `${icon("i-check")}<div class="grow"><div>${esc(message)}</div>` +
+      (sub ? `<div class="sub">${esc(sub)}</div>` : "") + `</div><button type="button">Undo</button>`;
+    host.appendChild(t);
+    const timer = setTimeout(() => t.remove(), 12000);
+    $("button", t).addEventListener("click", () => { clearTimeout(timer); t.remove(); undo(); });
+  }
+
+  const resolveUrl = (scope) => scope === "abstract" ? "api/agreement/abstract/resolve" : "api/agreement/resolve";
+
+  /* Clear recorded decisions again (the one undo path: resolve with no value). */
+  async function unsettle(scope, bodies) {
+    if (S.busy) { toast("Still saving — try again", "err"); return; }
     S.busy = true;
+    let done = 0, note = "";
     try {
-      const base = S.scope === "abstract" ? "api/agreement/abstract/resolve"
-                                           : "api/agreement/resolve";
-      const res = await api(base, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          master, key: card.dataset.key, study_id: card.dataset.study,
-          field: card.dataset.field,
-          case_id: card.dataset.case || "",
-          dv_index: card.dataset.dv === "" ? null : Number(card.dataset.dv),
-          dv_name: card.dataset.dvname || "",
-          value: value,
-        }),
-      });
-      const sub = (res && res.applied === false && res.apply_note) ? res.apply_note : master;
-      toast(value === null ? "Resolution cleared" : "Conflict settled", "ok", sub);
-      await loadConflicts();
-      if (S.tab === "conflicts") {
-        const cards = agCards();
-        const nextIdx = S.status === "open" ? Math.min(prevIdx, cards.length - 1)
-                                            : Math.min(prevIdx + 1, cards.length - 1);
-        if (nextIdx >= 0 && cards[nextIdx]) await activateCase(cards[nextIdx]);
+      for (const body of bodies) {
+        const res = await post(resolveUrl(scope), { ...body, master: S.master, value: null });
+        note = res.note || note;
+        done += 1;
       }
+      toast(done === 1 ? "Decision undone" : `${done} decisions undone`, "ok", note);
+    } catch (e) {
+      toast("Could not undo", "err", String(e.message || e));
+    } finally {
+      S.busy = false;
+    }
+    if (S.scope === scope && bodies.length) {
+      if (S.group === "study") S.study = bodies[0].key;
+      await loadConflicts();
+    }
+  }
+
+  async function resolveCard(card, value) {
+    // a dimmed list is about to be replaced: its cards take no decision
+    if (S.busy || !card || $("#ag-conflist").classList.contains("ag-stale")) return;
+    const clearing = value === null;
+    if (!clearing && !String(value).trim()) return;
+    S.busy = true;
+    const list = agCards();
+    const prevIdx = Math.max(0, list.indexOf(card));
+    const scope = S.scope;
+    const body = { key: card.dataset.key, study_id: card.dataset.study, field: card.dataset.field,
+                   case_id: card.dataset.case || "",
+                   dv_index: card.dataset.dv === "" ? null : Number(card.dataset.dv),
+                   dv_name: card.dataset.dvname || "" };
+    const row = (S.conf?.rows || []).find((r) => caseKey(r) === card.dataset.ck);
+    let saved = false;
+    try {
+      if (card.dataset.key !== S.study) S.study = card.dataset.key;
+      await holdStudyLock();
+      if (lockedNow()) { S.busy = false; return; }
+      const res = await post(resolveUrl(scope), { ...body, master: S.master, value });
+      saved = true;
+      if (clearing) {
+        toast("Decision undone", "ok", res.note || "");
+      } else {
+        const shown = row ? labelOf(row, value) : value;
+        undoToast(`Settled: ${card.dataset.label} = ${shown}`,
+          res.applied === false && res.apply_note ? res.apply_note
+            : `${scope === "abstract" ? "" : card.dataset.key + " · "}as ${S.master}`,
+          () => unsettle(scope, [body]));
+      }
+    } catch (e) {
+      toast(clearing ? "Could not undo" : "Could not settle", "err", String(e.message || e));
+    }
+    try {
+      if (!saved) return;
+      S.expanded.delete(card.dataset.ck);
+      await loadConflicts();
+    } finally {
+      S.busy = false;
+    }
+    if (S.tab === "conflicts" && S.fast) {
+      const cards = openCards();
+      const next = cards.length ? cards[Math.min(prevIdx, cards.length - 1)] : null;
+      if (next) await activateCase(next);
+    }
+  }
+
+  async function settleMajority() {
+    const n = (S.conf && S.conf.majority_available) || 0;
+    if (S.busy || S.scope !== "fulltext" || !S.study || !n) return;
+    if (lockedNow()) return;
+    const key = S.study;
+    const ok = await window.CS.confirmDialog("Settle by majority?",
+      `${n} open conflict${n === 1 ? "" : "s"} in ${key} will take the value most of the selected coders gave ` +
+      `(${activeRaters().join(", ")}). It is written into the consensus coding under the name ${S.master}. ` +
+      "Judgement fields are left for you.", `Settle ${n}`);
+    if (!ok || S.busy) return;
+    S.busy = true;
+    let res = null;
+    try {
+      res = await post("api/agreement/settle-bulk", { master: S.master, key, mode: "majority",
+        field: S.field || "", exclude: [...S.exclude] });
     } catch (e) {
       toast("Could not settle", "err", String(e.message || e));
     } finally {
       S.busy = false;
     }
-  }
-
-  async function settleBulk(mode) {
-    if (S.busy || S.scope !== "fulltext" || !S.study) return;
-    if (lockedNow()) return;
-    const master = (S.master || "Master").trim();
-    if (!master) { toast("Enter the Master name first", "err"); $("#ag-master").focus(); return; }
-    S.busy = true;
-    try {
-      const res = await api("api/agreement/settle-bulk", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ master, key: S.study, mode: "majority", field: S.field || "" }),
-      });
-      toast(`Settled ${res.settled || 0} conflict(s)`, "ok",
-            res.skipped ? `${res.skipped} without a majority` : master);
-      await loadConflicts();
-    } catch (e) {
-      toast("Bulk settle failed", "err", String(e.message || e));
-    } finally {
-      S.busy = false;
+    if (!res) return;
+    if (res.settled) {
+      undoToast(`Settled ${res.settled} conflict${res.settled === 1 ? "" : "s"} by majority`, key,
+        () => unsettle("fulltext", res.entries || []));
     }
+    await loadConflicts();
   }
 
   async function toggleStudyComplete() {
     if (S.busy || S.scope !== "fulltext" || !S.study) return;
     if (lockedNow()) return;
-    const master = (S.master || "Master").trim();
+    const key = S.study;
     const btn = $("#ag-study-done");
     const status = (btn && btn.dataset.complete === "1") ? "open" : "complete";
+    const open = (S.studies.find((s) => s.key === key) || {}).n_open || 0;
+    if (status === "complete" && open) {
+      const ok = await window.CS.confirmDialog("Mark complete?",
+        `${key} still has ${open} open conflict${open === 1 ? "" : "s"}.`, "Mark complete anyway");
+      if (!ok) return;
+    }
+    const send = (value) => post("api/agreement/study-status",
+      { master: S.master, key, status: value, scope: "fulltext", exclude: [...S.exclude] });
     S.busy = true;
     try {
-      await api("api/agreement/study-status", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ master, key: S.study, status, scope: S.scope }),
+      await send(status);
+      undoToast(status === "complete" ? "Paper marked complete" : "Paper reopened", key, async () => {
+        try { await send(status === "complete" ? "open" : "complete"); await loadConflicts(); }
+        catch (e) { toast("Could not undo", "err", String(e.message || e)); }
       });
-      toast(status === "complete" ? "Study marked complete" : "Study reopened", "ok", S.study);
-      await loadConflicts();
     } catch (e) {
-      toast("Could not update study status", "err", String(e.message || e));
+      toast("Could not update the paper", "err", String(e.message || e));
     } finally {
       S.busy = false;
     }
+    await loadConflicts();
   }
 
   // ---------------------------------------------------------------- wiring
+  function refresh() {
+    if (S.tab === "reliability") loadReliability();
+    else loadConflicts();
+  }
+
   function setTab(tab) {
     S.tab = tab;
     $$("#ag-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.agtab === tab));
     $("#ag-panel-reliability").hidden = tab !== "reliability";
     $("#ag-panel-conflicts").hidden = tab !== "conflicts";
-    if (tab === "reliability") loadReliability();
-    else { loadConflicts(); }
+    $("#ag-hint").textContent = "";
+    closeInfo();
+    refresh();
   }
 
-  function setScope(scope) {
-    S.scope = scope;
-    $$("#ag-scope button").forEach((b) => b.classList.toggle("active", b.dataset.agscope === scope));
+  function resetSelection() {
     S.field = "";
     S.study = "";
-    S.viewer = "";
     S.viewerStudy = null;
     S.pages = null;
     S.page = 1;
-    $("#ag-confnote").innerHTML = scope === "abstract"
-      ? "Click a coder's value to settle the abstract conflict; every decision is saved in <code>Codings/_settlements.json</code>."
-      : "Click a rater's value (or the current consensus value) to settle the conflict; all decisions are saved in <code>Codings/_settlements.json</code> and written to the consensus coding <code>Extraction/&lt;Key&gt;.json</code>.";
-    if (S.tab === "reliability") loadReliability();
-    else loadConflicts();
+    S.expanded.clear();
+  }
+
+  async function setScope(scope) {
+    if (scope === S.scope) return;
+    releaseStudyLock();
+    S.scope = scope;
+    S.seq += 1;                             // answers still on their way are void
+    S.relSeq += 1;
+    $$("#ag-scope button").forEach((b) => b.classList.toggle("active", b.dataset.agscope === scope));
+    resetSelection();
+    S.viewer = "";
+    // nothing of the other stage may stay on screen while this one loads
+    ["#ag-rel-table", "#ag-kpis", "#ag-rel-warn", "#ag-dv-align", "#ag-conflist", "#ag-studies",
+     "#ag-fields", "#ag-raters", "#ag-conftail"].forEach((q) => { $(q).innerHTML = ""; });
+    S.conf = null; S.studies = [];
+    $("#ag-studycount").textContent = $("#ag-fieldcount").textContent = "–";
+    syncConflictToolbar(null);
+    await loadViewer();
+    try { await loadRaters(); } catch (e) { toast("Could not list the coders", "err", String(e.message || e)); }
+    refresh();
     loadLlmExcluded();
   }
 
-  function defaultExclude() {
-    // The Master is not an independent rater for the coefficients; include them
-    // again by clicking their name.
-    S.exclude = new Set(S.master ? [S.master] : []);
+  function setNarrow(which) {
+    const box = $(".ag-conflicts");
+    if (!box) return;
+    const on = which ? !box.classList.contains(which) : false;
+    box.classList.remove("show-list", "show-viewer");
+    if (on) box.classList.add(which);
+    $("#ag-toggle-list").setAttribute("aria-expanded", String(box.classList.contains("show-list")));
+    const v = $("#ag-toggle-viewer");
+    const shown = box.classList.contains("show-viewer");
+    v.setAttribute("aria-pressed", String(shown));
+    v.textContent = shown ? "Back to conflicts" : "Show paper";
+    if (shown) {
+      requestAnimationFrame(async () => {
+        agApplyFit();
+        const card = $("#ag-conflist .ag-confcard.active");
+        if (card && S.scope === "fulltext" && await ensurePdfViewer()) await locateCase(card);
+      });
+    }
   }
 
   async function boot() {
     try { S.master = localStorage.getItem("cs.master") || ""; } catch { /* ignore */ }
-    if (!S.master) {
-      // Auto-detect a master name from existing resolution files so settled
-      // conflicts show up without the user having to type the name exactly.
-      try {
-        const avail = await api("api/agreement/masters");
-        const list = Array.isArray(avail) ? avail : (avail && Array.isArray(avail.masters) ? avail.masters : []);
-        if (list.length) {
-          S.master = list.includes("Master") ? "Master" : list[0];
-        }
-      } catch { /* keep empty */ }
-    }
     if (!S.master) S.master = "Master";
     const m = $("#ag-master");
     if (m) m.value = S.master;
-    defaultExclude();
 
-    m?.addEventListener("input", () => {
-      S.master = m.value;
-      try { localStorage.setItem("cs.master", S.master); } catch { /* ignore */ }
-    });
-    m?.addEventListener("change", () => {
-      defaultExclude();
-      if (S.tab === "reliability") loadReliability();
-      else loadConflicts();
-    });
     $$("#ag-tabs button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.agtab)));
     $$("#ag-scope button").forEach((b) => b.addEventListener("click", () => setScope(b.dataset.agscope)));
+    $$("#ag-group button").forEach((b) => b.addEventListener("click", () => {
+      if (S.group === b.dataset.aggroup) return;
+      S.group = b.dataset.aggroup;
+      $$("#ag-group button").forEach((x) => x.classList.toggle("active", x === b));
+      resetSelection();
+      loadConflicts();
+    }));
     $("#ag-status")?.addEventListener("change", (e) => {
       S.status = e.target.value;
-      S.field = "";
-      S.study = "";
+      S.field = "";                         // the paper stays selected when it still qualifies
+      S.expanded.clear();
       loadConflicts();
     });
-    $("#ag-fast")?.addEventListener("click", () => setFast(!S.fast));
-    $("#ag-show-settled")?.addEventListener("click", () => {
-      S.status = S.status === "settled" ? "open" : "settled";
-      S.field = "";
-      S.study = "";
-      loadConflicts();
+    $("#ag-fast")?.addEventListener("click", (e) => {
+      e.currentTarget.blur();             // so Enter and the number keys go to the card
+      setFast(!S.fast);
     });
-    $("#ag-bulk-majority")?.addEventListener("click", () => settleBulk("majority"));
+    $("#ag-bulk-majority")?.addEventListener("click", () => settleMajority());
     $("#ag-study-done")?.addEventListener("click", () => toggleStudyComplete());
+    $("#ag-toggle-list")?.addEventListener("click", () => setNarrow("show-list"));
+    $("#ag-toggle-viewer")?.addEventListener("click", () => setNarrow("show-viewer"));
     document.addEventListener("keydown", fastKeydown);
+    document.addEventListener("click", (e) => {
+      const i = e.target.closest(".ag-i");
+      if (i) { e.preventDefault(); showInfo(i); }
+      else if (!e.target.closest(".ag-pop")) closeInfo();
+    });
 
     initAgFind();
 
     $("#ag-raters")?.addEventListener("click", (e) => {
-      const b = e.target.closest(".ag-rater");
-      if (!b) return;
-      const rater = b.dataset.rater || "";
-      if (!rater) return;
-      if (S.exclude.has(rater)) S.exclude.delete(rater); else S.exclude.add(rater);
-      loadReliability();
+      const b = e.target.closest("button");
+      if (b) toggleRater(b.dataset.rater || "");
     });
 
     $("#ag-studies")?.addEventListener("click", (e) => {
       const b = e.target.closest(".ag-studybtn");
       if (!b) return;
       S.study = b.dataset.study || "";
+      S.field = "";
       S.shown = 0;
       resetAgFind();
+      setNarrow("");
       loadConflicts();
     });
 
@@ -1127,33 +1488,41 @@
       const b = e.target.closest(".ag-fieldbtn");
       if (!b) return;
       S.field = b.dataset.field || "";
+      setNarrow("");
       loadConflicts();
     });
 
     $("#ag-conflist")?.addEventListener("click", (e) => {
       const card = e.target.closest(".ag-confcard");
-      if (!card) return;
+      if (!card || e.target.closest(".ag-i")) return;
       const act = e.target.closest("[data-act]");
-      if (!act) { activateCase(card); return; }
+      if (!act) { if (!e.target.closest("select, input")) activateCase(card); return; }
+      if (act.dataset.act === "expand") {
+        const ck = card.dataset.ck;
+        if (S.expanded.has(ck)) S.expanded.delete(ck); else S.expanded.add(ck);
+        const opened = S.expanded.has(ck);
+        rerenderCards();
+        if (opened) activateCase(agCards().find((c) => c.dataset.ck === ck));
+        return;
+      }
       if (act.classList.contains("ag-levelset")) {
         const sel = card.querySelector(".ag-levelsel");
         const txt = card.querySelector(".ag-leveltext");
-        const value = sel ? sel.value : (txt ? txt.value.trim() : "");
-        if (!value) return;
-        resolveCard(card, value);
+        resolveCard(card, sel ? sel.value : (txt ? txt.value.trim() : ""));
         return;
       }
       if (act.dataset.act === "set") resolveCard(card, act.dataset.value);
       else if (act.dataset.act === "clear") resolveCard(card, null);
     });
 
-    // the "all coders are wrong" dropdown settles as soon as a level is chosen
-    $("#ag-conflist")?.addEventListener("change", (e) => {
-      const sel = e.target.closest(".ag-levelsel");
-      if (!sel || !S.fast) return;
-      const card = sel.closest(".ag-confcard");
-      if (card && sel.value) resolveCard(card, sel.value);
-    });
+    // "Settle" is only available once a value has been chosen or typed
+    const enableSettle = (e) => {
+      const box = e.target.closest(".ag-levels");
+      if (!box || !e.target.matches(".ag-levelsel, .ag-leveltext")) return;
+      $(".ag-levelset", box).disabled = !e.target.value.trim();
+    };
+    $("#ag-conflist")?.addEventListener("input", enableSettle);
+    $("#ag-conflist")?.addEventListener("change", enableSettle);
 
     $("#ag-pdf-controls")?.addEventListener("click", (e) => {
       if (e.target.closest("#ag-fit-toggle")) { S.fit = !S.fit; agApplyFit(); }
@@ -1170,7 +1539,11 @@
       if (b) openInScreening(b.dataset.uid);
     });
 
-    setTab("reliability");
+    syncConflictToolbar(null);
+    renderMaster();
+    $("#ag-conflist").innerHTML = `<div class="ag-empty">Loading the codings…</div>`;
+    await loadRaters();
+    setTab("conflicts");
     loadLlmExcluded();
   }
 
@@ -1179,14 +1552,20 @@
     S.started = true;
     try { await boot(); }
     catch (e) {
-      const host = $("#ag-rel-table");
+      const host = $("#ag-conflist");
       if (host) host.innerHTML = `<div class="ag-empty">Could not start the agreement tab: ${esc(e.message || e)}</div>`;
     }
   }
 
   document.addEventListener("cs:view", (e) => {
-    if (e.detail === "agreement") ensureStarted();
-    else if (S.lockKey) releaseStudyLock();      // leaving the study's edit session
+    if (e.detail === "agreement") {
+      // codings may have changed in another tab: show what the files say now
+      if (S.started && !S.busy) { loadRaters().then(refresh).catch(() => {}); }
+      else ensureStarted();
+    } else {
+      closeInfo();
+      if (S.lockKey) releaseStudyLock();        // leaving the study's edit session
+    }
   });
   function boot2() {
     let saved = "coding";

@@ -15,6 +15,7 @@ FAMILIES: tuple[tuple[str, str, str], ...] = (
     ("screening", "GET", "/api/screening/list"),
     ("screening", "GET", "/api/screening/abstract/"),
     ("screening", "GET", "/api/agreement/abstract/"),
+    ("agreement", "GET", "/api/agreement/raters"),
     ("agreement", "GET", "/api/agreement/reliability"),
     ("agreement", "GET", "/api/agreement/conflicts"),
     ("agreement", "GET", "/api/agreement/settlements"),
