@@ -49,7 +49,7 @@ def prisma_png(counts, path):
     def wrap(text, font, maxw):
         out = []
         for para in str(text).split("\n"):
-            words = para.split()
+            words = [w for w in para.split(" ") if w]     # keeps "n\xa0=\xa05" together
             if not words:
                 out.append("")
                 continue
@@ -77,7 +77,7 @@ def prisma_png(counts, path):
             cy += lh
 
     def panel_lines(w, items):
-        return [wrap(f"{label} (n = {n:,})", f_small, w - 30)
+        return [wrap(f"{label} (n\xa0=\xa0{n:,})", f_small, w - 30)
                 for label, n in items if n]
 
     def panel_h(ilines):
@@ -159,7 +159,7 @@ def prisma_png(counts, path):
 
     src_lines = []
     for k, v in (oth.get("sources") or {}).items():
-        src_lines += wrap(f"{k} (n = {v:,})", f_small, ow - 24)
+        src_lines += wrap(f"{k} (n\xa0=\xa0{v:,})", f_small, ow - 24)
     src_h = 16 + (f_box.size + 6) + len(src_lines) * (f_small.size + 6)
 
     y_id = 118
@@ -217,8 +217,6 @@ def prisma_png(counts, path):
     # the former "Also reported" note panel is not part of any PRISMA
     # specification and was removed).
     box(lx, y_inc, bw, bh, f"Studies included in review\n(n = {included:,})", thick=True)
-    d.line([ocx, y_assess + bh, ocx, y_inc + bh // 2], fill="black", width=2)
-    arrow(ocx, y_inc + bh // 2, lx + bw, y_inc + bh // 2)
 
     # ---- the flow's excluded branch: coded but excluded at full text ------
     # PRISMA convention ("reports not included", with reason): coded papers
@@ -237,7 +235,7 @@ def prisma_png(counts, path):
         overlap = int((counts.get("coded_excluded_detail") or {})
                       .get("in_master_excluded_reports", 0) or 0)
         if overlap:
-            foot += (f" {overlap:,} of these papers are among the reports excluded "
+            foot += (f"\nOf these papers, {overlap:,} are among the reports excluded "
                      "above.")
         foot_lines = wrap(foot, f_small, pw - 30)
         h_exc = (14 + len(title_lines) * (f_box.size + 6)
@@ -254,9 +252,20 @@ def prisma_png(counts, path):
             d.text((px + (pw - tw) / 2, cy), ln, font=f_small, fill="black")
             cy += f_small.size + 6
         # the branch off the assessment stage, beside the included box
-        y_split = y_assess + bh + max(18, int((y_inc - y_assess - bh) * 0.55))
+        y_split = y_inc - 18          # below the tallest exclusion panel
         d.line([cx, y_split, px + pw // 2, y_split], fill="black", width=2)
         arrow(px + pw // 2, y_split, px + pw // 2, y_inc)
+
+    # the other-methods track joins the included box; below the excluded branch
+    # when there is one, so no connector runs through a box
+    if h_exc:
+        y_under = y_inc + max(bh, h_exc) + 22
+        d.line([ocx, y_assess + bh, ocx, y_under], fill="black", width=2)
+        d.line([ocx, y_under, cx, y_under], fill="black", width=2)
+        arrow(cx, y_under, cx, y_inc + bh)
+    else:
+        d.line([ocx, y_assess + bh, ocx, y_inc + bh // 2], fill="black", width=2)
+        arrow(ocx, y_inc + bh // 2, lx + bw, y_inc + bh // 2)
 
     # ---- note panels end here: no "Also reported" box ----
     # (removed 2026-11-19, owner decision: not part of any PRISMA
@@ -268,7 +277,7 @@ def prisma_png(counts, path):
     vtext(28, (y_scr + y_assess + bh) // 2, "Screening", f_phase)
     vtext(28, y_inc + bh // 2, "Included", f_phase)
 
-    used = y_inc + max(bh, h_exc) + 40
+    used = y_inc + max(bh, h_exc) + 48
     img.crop((0, 0, W, min(2400, used))).save(path, "PNG")
     return path
 
@@ -282,6 +291,8 @@ _STAT = re.compile(
     r"|t(?=\([Gk])|G(?= − 1)|k(?= − 2)|k(?=₀)"
     r"|p(?=-curve| values?\b)"
     r"|[IR](?=²))"
+    r"|(?<=Cochran's )Q\b|(?<=derived from )t(?= or)|(?<=from t or )r\b"
+    r"|z(?=\((?:HR|FAR)\))|(?<=nalysed )N\b"
     r"|(?<![A-Za-z])d(?=′)|(?<=\|)d(?=\|)"
     r"|(?<=Hedges' )g\b|(?<=Cohen's )d\b|(?<=Fisher )z\b")
 _SYMBOL_HEADS = {"k", "p", "n", "t", "Q", "r", "SE", "df"}

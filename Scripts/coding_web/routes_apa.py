@@ -524,7 +524,9 @@ def _excl_types_txt(counts):
         return "the named review criteria"
     # a report that failed several criteria carries them ";"-joined: keep those
     # apart from the list separator
-    return "; ".join(f"{k.replace('; ', ' and ')}: {v:,}" for k, v in r.items())
+    # inside the sentence's parentheses, so the criterion codes take brackets (APA)
+    return "; ".join(f"{k.replace('; ', ' and ').replace('(', '[').replace(')', ']')}: {v:,}"
+                     for k, v in r.items())
 
 
 def _coded_excl_txt(counts):
@@ -532,7 +534,7 @@ def _coded_excl_txt(counts):
     r = counts.get("coded_excluded_reasons") or {}
     if not r:
         return "no criterion recorded"
-    return "; ".join(f"{k} (n = {v:,})" for k, v in r.items())
+    return "; ".join(f"{k}: {v:,}" for k, v in r.items())
 
 
 def _ft_src(counts, key):
