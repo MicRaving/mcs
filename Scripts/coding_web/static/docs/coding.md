@@ -107,17 +107,31 @@ comparing two sentences.
 
 ## Saving
 
-**Save** (or `Ctrl+S`) writes `Codings/<Key> - <your initials>.json` and the
-matching `.md` note. It never touches another coder's file and never touches
-`Extraction/<Key>.json`.
+The form saves itself: shortly after you stop typing, and at once when you open
+another paper or experiment, change tab or leave the window. It writes
+`Codings/<Key> - <your initials>.json`, never another coder's file and never
+`Extraction/<Key>.json`. `Ctrl+S` saves immediately.
 
-The **Save** button changes colour while there are unsaved changes (and the
-window title gains a leading dot). Switching paper, switching coder, or closing
-the window with unsaved changes asks first.
+The label at the top says where you stand:
+
+| Label | Meaning |
+|---|---|
+| **Saved** | your coding is on disk |
+| **Saving…** | a change is about to be written |
+| **No changes** | nothing has been changed, so nothing is written |
+| **Not saved – retry** | saving failed; click to try again |
+| **Conflict** | the file was changed elsewhere (another window, a sync); click to load that version or keep yours |
+| **Choose a coder** | pick your name first |
+| **Replace saved?** | you cleared the form or switched blind mode on for a paper you already coded; click if the new answers should replace the old ones |
+
+Just opening a paper never creates a file.
+
+**Next** opens the next paper. **Finish paper** saves, marks the paper as finished
+for you and opens the next one.
 
 ## Coder mode and blind mode
 
-* **Coder mode** (the ▶ button) keeps your hands on the keyboard: `Tab` and
+* **Coder mode** (the keyboard button) keeps your hands on the keyboard: `Tab` and
   `Shift+Tab` step through variables, `1`–`9` pick a level of a closed field,
   and the form scrolls to whatever has focus. Use it once you know the form.
 * **Blind mode** hides the reference coding and every other coder's answers.

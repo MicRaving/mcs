@@ -1,9 +1,11 @@
 """Core routes: root/config, the static app, papers, extractions, codings, notes, save and the PDF/text viewer."""
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file, send_from_directory
+import hashlib
 import json
 import os
 import re
+import threading
 from datetime import datetime
 from studio_lib import APP_VERSION, PAGE_SCALE, _MISSING, _PAGE_NUM, _pdf_text, atomic_replace, invalidate_dir, legacy_schema_document, load_extraction, pdf_page_size, pdf_page_spans, pdf_pages, render_page, safe_token, search_pdf, summarise, supplements, validate_records, write_json_atomic
 from studio_state import FROZEN, S, STATIC, config_path, configure, has_data, log, paper_keys, refresh_keys, save_config
@@ -24,12 +26,31 @@ def _coding_path(key, coder):
     return os.path.join(S.CODINGS, f"{key} - {safe_token(coder)}.json")
 
 
-def _mtime_token(path):
-    """A file's mtime as an exact string token (ns precision does not fit a JS number)."""
+#: makes "has the file changed?" and the write one step for concurrent saves
+_SAVE_LOCK = threading.Lock()
+
+
+def _content_token(records):
+    return hashlib.sha256(json.dumps(records, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+
+
+def _version_token(path):
+    """A token of what a coding file holds (``None``: there is no file).
+
+    It follows the content, not the mtime: an online sync may write a file
+    again, or in another layout, without changing the coding.
+    """
     try:
-        return str(os.stat(path).st_mtime_ns)
-    except OSError:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
         return None
+    except OSError:
+        return "unreadable"
+    try:
+        return _content_token(json.loads(raw.decode("utf-8-sig")))
+    except ValueError:
+        return hashlib.sha256(raw).hexdigest()[:32]
 
 
 @bp.get("/api/root")
@@ -174,6 +195,121 @@ def api_papers():
         papers.append(s)
     return jsonify({"papers": papers})
 
+
+# ------------------------------------------- what screening knows about a study
+# Title, authors, year and DOI of the screening record: the coding form
+# pre-fills a NEW coding with them.  The master workbook takes many seconds to
+# read, so the table is built once in the background and kept in temp/.
+_META_FIELDS = ("title", "authors", "year", "doi")
+_META_LOCK = threading.Lock()
+_META = {"stamp": None, "table": None, "thread": None}
+
+
+def _meta_source():
+    """The screening table to read: the small records file, else the workbook."""
+    for rel in (os.path.join("Project", "master_records.csv.gz"), "master_dataset.xlsx"):
+        path = os.path.join(S.ROOT, rel)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _read_study_meta(source, keys, extraction):
+    """``{study key: {title, authors, year, doi}}`` from the screening table.
+
+    A row belongs to a study when its PDF file name is the study key, else (for
+    a study that already has an extraction) when DOI or title agree.
+    """
+    from fulltext_lib import _extraction_info, _norm, _norm_doi
+    from screening_lib import _locate_columns, _table_source, _year_of
+
+    by_name, by_doi, by_title = {}, {}, {}
+    _title, _row, head, rows, close = _table_source(source)
+    try:
+        cols = _locate_columns(head)[0]
+        pdf = head.index("PDF_Filename") if "PDF_Filename" in head else None
+        for row in rows:
+            def cell(i):
+                return "" if i is None or i >= len(row) or row[i] is None else row[i]
+
+            meta = {f: str(cell(cols.get(f))).strip() for f in _META_FIELDS}
+            meta["year"] = _year_of(meta["year"])
+            meta["doi"] = re.sub(r"^https?://(dx\.)?doi\.org/", "", meta["doi"], flags=re.I)
+            name = str(cell(pdf)).strip()
+            if name:
+                by_name.setdefault(os.path.splitext(os.path.basename(name))[0], meta)
+            if meta["doi"]:
+                by_doi.setdefault(_norm_doi(meta["doi"]), meta)
+            if meta["title"]:
+                by_title.setdefault(_norm(meta["title"]), meta)
+    finally:
+        close()
+    info = _extraction_info(extraction)
+    table = {}
+    for key in keys:
+        doi, title = info.get(key) or ("", "")
+        meta = by_name.get(key) or by_doi.get(doi) or by_title.get(title)
+        if meta:
+            table[key] = meta
+    return table
+
+
+def _build_study_meta(source, stamp, keys, extraction, cache):
+    try:
+        table = _read_study_meta(source, keys, extraction)
+        write_json_atomic(cache, {"stamp": stamp, "table": table})
+    except Exception as exc:  # noqa: BLE001 - pre-filling is a convenience only
+        log(f"study metadata not read from {os.path.basename(source)}: {exc!r}")
+        table = {}
+    with _META_LOCK:
+        if _META["stamp"] == stamp:
+            _META["table"] = table
+
+
+def _study_meta(wait):
+    """The table, or ``None`` while it is still being built after *wait* seconds."""
+    source = _meta_source()
+    if source is None:
+        return {}
+    try:
+        st = os.stat(source)
+    except OSError:
+        return {}
+    stamp = [os.path.abspath(source), st.st_size, st.st_mtime_ns, len(S.KEYS)]
+    cache = os.path.join(S.TEMP, "study_meta.json")
+    with _META_LOCK:
+        if _META["stamp"] != stamp:
+            _META.update(stamp=stamp, table=None, thread=None)
+            try:
+                with open(cache, encoding="utf-8") as fh:
+                    saved = json.load(fh)
+                if saved.get("stamp") == stamp:
+                    _META["table"] = saved["table"]
+            except (OSError, ValueError, KeyError, AttributeError):
+                pass
+        if _META["table"] is None and _META["thread"] is None:
+            _META["thread"] = threading.Thread(
+                target=_build_study_meta, daemon=True,
+                args=(source, stamp, list(S.KEYS), S.EXTRACTION, cache))
+            _META["thread"].start()
+        thread, table = _META["thread"], _META["table"]
+    if table is None and thread is not None:
+        thread.join(wait)
+        table = _META["table"]
+    return table
+
+
+@bp.get("/api/papers/meta/<path:key>")
+def api_paper_meta(key):
+    """Screening metadata of one study; ``pending`` while it is still being read."""
+    if key not in S.KEYS:
+        abort(404)
+    table = _study_meta(wait=2.0)
+    if table is None:
+        return jsonify({"key": key, "pending": True, "meta": {}})
+    return jsonify({"key": key, "pending": False, "meta": table.get(key) or {}})
+
+
 @bp.get("/api/extraction/<path:key>")
 def api_extraction(key):
     if key not in S.KEYS:
@@ -193,7 +329,6 @@ def api_coding(key, coder):
     path = S.ensure_local(path)
     if not os.path.exists(path):
         abort(404)
-    mtime = _mtime_token(path)
     try:
         with open(path, encoding="utf-8") as fh:
             records = json.load(fh)
@@ -201,7 +336,8 @@ def api_coding(key, coder):
         log(f"coding file unreadable: {os.path.basename(path)}: {exc!r}")
         return jsonify({"ok": False, "key": key, "coder": coder,
                         "error": f"{os.path.basename(path)} cannot be read: {exc}"}), 500
-    return jsonify({"key": key, "coder": coder, "records": records, "mtime": mtime})
+    return jsonify({"key": key, "coder": coder, "records": records,
+                    "version": _content_token(records)})
 
 @bp.get("/api/notes/<path:key>")
 def api_notes(key):
@@ -535,24 +671,6 @@ def api_save():
 
     records = _normalise_per_intervention(records)
     target = _coding_path(key, coder)
-    existed = os.path.exists(target)
-    # Optimistic concurrency: the client sends the mtime of the file it loaded
-    # (null = it loaded no file of this coder).  If the file changed since -
-    # the Summary tab, a second window or a script wrote it - refuse instead of
-    # silently overwriting that work; the client asks and may resend with force.
-    if "expected_mtime" in payload and not payload.get("force"):
-        expected = payload.get("expected_mtime")
-        current = _mtime_token(target) if existed else None
-        if (expected or None) != current:
-            if payload.get("unload"):
-                # Closing the window: nobody can answer a question now, so keep
-                # the edits in a recovery copy instead of losing or forcing them.
-                rescue = _write_recovery(key, coder, records)
-                log(f"save conflict on unload for {os.path.basename(target)}; edits kept in {rescue}")
-            return jsonify({"ok": False, "conflict": True,
-                            "error": f"{os.path.basename(target)} was changed outside this "
-                                     "window since you opened it",
-                            "mtime": current}), 409
     # M3 (audit): warn (never block) on codings that would fail B_validate.  The
     # check uses the shared completeness rule (contract.dv_has_effect).
     try:
@@ -560,11 +678,31 @@ def api_save():
     except Exception as exc:  # never fail a save because the validator broke
         log(f"validate_records failed for {key}: {exc!r}")
         warnings = [f"validator unavailable: {exc}"]
-    try:
-        write_json_atomic(target, records)
-    except Exception as exc:  # noqa: BLE001 - report it to the coder, never a bare 500
-        log(f"save failed for {os.path.basename(target)}: {exc!r}")
-        return jsonify({"ok": False, "error": f"could not write {os.path.basename(target)}: {exc}"}), 500
+    with _SAVE_LOCK:
+        existed = os.path.exists(target)
+        # Optimistic concurrency: the client sends the version of the file its
+        # form is based on (null = it loaded no file of this coder).  If the file
+        # changed since - another window, the Summary tab, a sync or a script -
+        # refuse instead of silently overwriting that work; the client asks.
+        if "expected_version" in payload and not payload.get("force"):
+            current = _version_token(target)
+            # a file that already holds exactly these records loses nothing
+            if current != (payload.get("expected_version") or None) and current != _content_token(records):
+                if payload.get("unload"):
+                    # Closing the window: nobody can answer a question now, so keep
+                    # the edits in a recovery copy instead of losing or forcing them.
+                    rescue = _write_recovery(key, coder, records)
+                    log(f"save conflict on unload for {os.path.basename(target)}; edits kept in {rescue}")
+                return jsonify({"ok": False, "conflict": True,
+                                "error": f"{os.path.basename(target)} was changed elsewhere "
+                                         "since you opened it",
+                                "version": current}), 409
+        try:
+            write_json_atomic(target, records)
+        except Exception as exc:  # noqa: BLE001 - report it to the coder, never a bare 500
+            log(f"save failed for {os.path.basename(target)}: {exc!r}")
+            return jsonify({"ok": False, "error": f"could not write {os.path.basename(target)}: {exc}"}), 500
+        version = _version_token(target)
     _invalidate_dependants()
     return jsonify(
         {
@@ -574,7 +712,7 @@ def api_save():
             "records": len(records),
             "dv_rows": sum(len(r.get("DV_Metrics") or []) for r in records),
             "warnings": warnings,
-            "mtime": _mtime_token(target),
+            "version": version,
             "file": os.path.basename(target),
             "coder": os.path.basename(target)[len(key) + 3:-len(".json")],
         }
