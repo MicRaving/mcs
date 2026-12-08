@@ -78,6 +78,7 @@ _AUDIT_SCRIPTS = [p for p in (
     os.path.join(SCRIPTS, "parse_reproduction_reports.py"),
     os.path.join(SCRIPTS, "validate_extraction.py"),
     os.path.join(SCRIPTS, "validate_sanity.py"),
+    os.path.join(SCRIPTS, "check_coding_rules.py"),
 ) if os.path.isfile(p)]
 if _AUDIT_SCRIPTS:
     STEPS["audit"] = (_AUDIT_SCRIPTS, [])
