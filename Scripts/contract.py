@@ -106,6 +106,35 @@ def is_uncontrolled_within(dv):
     return any(_PRE_SIDE.search(str(dv.get(k) or "")) for k in ("group1_label", "group2_label"))
 
 
+# ---------------------------------------------------------------------------
+# outcome scope / the transfer switch
+# ---------------------------------------------------------------------------
+#: ``outcome_scope`` of a DV row; empty means "not judged", which counts as before.
+OUTCOME_SCOPES = ("core", "transfer", "unrelated")
+TRANSFER_ENV = "INCLUDE_TRANSFER"
+#: ``contrast_type`` values that never compare an intervention with a control.
+NOT_A_CONTROL_CONTRAST = ("3", "8", "10", "11", "12", "13")
+
+
+def outcome_scope(dv):
+    """The row's coded ``outcome_scope``, or ``""``."""
+    scope = str(dv.get("outcome_scope") or "").strip().lower()
+    return scope if scope in OUTCOME_SCOPES else ""
+
+
+def include_transfer():
+    """True when the transfer pool is asked for (it never changes the core pools)."""
+    return _env_truthy(os.environ.get(TRANSFER_ENV))
+
+
+def include_transfer_cli(argv=None):
+    """Honour ``--include-transfer`` on the command line, then report the switch."""
+    argv = sys.argv if argv is None else argv
+    if "--include-transfer" in argv:
+        os.environ[TRANSFER_ENV] = "1"
+    return include_transfer()
+
+
 def write_fully_within_marker(path):
     """Record the include/exclude state beside a spec table (cache correctness)."""
     try:

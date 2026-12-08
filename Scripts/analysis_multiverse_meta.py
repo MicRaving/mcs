@@ -696,7 +696,16 @@ def log_refusals(rows, where):
 
 
 # ------------------------------------------------------------------ extraction loading
-def load_contrasts(verbose=True, force=False):
+def load_contrasts(verbose=True, force=False, scope="core"):
+    """The eligible contrasts of one pool.
+
+    ``scope="core"`` (the default pools): ``eligible_primary == 1`` rows that are
+    not coded as ``transfer`` or ``unrelated``.  ``scope="transfer"``: the rows
+    coded ``outcome_scope = transfer``, whatever their ``eligible_primary``; every
+    other guard applies to them as to core rows, except that confidence and
+    metacognition rows are allowed and a desirable direction is required.
+    """
+    transfer = scope == "transfer"
     rows, skipped, did_excluded, missing_dropped = [], [], [], []
     fw_skipped = []
     METACOG_DROPPED.clear()
@@ -759,7 +768,26 @@ def load_contrasts(verbose=True, force=False):
                                 detail=SC.intervention_id_of(dv))
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
-                if not isinstance(dv, dict) or dv.get("eligible_primary") != 1:
+                if not isinstance(dv, dict):
+                    continue
+                if transfer:
+                    if CT.outcome_scope(dv) != "transfer":
+                        continue
+                    # eligible for this pool, so that the guards below apply
+                    dv = {**dv, "eligible_primary": 1}
+                elif dv.get("eligible_primary") != 1:
+                    continue
+                elif CT.outcome_scope(dv) in ("transfer", "unrelated"):
+                    _refuse(f"outcome_scope {CT.outcome_scope(dv)}: not a core outcome",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
+                    continue
+                if transfer and str(dv.get("contrast_type")).strip() in CT.NOT_A_CONTROL_CONTRAST:
+                    _refuse("not an intervention-vs-control comparison (contrast_type)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
+                    continue
+                if transfer and dv.get("dv_polarity") not in (0, 1):
+                    _refuse("no desirable direction coded (dv_polarity)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 dv = SC.with_arm_context(dv, eff)
                 uncontrolled = CT.is_uncontrolled_within(dv)
@@ -796,8 +824,12 @@ def load_contrasts(verbose=True, force=False):
                     continue
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
                 # Confidence / certainty / metacognition is a SEPARATE strand and must
-                # never enter the susceptibility primary pool (or the SDT pool).
-                if DR.is_non_outcome(dom) or SC.is_metacognition(dom, dv.get("dv_name")):
+                # never enter the susceptibility primary pool (or the SDT pool).  The
+                # name match also hits belief measures ("discernment with certainty"):
+                # a row coded outcome_scope core is a core outcome whatever its name.
+                confidence = DR.is_non_outcome(dom) or SC.is_metacognition(dom, dv.get("dv_name"))
+                if (confidence and not transfer
+                        and (DR.is_non_outcome(dom) or CT.outcome_scope(dv) != "core")):
                     METACOG_DROPPED.append({"study_key": key, "Study_ID": o.get("Study_ID"),
                                             "dv_name": dv.get("dv_name"), "dv_domain": dom})
                     _refuse("confidence/metacognition strand (never pooled)",
@@ -881,6 +913,8 @@ def load_contrasts(verbose=True, force=False):
                     "row_id": len(rows), "pre_data": pre_data, "did_guard": did_guard,
                     "why_effect": why, "why_did": why_did,
                     "dv_name": dv.get("dv_name"), "dv_domain": dom,
+                    "outcome_scope": CT.outcome_scope(dv),
+                    "transfer_family": "metacognition/confidence" if confidence else dom,
                     "dv_polarity": dv.get("dv_polarity"),
                     "dv_family": SC.dv_family(dv),
                     "component_side": SC.dv_component_side(dv),
@@ -919,6 +953,63 @@ def load_contrasts(verbose=True, force=False):
               f"missing_metrics_reason dropped {len(missing_dropped)})")
         print("  " + SC.fully_within_report(len(fw_skipped), "record(s)"))
     return df, skipped, did_excluded, missing_dropped
+
+
+# ------------------------------------------------------------------ the transfer pool
+#: First line of each question in the transfer table.
+TRANSFER_ALL = "ALL (mixed constructs)"
+TRANSFER_PRODUCT = "pb_transfer.csv"
+
+
+def transfer_results(force=False):
+    """``(pooled, rows)`` of the transfer pool, per question.
+
+    A pool of its own: nothing here enters a core pool.  Its outcomes measure
+    different things, so each question is pooled per family (metacognition/
+    confidence, else the DV domain) beside the overall line.  The diagnostics of
+    the preceding core load are left as they were.
+    """
+    kept = (METACOG_DROPPED, STD_DROPPED, OMNIBUS_SKIPPED, REFUSED, ADJUSTED_F, FW_STUDY_KEYS,
+            DUPLICATE_ROWS)
+    saved = [type(store)(store) for store in kept]
+    pooled, rows = [], []
+    try:
+        coded = load_contrasts(verbose=False, force=force, scope="transfer")[0]
+        for question, spec in QUESTION_SPECS if len(coded) else ():
+            d = build_spec(coded, spec)
+            if not len(d):
+                continue
+            d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
+            pool = primary_composite_frames(d)[0]
+            if spec.startswith("did") and len(pool):
+                pool = pool[pool["spec_yi"].abs() <= DID_ABS_MAX]
+            if not len(pool):
+                continue
+            rows.append(pool.assign(question=question))
+            for group, g in [(TRANSFER_ALL, pool), *pool.groupby("transfer_family")]:
+                pooled.append({"question": question, "group": group,
+                               **SC.pool_dependence(g["spec_yi"], g["spec_vi"],
+                                                    g["cluster_id"], g["study_key"])})
+    finally:
+        for store, old in zip(kept, saved):
+            store.clear()
+            (store.extend if isinstance(store, list) else store.update)(old)
+    return (pd.DataFrame(pooled),
+            pd.concat(rows, ignore_index=True) if rows else pd.DataFrame())
+
+
+def write_transfer_product(folder):
+    """Write ``pb_transfer.csv`` when the switch is on; remove a stale one when off."""
+    path = os.path.join(folder, TRANSFER_PRODUCT)
+    if not CT.include_transfer():
+        if os.path.exists(path):
+            os.remove(path)
+        return None
+    pooled = transfer_results(force=True)[0]
+    if not len(pooled):
+        pooled = pd.DataFrame(columns=["question", "group", "dl_k", "n_studies"])
+    pooled.to_csv(path, index=False, encoding="utf-8-sig")
+    return pooled
 
 
 # --------------------------------------------------- harmonized (exclusions OFF) support
@@ -1886,6 +1977,7 @@ def main():
     import matplotlib.pyplot as plt  # noqa: F401
 
     SC.include_fully_within_cli()
+    CT.include_transfer_cli()
     SC.announce_fully_within("meta-layer multiverse")
     print("== meta-layer multiverse ==")
     coded, skipped, did_excluded, missing_dropped = load_contrasts()
