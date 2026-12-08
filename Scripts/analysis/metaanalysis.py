@@ -92,7 +92,7 @@ def polarity_sign(dv):
     return SC.polarity_sign(dv)
 
 
-def effect(dv):
+def effect(dv, change=False):
     """Return (yi, vi, how) for one DV contrast (stat_core.meta_effect).
 
     W7-STRUCT: refuses a multi-df omnibus / ``contrast_type == 11`` eligible row
@@ -101,7 +101,7 @@ def effect(dv):
     """
     if SC.is_omnibus_eligible(dv):
         return np.nan, np.nan, "omnibus_eligible"
-    yi, vi, _metric, how = SC.meta_effect(dv)
+    yi, vi, _metric, how = SC.meta_effect(dv, change)
     return yi, vi, how
 
 
@@ -158,10 +158,8 @@ def did_effect(dv, r=0.5):
     d = SC._meta_did(dv, r=r)
     if d is not None and np.isfinite(d.get("effect", np.nan)) and d.get("var", 0) > 0:
         return d["effect"], d["var"], "did:derived"
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
-    if not (np.isfinite(yi) and np.isfinite(vi)):
-        yi, vi = (SC.fisher_z_to_g(dv) or (np.nan, np.nan))[:2]
-    if np.isfinite(yi) and np.isfinite(vi) and vi > 0:
+    yi, vi, how = effect(dv, change=True)
+    if np.isfinite(yi) and np.isfinite(vi) and vi > 0 and how != "means/sd":
         return yi, vi, "did:reported"
     return np.nan, np.nan, ""
 
@@ -229,7 +227,8 @@ def main():
                 if not isinstance(dv, dict):
                     continue
                 _iid = (str(iv.get("Intervention_ID") or "").strip() if explicit_iv else "")
-                yi, vi, how = effect(dv)
+                pre, post, follow, spans = dv_timing(dv)
+                yi, vi, how = effect(dv, change=spans)
                 # W7-STRUCT omnibus guard: the shared builder refuses a multi-df
                 # omnibus / contrast_type==11 eligible row (NaN above); record it
                 # durably and in the Omnibus_Guard sheet so the drop is auditable.
@@ -247,7 +246,6 @@ def main():
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
                 # Timepoint routing: exactly one of the three questions, or a non-outcome
                 # (`pre`/`other`).  Baselines are never outcomes.
-                pre, post, follow, spans = dv_timing(dv)
                 bucket = dv_bucket(dv)
                 did_yi, did_vi, did_from = did_effect(dv) if bucket == "did" else (np.nan, np.nan, "")
                 row = {

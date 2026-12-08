@@ -744,7 +744,7 @@ def log_omnibus_skip(study_key, experiment_id, dv, where=""):
 fisher_z_to_g = _sc.fisher_z_to_g
 
 
-def meta_effect(dv):
+def meta_effect(dv, change=False):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 
     Thin adapter over :func:`stat_core.meta_effect` (identical derivation), with
@@ -754,7 +754,7 @@ def meta_effect(dv):
     """
     if is_omnibus_eligible(dv):
         return np.nan, np.nan, "none", ""
-    return _sc.meta_effect(dv)
+    return _sc.meta_effect(dv, change)
 
 
 def _meta_did(dv, r=0.5):

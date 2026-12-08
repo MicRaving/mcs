@@ -216,42 +216,12 @@ def is_withheld(dv):
     return "plausible standardised range" in reason or "large-effect" in reason
 
 
-def reported_effect(dv):
-    """One coded/reported effect (yi, vi, how) -- identical order to metaanalysis.effect().
+def reported_effect(dv, change=False):
+    """One coded/reported effect (yi, vi, how): ``stat_core.meta_effect``'s routes.
 
-    A reported ``yi/vi`` that is a raw coefficient is not used as a standardised
-    effect; the derivation falls through to a genuinely standardised coded statistic
-    (g/d/t/r/means/SD) when one exists.  A ``conversion_method`` recording that the
-    value was standardised keeps it.
+    The omnibus guard has already run when the pooled builder asks.
     """
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
-    if (not np.isnan(yi) and not np.isnan(vi) and vi > 0
-            and SC.source_is_standardised("yi/vi", dv.get("effect_size_type_reported"),
-                                          SC.conversion_text(dv))):
-        return yi, vi, "yi/vi"
-    g = num(dv.get("g_val"))
-    if not np.isnan(g):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if np.isnan(n1) or np.isnan(n2):
-            nt = num(dv.get("n_total"))
-            n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            return g, (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2)), "g"
-    d = num(dv.get("d_val"))
-    if not np.isnan(d):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            return d, (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2)), "d"
-    converted = fisher_z_to_g(dv) or t_to_g(dv) or r_to_g(dv)
-    if converted:
-        return converted
-    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-    m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
-    s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
-    g, v = hedges_g(m1, s1, n1, m2, s2, n2)
-    if not np.isnan(g):
-        return g, v, "means/sd"
-    return np.nan, np.nan, "none"
+    return SC._sc.reported_effect(dv, change)
 
 
 def _cells(dv):
@@ -770,7 +740,7 @@ def load_contrasts(verbose=True, force=False):
                     continue
                 is_post, is_follow, spans = timing(dv)
                 # ---- posttest effect ----
-                ry, rv, rh = reported_effect(dv)
+                ry, rv, rh = reported_effect(dv, change=spans)
                 cy, cv, ch = cells_post(dv)
                 pol_known = dv.get("dv_polarity") in (0, 1)
                 if spans:
@@ -808,7 +778,8 @@ def load_contrasts(verbose=True, force=False):
                 # ---- Reported pre-post contrast (the paper already reports the change/DiD) ----
                 # Used by the DiD specs only when no DiD could be derived from means/SDs, so a
                 # pre->post contrast with a reported effect is not silently dropped.
-                if spans and not np.isnan(ry) and not np.isnan(rv) and rv > 0:
+                # posttest descriptives are not a change, whatever the row's timepoints say
+                if spans and not np.isnan(ry) and not np.isnan(rv) and rv > 0 and rh != "means/sd":
                     prepost_y, prepost_v, prepost_src = pol_mult(dv) * ry, rv, f"reported:prepost:{rh}"
                 else:
                     prepost_y, prepost_v, prepost_src = np.nan, np.nan, ""
