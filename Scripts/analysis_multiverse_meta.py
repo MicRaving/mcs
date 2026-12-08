@@ -64,7 +64,7 @@ import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
-from stat_core import arm_n, first_num  # noqa: E402  (a blank value is "not given")
+from stat_core import arm_n, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
 
 sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
 import analysis_log as AL  # noqa: E402  (durable log of dropped / refused rows)
@@ -237,27 +237,10 @@ def reported_effect(dv):
         n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
             return d, (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2)), "d"
-    t = num(dv.get("t_val"))
+    converted = t_to_g(dv) or r_to_g(dv)
+    if converted:
+        return converted
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-    if not np.isnan(t) and not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-        r = t / math.sqrt(t * t + n1 + n2 - 2)
-        if abs(r) < 1:
-            z = 0.5 * math.log((1 + r) / (1 - r))
-            return z, 1 / max(n1 + n2 - 3, 1), "t->z"
-    if not np.isnan(t):
-        df = num(dv.get("df"))
-        if np.isnan(df):
-            df = num(dv.get("df1"))
-        if not np.isnan(df) and df > 1:
-            r = t / math.sqrt(t * t + df)
-            if abs(r) < 1:
-                z = 0.5 * math.log((1 + r) / (1 - r))
-                return z, 1 / max(df - 1, 1), "t->z"
-    r = num(dv.get("r_val"))
-    n = num(dv.get("n_total"))
-    if not np.isnan(r) and not np.isnan(n) and abs(r) < 1:
-        z = 0.5 * math.log((1 + r) / (1 - r))
-        return z, 1 / max(n - 3, 1), "r->z"
     m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
     s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
     g, v = hedges_g(m1, s1, n1, m2, s2, n2)
@@ -555,7 +538,7 @@ def why_no_effect(dv):
     if has("t_val"):
         notes.append("t_val without arm sizes or df")
     if has("r_val"):
-        notes.append("r_val without n_total, or |r| >= 1")
+        notes.append("r_val without sample size, or |r| >= 1")
     desc = {"m1i": first_num(dv, "m1i_post", "m1i"), "m2i": first_num(dv, "m2i_post", "m2i"),
             "sd1i": first_num(dv, "sd1i_post", "sd1i"),
             "sd2i": first_num(dv, "sd2i_post", "sd2i")}
@@ -1320,8 +1303,8 @@ def _metric_of(src):
     s = str(src)
     if s in ("g", "d"):
         return s
-    if s in ("t->z", "r->z"):
-        return "z"
+    if s.endswith("->g"):
+        return "g"
     if s == "means/sd" or s.startswith("cells:post") or s.startswith("fields:did") \
             or s.startswith("cells:did") or s.startswith("reported:prepost"):
         return "g"
