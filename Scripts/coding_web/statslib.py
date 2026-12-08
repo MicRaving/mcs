@@ -68,5 +68,6 @@ from stat_core import (  # noqa: E402,F401
     rve_intercept,
     three_level_re,
     two_level_re,
+    typical_variance,
     wls,
 )

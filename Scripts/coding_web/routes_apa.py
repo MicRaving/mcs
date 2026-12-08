@@ -11,7 +11,7 @@ import os
 import re
 from agreement_lib import _LABEL_MAX_LEVELS, _agreement_index, _field_case_map, gwet_ac
 from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apa_domain, _apa_metric, _apa_spec, _bayes_for, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
-from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
+from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
 
@@ -638,6 +638,51 @@ def _apa_records():
                 out.append(dict(r, _key=key))
     return out
 
+def _unit_name(layer):
+    """What the middle level of the multilevel model is in one layer."""
+    return "dataset" if layer == "sdt" else "experiment"
+
+
+def _variance_decomposition(rows, dep, layer):
+    """Variance of one pool split over the four levels of the multilevel model.
+
+    The components are the REML estimates behind the multilevel pooled effect
+    (``pool_dependence``).  Level 1 is the typical sampling variance (Higgins &
+    Thompson, 2002); the share of level 2-4 is that level's I^2 (Cheung, 2014;
+    Assink & Wibbelink, 2016).  A component the pool cannot separate from the
+    level above is fixed at 0 by the model and flagged ``estimated=False``.
+    """
+    clusters = collections.Counter((r["study_key"], r.get("cluster_id") or r["study_key"])
+                                   for r in rows)
+    per_study = collections.Counter(study for study, _ in clusters)
+    unit = _unit_name(layer)
+    levels = [
+        ("effect", "Level 2", f"Between contrasts within one {unit}", dep.get("tau2_effect"),
+         any(n > 1 for n in clusters.values())),
+        ("cluster", "Level 3", f"Between {unit}s within a study", dep.get("tau2_cluster"),
+         any(n > 1 for n in per_study.values())),
+        ("study", "Level 4", "Between studies", dep.get("tau2_study"), len(per_study) > 1),
+    ]
+    sampling = typical_variance([r["var"] for r in rows])
+    total = sampling + sum(float(x[3] or 0.0) for x in levels)
+
+    def share(v):
+        return 100.0 * v / total if total > 0 else 0.0
+
+    out = [{"key": "sampling", "level": "Level 1", "label": "Sampling error (typical variance)",
+            "var": sampling, "share": share(sampling), "estimated": True}]
+    for key, level, label, value, estimated in levels:
+        out.append({"key": key, "level": level, "label": label, "var": float(value or 0.0),
+                    "share": share(float(value or 0.0)), "estimated": bool(estimated)})
+    split = collections.Counter((r["study_key"], r.get("experiment_id"), r.get("cluster_id"))
+                                for r in rows)
+    experiments = collections.Counter((s_, e) for s_, e, _ in split)
+    return {"levels": out, "total_i2": share(total - sampling),
+            "tau2_total": total - sampling,
+            "n_units": len(clusters), "n_split": sum(1 for n in experiments.values() if n > 1),
+            "n_experiments": len(experiments)}
+
+
 def _apa_freq_models(layer, spec, exclusions, scope):
     # Rows are selected through the ONE shared selector (``_spec_rows_for`` ->
     # ``specs_api.select_spec_rows``), and every model below is fitted on that
@@ -656,7 +701,6 @@ def _apa_freq_models(layer, spec, exclusions, scope):
     dep = _pool_rows(rows, layer)
     dl = {"est": dep.get("dl_est"), "lo": dep.get("dl_lo"), "hi": dep.get("dl_hi"),
           "k": dep.get("dl_k"), "se": dep.get("dl_se")}
-    comp = _two_level_components(y, v, groups)
     # Two-level pooled estimate: stage-1 combines effects within each study, then
     # a DL random-effects model across the study-level estimates.
     st_y, st_v, _stX, _ids = _study_level(y, [[1.0] for _ in y], v, groups)
@@ -671,18 +715,11 @@ def _apa_freq_models(layer, spec, exclusions, scope):
         "dep": dep,
         "two": {"est": (two["est"] if two else math.nan),
                 "lo": (two["lo"] if two else math.nan),
-                "hi": (two["hi"] if two else math.nan),
-                "tau2_between": comp["tau2_between"],
-                "tau2_within": comp["tau2_within"], "i2_between": comp["i2_between"],
-                "i2_within": comp["i2_within"], "vbar": comp["vbar"],
-                "i2_sampling": comp["i2_sampling"],
-                "i2_within_alloc": comp["i2_within_alloc"],
-                "i2_between_alloc": comp["i2_between_alloc"]},
+                "hi": (two["hi"] if two else math.nan)},
         "cluster": {"est": clus_est, "se": clus_se,
                     "lo": clus_est - 1.96 * clus_se if fit else math.nan,
                     "hi": clus_est + 1.96 * clus_se if fit else math.nan},
-        "tau2": comp["tau2_between"] + comp["tau2_within"],
-        "i2": max(comp["i2_between"], comp["i2_within"]),
+        "variance": _variance_decomposition(rows, dep, layer),
         "estimand": "intervention-vs-control" if layer == "sdt" else "reported effect",
     }
 
@@ -1168,12 +1205,16 @@ def _apa_context(payload):
             f"study-clustered (CR1) estimates are reported as comparisons. Meta-regression "
             f"coefficients use the cluster-robust covariance with a t(G−1) reference. "
             f"Heterogeneity is reported as τ² and I²."]})
-    methods.append({"heading": "Variance components", "paragraphs": [
-        "We examined sampling variance at level 1 (i.e., variance due to studies only collecting "
-        "samples from the entire population), level 2 (i.e., the variance τ² between different "
-        "effects within the same study), and level 3 (i.e., the variance σ² between different "
-        "studies). The three components are estimated by method of moments from the two-level "
-        "(effects nested in studies) model and reported as a proportional variance decomposition."]})
+    if "heterogeneity" in analyses:
+        unit = _unit_name(layer)
+        methods.append({"heading": "Variance components", "paragraphs": [
+            "The variance of the effects was decomposed with the multilevel model, which has four "
+            f"levels: sampling error (Level 1), contrasts within one {unit} (Level 2), {unit}s "
+            "within a study (Level 3) and studies (Level 4). The variances of Levels 2\u20134 were "
+            "estimated by restricted maximum likelihood; the sampling variances of Level 1 are "
+            "known from each effect. I\u00b2 was computed per level as that level's variance divided "
+            "by the sum of the three variance components and the typical sampling variance "
+            "(Higgins & Thompson, 2002; Cheung, 2014; Assink & Wibbelink, 2016)."]})
     if layer == "sdt":
         methods.append({"heading": "Signal-detection estimand", "paragraphs": [
             "The signal-detection layer estimates the intervention effect on discrimination: "
@@ -1304,29 +1345,33 @@ def _apa_context(payload):
                         f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}; k = {freq['k']}, "
                         f"{freq['n_studies']} studies).")
         if "heterogeneity" in analyses:
-            two = freq["two"]
+            var = freq["variance"]
+            rows_ = [{"Level": x["level"], "Source of variance": x["label"],
+                      "Variance": _ap_num(x["var"], 4) if x["estimated"] else "0 (fixed)",
+                      "% of total": _ap_num(x["share"], 1)} for x in var["levels"]]
+            unit = _unit_name(layer)
+            note = ("Components of the multilevel random-effects model (restricted maximum "
+                    "likelihood). Level 1 is the typical sampling variance (Higgins & Thompson, "
+                    "2002), not an estimated parameter. The percentages of Levels 2\u20134 are the "
+                    f"I\u00b2 of each level and add up to the total I\u00b2 of "
+                    f"{_ap_num(var['total_i2'], 1)}% (Cheung, 2014; Assink & Wibbelink, 2016).")
+            if var["n_split"]:
+                note += (f" An experiment with several control arms counts as one {unit} per "
+                         f"control arm ({var['n_split']:,} of {var['n_experiments']:,} experiments).")
+            if not all(x["estimated"] for x in var["levels"]):
+                note += (" 0 (fixed) = the data cannot separate this component from the level "
+                         "above, so the model fixes it at zero.")
             synth_tables.append({
-                "title": "Variance decomposition (three-level model)",
-                "columns": ["Level", "Component", "Variance", "Share of variance (%)"],
-                "rows": [
-                    {"Level": "Level 1", "Component": "Sampling variance",
-                     "Variance": _ap_num(two.get("vbar"), 4),
-                     "Share of variance (%)": _ap_num(two.get("i2_sampling"), 1)},
-                    {"Level": "Level 2", "Component": "τ² (between effects within studies)",
-                     "Variance": _ap_num(two["tau2_within"], 4),
-                     "Share of variance (%)": _ap_num(two.get("i2_within_alloc"), 1)},
-                    {"Level": "Level 3", "Component": "σ² (between studies)",
-                     "Variance": _ap_num(two["tau2_between"], 4),
-                     "Share of variance (%)": _ap_num(two.get("i2_between_alloc"), 1)},
-                ],
-                "note": "Level 1 is the median within-effect sampling variance; τ² and σ² "
-                        "are the method-of-moments within- and between-study heterogeneity; "
-                        "shares are the proportional allocation of total variance."})
+                "title": "Variance Decomposition of the Multilevel Model (Four Levels Including "
+                         "Sampling Error)",
+                "columns": ["Level", "Source of variance", "Variance", "% of total"],
+                "rows": rows_, "note": note})
+            share = {x["key"]: _ap_num(x["share"], 1) for x in var["levels"]}
             synth_paras.append(
-                f"Variance was decomposed into level-1 sampling variance "
-                f"({_ap_num(two.get('i2_sampling'), 0)}% of total), level-2 τ² between "
-                f"effects within studies ({_ap_num(two.get('i2_within_alloc'), 0)}%) and "
-                f"level-3 σ² between studies ({_ap_num(two.get('i2_between_alloc'), 0)}%).")
+                f"Of the total variance, {share['sampling']}% was sampling error, "
+                f"{share['effect']}% lay between contrasts within one {unit}, "
+                f"{share['cluster']}% between {unit}s within a study and {share['study']}% "
+                f"between studies.")
     if freq and "pooled_bayes" in analyses:
         bp = _bayes_for(layer, spec, exclusions, scope)
         if bp is None:
