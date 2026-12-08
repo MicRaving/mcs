@@ -600,6 +600,8 @@ python Scripts/validate_scheme.py                  # scheme structure, roles, co
 python Scripts/check_scheme_module.py              # the scheme library's own invariants
 python Scripts/check_coding_rules.py               # rule checks for coding errors -> Results/coding_rule_flags.csv
 python Scripts/check_coding_rules.py --key "<Key>"  # one study's flags (what the correction lane reads)
+python Scripts/screening_recall_audit.py --also-check C2  # human-check list of abstract exclusions
+python Scripts/screening_recall_audit.py --evaluate       # miss rate from the filled list (Scripts/SCREENING_RECALL_NOTE.md)
 ```
 
 `check_coding_rules.py` (report-only, part of the `audit` step) flags eligible rows whose numbers
