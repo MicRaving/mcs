@@ -1109,7 +1109,8 @@ body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement
 }
 #save-status.is-empty { visibility: hidden; }
 #save-status[data-state="saved"] { color: var(--ok); }
-#save-status[data-state="error"] { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+#dialog-alt[hidden] { display: none; }
+#save-status:is([data-state="error"], [data-state="conflict"]) { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 #save-status:is([data-state="coder"], [data-state="replace"]) { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
 #save-status:is([data-state="saved"], [data-state="idle"], [data-state="saving"]) { cursor: default; }
 #save-status.is-icon, .actions.is-icon #save-status { width: 34px; justify-content: center; }

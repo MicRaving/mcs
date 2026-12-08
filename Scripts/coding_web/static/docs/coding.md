@@ -120,6 +120,7 @@ The label at the top says where you stand:
 | **Saving…** | a change is about to be written |
 | **No changes** | nothing has been changed, so nothing is written |
 | **Not saved – retry** | saving failed; click to try again |
+| **Conflict** | the file was changed elsewhere (another window, a sync); click to load that version or keep yours |
 | **Choose a coder** | pick your name first |
 | **Replace saved?** | you cleared the form or switched blind mode on for a paper you already coded; click if the new answers should replace the old ones |
 

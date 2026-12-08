@@ -1,6 +1,7 @@
 """Core routes: root/config, the static app, papers, extractions, codings, notes, save and the PDF/text viewer."""
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file, send_from_directory
+import hashlib
 import json
 import os
 import re
@@ -25,12 +26,31 @@ def _coding_path(key, coder):
     return os.path.join(S.CODINGS, f"{key} - {safe_token(coder)}.json")
 
 
-def _mtime_token(path):
-    """A file's mtime as an exact string token (ns precision does not fit a JS number)."""
+#: makes "has the file changed?" and the write one step for concurrent saves
+_SAVE_LOCK = threading.Lock()
+
+
+def _content_token(records):
+    return hashlib.sha256(json.dumps(records, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+
+
+def _version_token(path):
+    """A token of what a coding file holds (``None``: there is no file).
+
+    It follows the content, not the mtime: an online sync may write a file
+    again, or in another layout, without changing the coding.
+    """
     try:
-        return str(os.stat(path).st_mtime_ns)
-    except OSError:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
         return None
+    except OSError:
+        return "unreadable"
+    try:
+        return _content_token(json.loads(raw.decode("utf-8-sig")))
+    except ValueError:
+        return hashlib.sha256(raw).hexdigest()[:32]
 
 
 @bp.get("/api/root")
@@ -309,7 +329,6 @@ def api_coding(key, coder):
     path = S.ensure_local(path)
     if not os.path.exists(path):
         abort(404)
-    mtime = _mtime_token(path)
     try:
         with open(path, encoding="utf-8") as fh:
             records = json.load(fh)
@@ -317,7 +336,8 @@ def api_coding(key, coder):
         log(f"coding file unreadable: {os.path.basename(path)}: {exc!r}")
         return jsonify({"ok": False, "key": key, "coder": coder,
                         "error": f"{os.path.basename(path)} cannot be read: {exc}"}), 500
-    return jsonify({"key": key, "coder": coder, "records": records, "mtime": mtime})
+    return jsonify({"key": key, "coder": coder, "records": records,
+                    "version": _content_token(records)})
 
 @bp.get("/api/notes/<path:key>")
 def api_notes(key):
@@ -651,24 +671,6 @@ def api_save():
 
     records = _normalise_per_intervention(records)
     target = _coding_path(key, coder)
-    existed = os.path.exists(target)
-    # Optimistic concurrency: the client sends the mtime of the file it loaded
-    # (null = it loaded no file of this coder).  If the file changed since -
-    # the Summary tab, a second window or a script wrote it - refuse instead of
-    # silently overwriting that work; the client asks and may resend with force.
-    if "expected_mtime" in payload and not payload.get("force"):
-        expected = payload.get("expected_mtime")
-        current = _mtime_token(target) if existed else None
-        if (expected or None) != current:
-            if payload.get("unload"):
-                # Closing the window: nobody can answer a question now, so keep
-                # the edits in a recovery copy instead of losing or forcing them.
-                rescue = _write_recovery(key, coder, records)
-                log(f"save conflict on unload for {os.path.basename(target)}; edits kept in {rescue}")
-            return jsonify({"ok": False, "conflict": True,
-                            "error": f"{os.path.basename(target)} was changed outside this "
-                                     "window since you opened it",
-                            "mtime": current}), 409
     # M3 (audit): warn (never block) on codings that would fail B_validate.  The
     # check uses the shared completeness rule (contract.dv_has_effect).
     try:
@@ -676,11 +678,31 @@ def api_save():
     except Exception as exc:  # never fail a save because the validator broke
         log(f"validate_records failed for {key}: {exc!r}")
         warnings = [f"validator unavailable: {exc}"]
-    try:
-        write_json_atomic(target, records)
-    except Exception as exc:  # noqa: BLE001 - report it to the coder, never a bare 500
-        log(f"save failed for {os.path.basename(target)}: {exc!r}")
-        return jsonify({"ok": False, "error": f"could not write {os.path.basename(target)}: {exc}"}), 500
+    with _SAVE_LOCK:
+        existed = os.path.exists(target)
+        # Optimistic concurrency: the client sends the version of the file its
+        # form is based on (null = it loaded no file of this coder).  If the file
+        # changed since - another window, the Summary tab, a sync or a script -
+        # refuse instead of silently overwriting that work; the client asks.
+        if "expected_version" in payload and not payload.get("force"):
+            current = _version_token(target)
+            # a file that already holds exactly these records loses nothing
+            if current != (payload.get("expected_version") or None) and current != _content_token(records):
+                if payload.get("unload"):
+                    # Closing the window: nobody can answer a question now, so keep
+                    # the edits in a recovery copy instead of losing or forcing them.
+                    rescue = _write_recovery(key, coder, records)
+                    log(f"save conflict on unload for {os.path.basename(target)}; edits kept in {rescue}")
+                return jsonify({"ok": False, "conflict": True,
+                                "error": f"{os.path.basename(target)} was changed elsewhere "
+                                         "since you opened it",
+                                "version": current}), 409
+        try:
+            write_json_atomic(target, records)
+        except Exception as exc:  # noqa: BLE001 - report it to the coder, never a bare 500
+            log(f"save failed for {os.path.basename(target)}: {exc!r}")
+            return jsonify({"ok": False, "error": f"could not write {os.path.basename(target)}: {exc}"}), 500
+        version = _version_token(target)
     _invalidate_dependants()
     return jsonify(
         {
@@ -690,7 +712,7 @@ def api_save():
             "records": len(records),
             "dv_rows": sum(len(r.get("DV_Metrics") or []) for r in records),
             "warnings": warnings,
-            "mtime": _mtime_token(target),
+            "version": version,
             "file": os.path.basename(target),
             "coder": os.path.basename(target)[len(key) + 3:-len(".json")],
         }

@@ -40,6 +40,8 @@
     saving: null,         // promise of the save in flight
     saveError: "",        // why the last save failed ("" = it did not)
     holdAutosave: false,  // the form did not start from the saved coding: ask first
+    base: null,           // {id, version}: the coder's file the form is based on
+    conflict: null,       // {coder, version}: that file was changed elsewhere
     loadingCopy: false,   // the records on screen are being replaced
     moving: false,        // Next / Finish is running
     coderPrompted: false, // "choose a coder" was said for this paper
@@ -169,11 +171,16 @@
   /* ---------------------------------------------------------- toast + dialog */
   const toast = window.CS.toast;
 
-  function confirmDialog(title, text, okLabel = "Confirm", danger = false) {
+  /* Resolves true (the main button), "alt" (the optional second action) or
+     false (Cancel, Esc). */
+  function confirmDialog(title, text, okLabel = "Confirm", danger = false, altLabel = "") {
     return new Promise((resolve) => {
       const dlg = $("#dialog");
       const ok = $("#dialog-ok");
       const cancel = $("#dialog-cancel");
+      const alt = $("#dialog-alt");
+      alt.textContent = altLabel;
+      alt.hidden = !altLabel;
       $("#dialog-title").textContent = title;
       $("#dialog-text").textContent = text;
       ok.textContent = okLabel;
@@ -182,6 +189,8 @@
       const cleanup = () => {
         ok.removeEventListener("click", onOk);
         cancel.removeEventListener("click", onCancel);
+        alt.removeEventListener("click", onAlt);
+        alt.hidden = true;
         dlg.removeEventListener("close", onClose);
       };
       const done = (v) => {
@@ -195,9 +204,13 @@
       const onCancel = () => done(false);
       // Esc / backdrop / any other native close must also settle the promise,
       // otherwise the awaiting flow (e.g. selectPaper) hangs forever.
-      const onClose = () => done(false);
+      // (a "close" still queued from the previous dialog arrives while this one
+      // is open: that one is not ours)
+      const onClose = () => { if (!dlg.open) done(false); };
+      const onAlt = () => done("alt");
       ok.addEventListener("click", onOk);
       cancel.addEventListener("click", onCancel);
+      alt.addEventListener("click", onAlt);
       dlg.addEventListener("close", onClose);
       dlg.showModal();
     });
@@ -684,6 +697,7 @@
       return;
     }
     let records = null;
+    let version = null;
     if (kind === "original") {
       const d = await api(`api/extraction/${encodeURIComponent(key)}`);
       records = d.records;
@@ -691,6 +705,7 @@
       const coder = kind.slice(7);
       const d = await api(`api/coding/${encodeURIComponent(key)}/${encodeURIComponent(coder)}`);
       records = d.records;
+      version = d.version;
     }
     // A slower answer for a paper (or coder) the user has already left must
     // not land in the working copy: it would show paper A's coding under paper
@@ -701,6 +716,30 @@
       return;
     }
     state.records = JSON.parse(JSON.stringify(records));
+    return version;
+  }
+
+  /* ------------------------------------------------------ file versions */
+  /* Every save names the version of the coder's file the form is based on, so a
+     change made elsewhere is noticed instead of overwritten. */
+  const baseId = (key, coder) => `${key}\n${String(coder).trim().toLowerCase()}`;
+
+  function setBase(key, coder, version) {
+    state.base = { id: baseId(key, coder), version: version || null };
+  }
+
+  function baseVersion(key, coder) {
+    return state.base && state.base.id === baseId(key, coder) ? state.base.version : null;
+  }
+
+  /* The coder's saved coding: null when there is none, throws when it cannot
+     be read. */
+  async function fetchCoding(key, coder) {
+    const r = await fetch(`api/coding/${encodeURIComponent(key)}/${encodeURIComponent(coder)}`);
+    if (r.status === 404) return null;
+    const d = await r.json();
+    if (!r.ok || !d.records) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
   }
 
   /* ================================================================ facets */
@@ -3356,9 +3395,16 @@
       state.loadingCopy = false;
       state.dirty = false;
       state.saveError = "";
+      state.conflict = null;
       // blind mode starts empty: it must not silently replace a saved coding
       state.holdAutosave = state.blind && coderHasCoding(p);
       return true;
+    };
+    const coder = String(state.coder || "").trim();
+    const savedVersion = async () => {
+      if (!coder || isOriginalName(coder) || !coderHasCoding(p)) return null;
+      try { return ((await fetchCoding(key, coder)) || {}).version || null; }
+      catch { return null; }          // unreadable: the next save asks
     };
     if (state.blind) {
       state.source = "blind";
@@ -3368,7 +3414,9 @@
         catch { records = null; }
       }
       if (!records || !records.length) await loadScreeningMeta(key);
+      const saved = await savedVersion();
       if (seq !== state.loadSeq || state.key !== key) return false;
+      setBase(key, coder, saved);
       state.records = (records && records.length) ? blindSeedRecords(records) : [blankRecord(key, 1)];
       return loaded();
     }
@@ -3382,7 +3430,10 @@
       else if (p.has_extraction) kind = "original";
     }
     state.source = kind;
-    await loadSource(kind, seq);
+    let version = await loadSource(kind, seq);
+    if (!kind.startsWith("coding:")) version = await savedVersion();
+    if (seq !== state.loadSeq || state.key !== key) return false;
+    setBase(key, coder, version);
     return loaded();
   }
 
@@ -4564,6 +4615,7 @@
     cancelAutosave();
     state.saveError = "";
     state.holdAutosave = false;
+    state.conflict = null;
     state.coderPrompted = false;
     state.key = key;
     state.current = 0;
@@ -4695,6 +4747,7 @@
     const coder = state.coderLoaded.trim();
     if (!coder) return "coder";
     if (isOriginalName(coder)) return "readonly";
+    if (state.conflict) return "conflict";
     if (!payloadHasContent()) return "empty";
     if (state.holdAutosave) return "replace";
     return "";
@@ -4737,6 +4790,7 @@
     error: ["i-alert", "Not saved – retry", "Click to try again."],
     coder: ["i-users", "Choose a coder", "Nothing is saved until you pick your coder name."],
     readonly: ["i-lock", "Read-only", "The original coding cannot be changed. Pick your own name to code."],
+    conflict: ["i-alert", "Conflict", "This coding was changed elsewhere, so it is not being saved. Click to choose which version to keep."],
     replace: ["i-alert", "Replace saved?", "Not saved: you already have a coding of this paper. Click to replace it with what is on screen."],
   };
 
@@ -4745,6 +4799,7 @@
     if (state.saving) return "saving";
     if (!(state.coder || "").trim()) return "coder";
     if (isOriginalSource()) return "readonly";
+    if (state.conflict) return "conflict";
     if (state.dirty) {
       if (state.saveError) return "error";
       const why = autosaveBlocker();
@@ -4776,8 +4831,78 @@
       openCoderMenu();
       return;
     }
+    if (kind === "conflict") { await resolveConflict(); return; }
     if (kind === "replace" && !(await confirmReplace())) return;
     if (kind === "error" || kind === "replace") await save();
+  }
+
+  /* ---------------------------------------------------------- conflicts */
+  /* The file changed under the form.  Nothing is written until the coder says
+     which version counts.  True only when "Keep mine" was saved. */
+  async function resolveConflict() {
+    const conflict = state.conflict;
+    // another question is on screen: the status button keeps saying "Conflict"
+    if (!conflict || document.querySelector("dialog[open]")) return false;
+    const key = state.key;
+    const choice = await confirmDialog("This coding was changed elsewhere",
+      `The saved coding of “${key}” changed after you opened it, for example in another window or by a sync. `
+      + "Nothing has been overwritten. “Load theirs” discards what is on screen and shows the saved version; "
+      + "“Keep mine” saves what is on screen over it.",
+      "Keep mine", true, "Load theirs");
+    if (state.key !== key || state.conflict !== conflict) return false;
+    if (choice === "alt") { await loadTheirs(conflict.coder); return false; }
+    if (!choice) { updateDirty(); return false; }
+    // "mine" replaces the version that was reported, not a still newer one
+    setBase(key, conflict.coder, conflict.version);
+    state.conflict = null;
+    return save({ quiet: true, auto: true, coder: conflict.coder });
+  }
+
+  async function loadTheirs(coder) {
+    const key = state.key;
+    let theirs;
+    try {
+      theirs = await fetchCoding(key, coder);
+    } catch (err) {
+      toast("Could not load the saved coding", "err", String(err.message || err));
+      return;
+    }
+    if (state.key !== key) return;
+    cancelAutosave();
+    // the file may be new to this window, or gone
+    const meta = state.byKey[key];
+    if (meta) {
+      const same = (c) => c.coder.toLowerCase() === coder.toLowerCase();
+      if (!theirs) meta.codings = meta.codings.filter((c) => !same(c));
+      else if (!meta.codings.some(same)) meta.codings.push({ coder, file: "", modified: "" });
+      meta.n_coders = meta.codings.length;
+    }
+    if (theirs) {
+      state.records = JSON.parse(JSON.stringify(theirs.records));
+      state.source = "coding:" + coder;
+      setBase(key, coder, theirs.version);
+      state.dirty = false;
+      state.saveError = "";
+      state.conflict = null;
+      state.holdAutosave = false;
+    } else if (!(await loadWorkingCopyForCoder())) {
+      return;
+    }
+    state.records.forEach(ensureModuleFields);
+    state.current = Math.min(state.current, state.records.length - 1);
+    state.selIntervention = -1;
+    state.openDv = new Set();
+    state.statChoice = {};
+    state.seededFrom = null;
+    dvAutoFill.clear();
+    syncMissingOpen();
+    renderPaperList();
+    renderTabs();
+    renderForm();
+    syncRationale();
+    renderCompareSelect();
+    updateDirty();
+    toast(theirs ? "Loaded the saved version" : "The saved coding was removed", "ok", key);
   }
 
   /* ================================================================ actions */
@@ -4842,9 +4967,11 @@
     // even open another paper, while the request is in flight.
     const savedKey = state.key;
     const savedEdit = state.editSeq || 0;
+    let conflicted = false;
     try {
       const recordsOut = state.blind ? stripEmptyForBlind(state.records) : state.records;
-      const body = JSON.stringify({ key: savedKey, coder, records: recordsOut, blind: state.blind });
+      const body = JSON.stringify({ key: savedKey, coder, records: recordsOut, blind: state.blind,
+                                    expected_version: baseVersion(savedKey, coder) });
       updateDirty();
       let res;
       try {
@@ -4853,11 +4980,19 @@
         throw new Error("The app is not responding. Check that it is still running.");
       }
       const data = await res.json().catch(() => null);
+      if (data && data.conflict) {
+        if (state.key !== savedKey) throw new Error(data.error);
+        state.saveError = "";
+        state.conflict = { coder, version: data.version };
+        conflicted = true;
+      } else {
       if (!data || !data.ok) throw new Error((data && data.error) || `save failed (HTTP ${res.status})`);
       // only what was sent is saved: an edit made during the request keeps the
       // working copy dirty, and another paper's flag is not this save's to clear
       if (state.key === savedKey) {
+        if (coder.toLowerCase() === state.coderLoaded.trim().toLowerCase()) setBase(savedKey, coder, data.version);
         state.saveError = "";
+        state.conflict = null;
         state.holdAutosave = false;
         if ((state.editSeq || 0) === savedEdit) state.dirty = false;
         else scheduleAutosave();
@@ -4880,6 +5015,7 @@
       }
       if (!quiet) toast(`Saved ${data.records} record${data.records === 1 ? "" : "s"}`, "ok", data.path);
       return true;
+      }
     } catch (err) {
       failed(String(err.message || err));
       return false;
@@ -4888,6 +5024,8 @@
       release();
       updateDirty();
     }
+    // asked after the save has ended: "Keep mine" saves again
+    return conflicted ? resolveConflict() : false;
   }
 
   /* ---------------------------------------------------------- advance (Next / Finish) */
@@ -5030,6 +5168,7 @@
     cancelAutosave();
     state.dirty = false;
     state.saveError = "";
+    state.conflict = null;       // the old version stays the base: a save asks again
     state.holdAutosave = coderHasCoding(state.byKey[state.key] || {});
     state.current = 0;
     state.selIntervention = -1;
@@ -5183,6 +5322,8 @@
     state.dirty = false;
     state.saveError = "";
     state.holdAutosave = false;
+    state.conflict = null;
+    state.base = null;
     state.screening = {};
     const fresh = await api("api/papers");
     state.papers = fresh.papers;
@@ -5896,7 +6037,11 @@
       if (!why) {
         try {
           const recordsOut = state.blind ? stripEmptyForBlind(state.records) : state.records;
-          const blob = new Blob([JSON.stringify({ key: state.key, coder: state.coderLoaded.trim(), records: recordsOut })],
+          // "unload": a conflict cannot be asked about now, so the server keeps
+          // these edits in temp/codingstudio_recovery instead
+          const coder = state.coderLoaded.trim();
+          const blob = new Blob([JSON.stringify({ key: state.key, coder, records: recordsOut,
+                                                  expected_version: baseVersion(state.key, coder), unload: true })],
                                 { type: "application/json" });
           // sendBeacon refuses bodies over its quota (~64 KB) and says so only
           // through its return value; a large coding was silently lost here.
