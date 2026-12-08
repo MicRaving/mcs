@@ -19,7 +19,6 @@ FAMILIES: tuple[tuple[str, str, str], ...] = (
     ("agreement", "GET", "/api/agreement/reliability"),
     ("agreement", "GET", "/api/agreement/conflicts"),
     ("agreement", "GET", "/api/agreement/settlements"),
-    ("summary", "GET", "/api/summary/"),
     ("prisma", "GET", "/api/analysis/prisma"),
     ("analysis", "GET", "/api/analysis/overview"),
     ("analysis", "GET", "/api/analysis/pooled"),

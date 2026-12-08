@@ -8,7 +8,6 @@
 <link rel="stylesheet" href="static/analysis.css">
 <link rel="stylesheet" href="static/assignment.css">
 <link rel="stylesheet" href="static/coverage.css">
-<link rel="stylesheet" href="static/summary.css">
 <link rel="stylesheet" href="static/screening.css">
 <link rel="stylesheet" href="static/agreement.css">
 <link rel="stylesheet" href="static/repro.css">
@@ -62,10 +61,6 @@
     <button class="viewtab is-icon" data-view="home" role="tab" aria-selected="false" title="Home - open or create a project, and read the tutorial">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-home"/></svg>
       <span class="tab-label">Home</span>
-    </button>
-    <button class="viewtab" data-view="summary" role="tab" aria-selected="false" title="Summary - what is coded, at a glance">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-list"/></svg>
-      <span class="tab-label">Summary</span>
     </button>
     <button class="viewtab" data-view="screening" role="tab" aria-selected="false" title="Screening - the abstracts and the inclusion verdicts">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-filter"/></svg>
@@ -137,7 +132,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye" id="blind-icon"/></svg>
       <span class="btn-label" id="blind-label">Blind</span>
     </button>
-    <!-- Screening and Summary save with this button; the coding view saves by itself -->
+    <!-- Screening saves with this button; the coding view saves by itself -->
     <button class="btn" id="save-btn" title="Save (Ctrl+S)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-save"/></svg>
       <span class="btn-label">Save</span>
@@ -277,7 +272,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-eye-off"/></svg>
           <span class="cnt" id="ft-count" hidden>0</span>
         </button>
-        <button class="btn icon facet-btn" id="facet-btn" title="Filter by study characteristics">
+        <button class="btn icon facet-btn" id="facet-btn" title="Filter papers by any field">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-filter"/></svg>
           <span class="facet-count" id="facet-count" hidden>0</span>
         </button>
@@ -291,6 +286,7 @@
         <button class="chip" data-filter="coded">My codings</button>
         <button class="chip" data-filter="missing">Missing</button>
       </div>
+      <div class="field-chips" id="field-chips" aria-label="Active field filters"></div>
     </div>
     <div class="paper-list" id="paper-list">
       <div class="skeleton"><div class="sk" style="width:70%"></div><div class="sk" style="width:90%"></div><div class="sk" style="width:55%"></div><div class="sk" style="width:80%"></div></div>
@@ -608,40 +604,6 @@
   </div>
 </main>
 
-<main class="workspace summary" id="view-summary" hidden>
-  <div class="sm-page">
-    <div class="sm-head">
-      <div class="an-title">
-        <h1>Coding summary</h1>
-        <p id="sm-sub">Every coding variable, grouped by the coding-tab categories, with the number of levels. Pick a field, click a level to list the studies and their coding context, and edit the value inline.</p>
-      </div>
-      <div class="sm-actions">
-        <span class="pill" id="sm-dirty"></span>
-      </div>
-    </div>
-
-    <section class="sm-kpis" id="sm-kpis"></section>
-
-    <section class="sm-levels" id="sm-levels"></section>
-
-    <section class="sm-levelchips" id="sm-levelchips"></section>
-
-    <section class="sm-list">
-      <div class="sm-listhead">
-        <span id="sm-listtitle">Select a level above to list its studies.</span>
-        <span class="grow"></span>
-        <div class="search-wrap" style="width:240px">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
-          <input class="input" id="sm-search" placeholder="Filter variables…" autocomplete="off" spellcheck="false">
-        </div>
-        <button class="btn" id="sm-clearfilter" title="Clear the level filter">Clear</button>
-      </div>
-      <div class="sm-tablewrap"><div id="sm-table"></div></div>
-      <p class="an-note" id="sm-note"></p>
-    </section>
-  </div>
-</main>
-
 <main class="workspace analysis" id="view-analysis" hidden>
   <div class="an-page">
     <div class="an-questions" id="an-questions" role="group" aria-label="Question"></div>
@@ -945,13 +907,21 @@
 <dialog class="sheet wide" id="facet-dialog">
   <div class="sheet-body">
     <h3>Filter studies</h3>
-    <p>A paper is shown when it matches every group you select in.</p>
+    <p id="ff-source"></p>
+    <div class="ff">
+      <div class="ff-pick">
+        <input class="input" id="ff-search" placeholder="Search fields…" autocomplete="off" spellcheck="false" aria-label="Search fields">
+        <div class="ff-fields" id="ff-fields"></div>
+      </div>
+      <div class="ff-levels" id="ff-levels" aria-live="polite"></div>
+    </div>
+    <h4 class="ff-quick" id="ff-quick">Study characteristics</h4>
     <div id="facet-body" class="facet-body"></div>
   </div>
   <div class="sheet-foot">
     <button class="btn ghost" id="facet-clear">Clear all</button>
     <span style="flex:1"></span>
-    <button class="btn ghost" id="facet-cancel">Cancel</button>
+    <button class="btn ghost" id="facet-cancel">Close</button>
     <button class="btn primary" id="facet-apply">Apply</button>
   </div>
 </dialog>
@@ -1090,7 +1060,6 @@
 <script src="static/analysis.js"></script>
 <script src="static/assignment.js"></script>
 <script src="static/coverage.js"></script>
-<script src="static/summary.js"></script>
 <script src="static/screening.js"></script>
 <script src="static/records.js"></script>
 <script src="static/agreement.js"></script>

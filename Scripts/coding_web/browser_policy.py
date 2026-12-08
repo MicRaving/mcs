@@ -257,6 +257,7 @@ CLASSIFICATION: dict[str, str] = {
     "scheme.api_scheme_vocabularies": ALLOW,
 
     # --- screening: the browser's main task; merging is the owner's ----------
+    "filter.api_filter_levels": ALLOW,                # reads codings
     "records.api_records_import": OWNER_ONLY,         # appends to the record list
     "records.api_records_import_status": ALLOW,
     "records.api_records_preview": OWNER_ONLY,
@@ -275,12 +276,6 @@ CLASSIFICATION: dict[str, str] = {
     "settings.api_update_check": DESKTOP_ONLY,        # queries GitHub for the exe
     "settings.api_update_download": DESKTOP_ONLY,
     "settings.api_update_state": DESKTOP_ONLY,
-
-    # --- summary: reads in the process --------------------------------------
-    "summary.api_summary_dimensions": ALLOW,
-    "summary.api_summary_levels": ALLOW,
-    "summary.api_summary_save": ALLOW,
-    "summary.api_summary_variables": ALLOW,
 }
 
 

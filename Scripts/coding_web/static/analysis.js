@@ -330,7 +330,7 @@
     const views = { coding: $("#view-coding"), screening: $("#view-screening"),
                     agreement: $("#view-agreement"),
                     coverage: $("#view-coverage"),
-                    summary: $("#view-summary"), analysis: $("#view-analysis"),
+                    analysis: $("#view-analysis"),
                     reproduction: $("#view-reproduction"),
                     scheme: $("#view-scheme"), settings: $("#view-settings") };
     Object.entries(views).forEach(([name, el]) => { if (el) el.hidden = name !== view; });
@@ -343,7 +343,6 @@
     document.body.classList.toggle("view-analysis", view === "analysis");
     document.body.classList.toggle("view-screening", view === "screening");
     document.body.classList.toggle("view-agreement", view === "agreement");
-    document.body.classList.toggle("view-summary", view === "summary");
     document.body.classList.toggle("view-reproduction", view === "reproduction");
     document.body.classList.toggle("view-scheme", view === "scheme");
     document.body.classList.toggle("view-settings", view === "settings");
@@ -2054,7 +2053,7 @@
     });
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
-    if (saved === "harmonizer") saved = "coding";   // retired tab -> fall back
+    if (saved === "harmonizer" || saved === "summary") saved = "coding";   // retired tabs
     showView(saved);
   }
 

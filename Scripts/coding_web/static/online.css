@@ -57,11 +57,11 @@
 /* ------------------------------------------------------------ finish button */
 /* Only the coding view has papers to finish. */
 #finish-btn { display: none !important; }
-body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) #finish-btn {
+body:not(.view-home):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) #finish-btn {
   display: inline-flex !important;
 }
 #paper-state, #reopen-btn { display: none !important; }
-body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) :is(#paper-state, #reopen-btn):not([hidden]) {
+body:not(.view-home):not(.view-screening):not(.view-agreement):not(.view-coverage):not(.view-analysis):not(.view-reproduction):not(.view-scheme):not(.view-settings) :is(#paper-state, #reopen-btn):not([hidden]) {
   display: inline-flex !important;
 }
 .paper-state { align-items: center; gap: 6px; margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }

@@ -67,6 +67,7 @@
     pdfFailed: false,
     textCache: {},
     notesCache: {},
+    fieldFilters: [],           // "filter by any field", see passesFieldFilters
     facets: { module: new Set(), type: new Set(), age: new Set(), setting: new Set(), design: new Set(), availability: new Set() },
     coderMode: false,
     coderField: null,
@@ -907,6 +908,9 @@
   }
 
   function passesFacets(p) {
+    if (!passesFieldFilters(p)) return false;
+    // the six characteristics are read from the reference coding: not in Blind mode
+    if (state.blind) return true;
     for (const dim of FACET_DIMS) {
       const set = state.facets[dim];
       if (!set || !set.size) continue;
@@ -917,7 +921,8 @@
   }
 
   function facetCount() {
-    return FACET_DIMS.reduce((n, d) => n + state.facets[d].size, 0);
+    const quick = state.blind ? 0 : FACET_DIMS.reduce((n, d) => n + state.facets[d].size, 0);
+    return quick + state.fieldFilters.length;
   }
 
   function updateFacetBadge() {
@@ -927,7 +932,187 @@
     badge.hidden = n === 0;
   }
 
+  /* ---------------------------------------------------- filter by any field */
+  /* Pick a study field or a result field, see its values with the number of
+     studies, click one: the paper list shows those studies.  Values of one
+     field add up ("or"), different fields narrow ("and").  In Blind mode only
+     the coder's own codings are counted.  Reading only. */
+  const FIELD_SKIP = new Set(["source_span", "source_quote", "source_location", "source_spans"]);
+  const ffState = { field: null, seq: 0 };
+
+  function filterFields() {
+    const s = state.schema || {};
+    const out = [];
+    const seen = new Set();
+    const add = (kind, group, f) => {
+      const id = `${kind}:${f.name}`;
+      const type = String(f.base_type || f.type || "");
+      if (!f.name || seen.has(id) || FIELD_SKIP.has(f.name) || f.name === "DV_Metrics"
+          || f.name === "Interventions" || type.startsWith("object") || ["kv", "json", "objectlist"].includes(f.editor)) return;
+      seen.add(id);
+      out.push({ id, kind, group, name: f.name, label: f.label || f.name, field: f });
+    };
+    (s.groups || []).filter((g) => g !== "DV").forEach((g) =>
+      (s.common_fields || []).filter((f) => f.group === g).forEach((f) => add("study", g, f)));
+    (s.common_fields || []).forEach((f) => add("study", f.group || "Other", f));
+    Object.keys(s.modules || {}).forEach((m) =>
+      (s.modules[m].fields || []).forEach((f) => add("study", moduleLabel(m), f)));
+    (s.dv_fields || []).forEach((f) =>
+      add("result", `Results · ${f.group && f.group !== "DV" ? f.group : "per result row"}`, f));
+    return out;
+  }
+
+  function levelLabel(entry, value) {
+    if (value === "") return "(not coded)";
+    const f = entry.field;
+    const opt = (f.options || []).find((o) => String(o.value) === value);
+    if (opt) return CS.optionText(opt.value, opt.label);
+    if (value === "true") return "Yes";
+    if (value === "false") return "No";
+    return value;
+  }
+
+  async function fetchLevels(kind, name) {
+    const q = new URLSearchParams({ field: name, kind });
+    if (state.blind) { q.set("source", "own"); q.set("coder", (state.coder || "").trim()); }
+    const r = await fetch(`api/filter/levels?${q}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || d.message || `HTTP ${r.status}`);
+    return d;
+  }
+
+  function passesFieldFilters(p) {
+    const byField = new Map();
+    state.fieldFilters.forEach((f) => {
+      byField.set(f.id, byField.get(f.id) || f.keys.has(p.key));
+    });
+    return [...byField.values()].every(Boolean);
+  }
+
+  function renderFieldChips() {
+    const host = $("#field-chips");
+    if (!host) return;
+    host.innerHTML = "";
+    state.fieldFilters.forEach((f) => {
+      const chip = el("button", "chip active field-chip");
+      chip.type = "button";
+      chip.title = `${f.label}: ${f.valueLabel} — click to remove`;
+      chip.append(el("span", "field-chip-text", `${f.label}: ${f.valueLabel}`), el("span", "field-chip-x", "×"));
+      chip.addEventListener("click", () => {
+        state.fieldFilters = state.fieldFilters.filter((x) => x !== f);
+        filtersChanged();
+      });
+      host.appendChild(chip);
+    });
+  }
+
+  function filtersChanged() {
+    renderFieldChips();
+    updateFacetBadge();
+    renderPaperList();
+  }
+
+  /* the coder or Blind mode changed: the same filters over the other codings */
+  async function refreshFieldFilters() {
+    updateFacetBadge();
+    if (!state.fieldFilters.length) return;
+    const wanted = state.fieldFilters;
+    await Promise.all(wanted.map(async (f) => {
+      try {
+        const d = await fetchLevels(f.kind, f.name);
+        const level = d.levels.find((l) => l.value === f.value);
+        f.keys = new Set(level ? level.keys : []);
+      } catch {
+        f.keys = new Set();
+      }
+    }));
+    if (wanted === state.fieldFilters) filtersChanged();
+  }
+
+  function renderFieldList() {
+    const host = $("#ff-fields");
+    const q = $("#ff-search").value.trim().toLowerCase();
+    host.innerHTML = "";
+    let group = "";
+    filterFields()
+      .filter((f) => !q || f.label.toLowerCase().includes(q) || f.name.toLowerCase().includes(q) || f.group.toLowerCase().includes(q))
+      .forEach((f) => {
+        if (f.group !== group) {
+          group = f.group;
+          host.appendChild(el("div", "ff-group", group));
+        }
+        const b = el("button", "ff-field" + (ffState.field && ffState.field.id === f.id ? " active" : ""), f.label);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          ffState.field = f;
+          $$("#ff-fields .ff-field").forEach((x) => x.classList.toggle("active", x === b));
+          showLevels();
+        });
+        host.appendChild(b);
+      });
+    if (!host.children.length) host.appendChild(el("p", "ff-note", "No field matches."));
+  }
+
+  async function showLevels() {
+    const host = $("#ff-levels");
+    const entry = ffState.field;
+    const seq = ++ffState.seq;
+    if (!entry) {
+      host.innerHTML = "";
+      host.appendChild(el("p", "ff-note", "Pick a field to see its values and how many studies have each."));
+      return;
+    }
+    host.innerHTML = "";
+    host.appendChild(el("p", "ff-note", "Counting…"));
+    let data;
+    try {
+      data = await fetchLevels(entry.kind, entry.name);
+    } catch (err) {
+      if (seq !== ffState.seq) return;
+      host.innerHTML = "";
+      host.appendChild(el("p", "ff-note", String(err.message || err)));
+      return;
+    }
+    if (seq !== ffState.seq) return;
+    // count what the list can show (the excluded studies follow the eye toggle)
+    const listed = new Set(state.papers.filter((p) => state.showExcluded || !p.fulltext_excluded).map((p) => p.key));
+    host.innerHTML = "";
+    host.appendChild(el("b", "ff-title", entry.label));
+    if (entry.kind === "result") host.appendChild(el("p", "ff-note", "Studies with at least one result row of this value."));
+    const rows = data.levels.map((l) => ({ ...l, n: l.keys.filter((k) => listed.has(k)).length })).filter((l) => l.n);
+    if (!rows.length) {
+      host.appendChild(el("p", "ff-note", state.blind ? "None of your codings has this yet." : "No coded study has this field."));
+      return;
+    }
+    rows.forEach((l) => {
+      const on = state.fieldFilters.some((f) => f.id === entry.id && f.value === l.value);
+      const b = el("button", "ff-level" + (on ? " active" : ""));
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(on));
+      const text = levelLabel(entry, l.value);
+      b.title = text;
+      b.append(el("span", "ff-value", text), el("span", "ff-n", String(l.n)));
+      b.addEventListener("click", () => {
+        if (on) state.fieldFilters = state.fieldFilters.filter((f) => !(f.id === entry.id && f.value === l.value));
+        else state.fieldFilters = state.fieldFilters.concat({ id: entry.id, kind: entry.kind, name: entry.name,
+          label: entry.label, value: l.value, valueLabel: text, keys: new Set(l.keys) });
+        filtersChanged();
+        $("#facet-dialog").close();
+      });
+      host.appendChild(b);
+    });
+    if (data.more) host.appendChild(el("p", "ff-note", `${data.more} rarer values are not shown.`));
+  }
+
   function openFacetDialog() {
+    $("#ff-source").textContent = state.blind
+      ? "Blind mode: values and counts come from your own codings only. The study characteristics are off."
+      : "Values come from the reference coding. Click a value to filter the paper list.";
+    renderFieldList();
+    showLevels();
+    $("#ff-quick").hidden = state.blind;
+    $("#facet-body").hidden = state.blind;
+    $("#facet-apply").hidden = state.blind;
     const body = $("#facet-body");
     body.innerHTML = "";
     FACET_DIMS.forEach((dim) => {
@@ -952,7 +1137,7 @@
   }
 
   function applyFacets() {
-    FACET_DIMS.forEach((dim) => {
+    if (!state.blind) FACET_DIMS.forEach((dim) => {
       state.facets[dim] = new Set($$(`#facet-body input[data-dim="${dim}"]:checked`).map((c) => c.value));
     });
     updateFacetBadge();
@@ -7031,8 +7216,7 @@
     // the other views handle Save themselves; an autosave of the coding copy
     // still runs while the user is looking at one of them
     if (!auto) {
-      if (document.body.classList.contains("view-summary")) return false;  // Summary handles its own save
-      if (document.body.classList.contains("view-screening")) return false; // Screening handles its own save
+        if (document.body.classList.contains("view-screening")) return false; // Screening handles its own save
       if (document.body.classList.contains("view-agreement")) return false; // Agreement handles its own save
       if (document.body.classList.contains("view-analysis")) return false; // Analysis owns its own outputs
       if (document.body.classList.contains("view-reproduction")) return false; // Reproduction owns its own outputs
@@ -7313,6 +7497,7 @@
     }
     state.blind = !state.blind;
     applyBlind();
+    refreshFieldFilters().then(renderPaperList);
     // Blind coding hides every other coding, so the compare view is turned off.
     if (state.blind) { state.compare = null; state.compareCoder = ""; }
     if (state.key) {
@@ -7464,6 +7649,8 @@
     state.notesCache = {};
     state.dirty = false;
     // finished/assigned marks are per project and per coder
+    state.fieldFilters = [];
+    renderFieldChips();
     state.done = new Set(); state.doneTag = ""; state.doneAt = 0;
     state.assigned = new Set(); state.assignedTag = ""; state.assignedAt = 0;
     renderPaperList();
@@ -7722,6 +7909,7 @@
        (app.js dispatches cs:coder on window, not on document.) */
     window.addEventListener("cs:coder", async () => {
       updateDirty();
+      if (state.blind) refreshFieldFilters();
       await refreshDone({ force: true });
       await refreshAssigned({ force: true });
       renderPaperList();
@@ -8070,7 +8258,10 @@
     $("#facet-btn").addEventListener("click", openFacetDialog);
     $("#facet-apply").addEventListener("click", applyFacets);
     $("#facet-cancel").addEventListener("click", () => $("#facet-dialog").close());
+    $("#ff-search").addEventListener("input", renderFieldList);
     $("#facet-clear").addEventListener("click", () => {
+      state.fieldFilters = [];
+      renderFieldChips();
       $$("#facet-body input[type=checkbox]").forEach((c) => { c.checked = false; });
       applyFacets();
     });
@@ -8203,7 +8394,7 @@
       e.preventDefault();
       e.returnValue = "";
     });
-    // Open a paper from another tab (Summary/Coverage) in the coding view.
+    // Open a paper from another tab (Harmonization, ...) in the coding view.
     // detail.pdf switches the viewer to the rendered PDF; detail.page (1-based,
     // e.g. located through /api/pdfsearch by the Harmonization workspace)
     // scrolls the viewer to that page once the pages have mounted.

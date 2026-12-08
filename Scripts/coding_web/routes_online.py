@@ -62,7 +62,7 @@ bp = Blueprint("online", __name__)
 CODER_ROUTE_PREFIXES = (
     "/api/save",
     "/api/coding/",
-    "/api/summary/",
+    "/api/filter/",
     "/api/harmonizer/",
     "/api/harmonizer_agreement/",
     "/api/assignments/",

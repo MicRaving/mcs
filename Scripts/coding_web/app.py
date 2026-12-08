@@ -41,7 +41,7 @@ from routes_criteria import bp as criteria_bp    # noqa: E402
 from routes_project import bp as project_bp      # noqa: E402
 from routes_harmonizer import bp as harmonizer_bp  # noqa: E402
 from routes_coverage import bp as coverage_bp    # noqa: E402
-from routes_summary import bp as summary_bp      # noqa: E402
+from routes_filter import bp as filter_bp        # noqa: E402
 from routes_screening import bp as screening_bp  # noqa: E402
 from routes_agreement import bp as agreement_bp  # noqa: E402
 from harmonizer_agreement import bp as harm_agreement_bp  # noqa: E402
@@ -55,7 +55,7 @@ from routes_online import bp as online_bp          # noqa: E402
 from routes_import import bp as records_bp         # noqa: E402
 
 for _bp in (core_bp, scheme_bp, criteria_bp, project_bp, harmonizer_bp,
-            coverage_bp, summary_bp, screening_bp, agreement_bp,
+            coverage_bp, filter_bp, screening_bp, agreement_bp,
             harm_agreement_bp, analysis_bp, apa_bp, fulltext_bp, master_bp,
             repro_bp, settings_bp, online_bp, records_bp):
     app.register_blueprint(_bp)

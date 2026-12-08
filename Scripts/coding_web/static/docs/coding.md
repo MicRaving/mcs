@@ -126,6 +126,18 @@ The label at the top says where you stand:
 
 Just opening a paper never creates a file.
 
+## Filtering the paper list
+
+The funnel above the paper list filters by **any field**: search for a study
+field or a result field, pick it, and you see its values with the number of
+studies for each. Click a value to show only those studies. A chip above the
+list removes the filter again. Several values of one field add up; different
+fields narrow the list. For a result field a study counts when at least one of
+its result rows has the value.
+
+In **Blind** mode the values and counts come from your own codings only.
+Filtering never changes a coding.
+
 ## Finishing a paper
 
 The top bar says whether the open paper is **Finished** or **Not finished** for you.

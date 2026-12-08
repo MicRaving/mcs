@@ -89,11 +89,9 @@ def api_set_root():
         pass
     refresh_keys()
     # The time-based caches of the corpus-wide views are not keyed by project:
-    # without this the summary and agreement tabs answered from the previous
+    # without this the agreement tab answered from the previous
     # project for up to 20 s (and the response cache then kept that answer).
     try:
-        from studio_lib import _CODING_INDEX
-        _CODING_INDEX["data"] = None
         from agreement_lib import _invalidate_agreement
         _invalidate_agreement()
     except Exception:  # noqa: BLE001 - a re-root must never fail over a cache

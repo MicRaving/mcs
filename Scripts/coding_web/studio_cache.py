@@ -261,7 +261,7 @@ def papers_progress():
 # the response cache
 #
 # A few tabs compute an answer over the WHOLE corpus on every request: the
-# agreement table, the coding summary, the variable list.  On a large review
+# agreement table, the variable list.  On a large review
 # those cost 20-60 seconds, on every visit.  They are pure functions of the
 # files, so their answers are cached against the same kind of stamp as the
 # papers index: the answer is reused while Extraction/, Codings/ and
@@ -276,9 +276,6 @@ def papers_progress():
 
 RESPONSE_PATHS = {
     "/api/papers",
-    "/api/summary/dimensions",
-    "/api/summary/levels",
-    "/api/summary/variables",
     "/api/agreement/raters",
     "/api/agreement/reliability",
     "/api/agreement/conflicts",
@@ -454,11 +451,6 @@ def _drop_inner_caches():
     the stale answer would then be stored under the NEW stamp, where it stayed
     until the next change.  So a miss on a changed stamp clears them first.
     """
-    try:
-        from studio_lib import _CODING_INDEX
-        _CODING_INDEX["data"] = None
-    except Exception:  # noqa: BLE001
-        pass
     try:
         from agreement_lib import _invalidate_agreement
         _invalidate_agreement()
