@@ -493,11 +493,31 @@ def build_docx(ctx, path):
                 add(pp, runs(value, header=header), size=10)
         _style_table(t)
         no_split(t)
+        # column widths follow the longest cell: short (numeric) columns keep what
+        # they need at 10 pt, the long ones share the rest of the 6.5 in column
+        longest = [max(len(str(row[j][0])) for row in grid) for j in range(len(cols))]
+        need = [min(n, 40) * 0.075 + 0.17 for n in longest]
+        wide = sum(w for n, w in zip(longest, need) if n > 16)
+        narrow = sum(need) - wide
+        if sum(need) <= 6.5 or not wide:
+            widths = [w * 6.5 / sum(need) for w in need]
+        else:
+            share = max(6.5 - narrow, 1.0) / wide
+            widths = [w * share if n > 16 else w for n, w in zip(longest, need)]
+            widths = [w * 6.5 / sum(widths) for w in widths]
+        t.autofit = False
+        for j, (column, inches) in enumerate(zip(t.columns, widths)):
+            width = int(Inches(1) * inches)
+            column.width = width
+            for cell in t.columns[j].cells:
+                cell.width = width
         if tb.get("note"):
             for cell in t.rows[-1].cells:
                 for pp in cell.paragraphs:
                     keep_next(pp)
             note_block(tb["note"])
+        else:
+            doc.add_paragraph()          # a blank line before what follows
 
     def figure_block(fig):
         """APA figure: bold number, italic title above the image, note below.

@@ -323,3 +323,14 @@ def test_a_missing_screening_workbook_is_stated_not_counted_as_zero(project):
     RA._APA_PRISMA_CACHE.update(mtime=None, data=None)
     text = _section(_context(), "Study selection")["paragraphs"][0]
     assert "could not be computed" in text and "0 records" not in text
+
+
+def test_leave_one_out_lists_go_in_the_note(project):
+    _store(project, _bias_row(*_live_dl()))
+    _write(project / "temp" / "pb_leaveoneout.csv", [
+        {"layer": "meta", "spec": "post_all", "exclusions": "on", "unit_type": "study",
+         "omitted": "Study B", "full_est": 0.3, "est": 0.2, "delta": -0.1, "influential": 1}])
+    table = _table(_context(analyses=["pooled_freq", "leave_one_out"]), "Leave-One-Out")
+    assert len(table["columns"]) == 6
+    assert "influential omissions: Study B" in table["note"]
+    assert "\u22120.100" in APA.build_markdown(_context(analyses=["leave_one_out"]))

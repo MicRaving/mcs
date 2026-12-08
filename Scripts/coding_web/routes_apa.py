@@ -1858,19 +1858,24 @@ def _apa_context(payload):
     if "leave_one_out" in analyses and use_stored:
         _loo_cols, loo_rows = _loo_summary(layer, spec, exclusions)
         if loo_rows:
+            # the study lists are long, so they go in the note and the table stays legible
+            dash = "\u2014"
+            lists = " ".join(
+                "{unit} \u2013 influential omissions: {infl}; largest changes: {top}.".format(
+                    unit=r["Unit"], top=r["Most extreme LOO"],
+                    infl="none" if r["Influential studies"] == dash else r["Influential studies"])
+                for r in loo_rows)
             sub_tables.append({
                 "title": "Leave-One-Out Influence",
                 "columns": ["Omitted unit", "Omissions", "Full estimate", "Mean", "Minimum",
-                            "Maximum", "Influential omissions", "Largest changes"],
+                            "Maximum"],
                 "rows": [{"Omitted unit": r["Unit"], "Omissions": _n(r["k"]),
                           "Full estimate": r["Full estimate"], "Mean": r["Mean LOO"],
-                          "Minimum": r["Min LOO"], "Maximum": r["Max LOO"],
-                          "Influential omissions": r["Influential studies"],
-                          "Largest changes": r["Most extreme LOO"]} for r in loo_rows],
+                          "Minimum": r["Min LOO"], "Maximum": r["Max LOO"]} for r in loo_rows],
                 "note": "Each omission leaves out one contrast or one study and re-estimates "
-                        "the DerSimonian–Laird model. An omission is influential when the 95% "
-                        "CI without it excludes the full estimate. Values in parentheses are "
-                        "the change of the estimate."})
+                        "the DerSimonian\u2013Laird model. An omission is influential when the "
+                        "95% CI without it excludes the full estimate. Values in parentheses "
+                        "are the change of the estimate. " + lists})
     if sub_tables or sub_paras:
         results.append({"heading": "Subgroup, sensitivity and moderator analyses",
                         "paragraphs": sub_paras, "tables": sub_tables})
