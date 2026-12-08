@@ -2544,7 +2544,8 @@
     if (!RECORD_FIELDS.includes(def.name) || isEmptyVal(obj[def.name])) return false;
     const paper = state.byKey[state.key] || {};
     const known = paper[PAPER_META[def.name]];
-    return known === undefined || known === null || known === ""
+    // an uncoded paper is listed under its study key: that is not a title
+    return known === undefined || known === null || known === "" || known === state.key
       || plainMeta(known) === plainMeta(obj[def.name]);
   }
 
