@@ -158,6 +158,8 @@ def did_effect(dv, r=0.5):
     if d is not None and np.isfinite(d.get("effect", np.nan)) and d.get("var", 0) > 0:
         return d["effect"], d["var"], "did:derived"
     yi, vi = num(dv.get("yi")), num(dv.get("vi"))
+    if not (np.isfinite(yi) and np.isfinite(vi)):
+        yi, vi = (SC.fisher_z_to_g(dv) or (np.nan, np.nan))[:2]
     if np.isfinite(yi) and np.isfinite(vi) and vi > 0:
         return yi, vi, "did:reported"
     return np.nan, np.nan, ""

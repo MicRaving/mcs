@@ -116,7 +116,7 @@ A BLANK IS NOT ALWAYS "NO"
 FIELDS YOU MUST NOT TOUCH
   Fulltext_Exclusion_Criterion, eligible_primary, dv_polarity, n_arms,
   control_group_type, Fully_Within, and the numeric effect fields
-  (yi, vi, d_val, g_val, t_val, F_val, n1i, n2i, m1i, m2i, sd1i, sd2i,
+  (yi, vi, d_val, g_val, t_val, F_val, fisher_z, n1i, n2i, m1i, m2i, sd1i, sd2i,
   df_num, df_den).  A human master decides those; they are listed here only
   for context.  Leave them EXACTLY as they are.
 

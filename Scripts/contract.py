@@ -152,6 +152,8 @@ def dv_has_effect(dv):
         return True
     if _present(dv, "r_val", "n_total"):
         return True
+    if dv.get("fisher_z") is not None and (arms_or_total or dv.get("fisher_z_se") is not None):
+        return True
     if dv.get("yi") is not None and (dv.get("vi") is not None or dv.get("sei") is not None):
         return True
     if (dv.get("d_val") is not None or dv.get("g_val") is not None) and arms_or_total:

@@ -634,7 +634,7 @@ def sdt_cluster_id(study_key, artifact, family=None):
 # builder REFUSES to derive an effect.  The predicate mirrors
 # ``validate_extraction.is_omnibus_eligible`` exactly so the work queue and the
 # guard can never disagree.
-_EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val",
+_EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val", "fisher_z",
                          "beta_val", "odds_ratio")
 _OMNIBUS_METRIC_FIELDS = ("F_val", "chi2_val", "eta2_p")
 _PAIRWISE_EST_EXACT = {"d", "g", "d_val", "g_val", "cohen_d", "cohens_d", "hedges_g"}
@@ -739,6 +739,9 @@ def log_omnibus_skip(study_key, experiment_id, dv, where=""):
     except Exception:
         pass
     return True
+
+
+fisher_z_to_g = _sc.fisher_z_to_g
 
 
 def meta_effect(dv):

@@ -65,7 +65,8 @@ import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 import contract as CT  # noqa: E402  (canonical timepoint terms)
-from stat_core import arm_n, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
+from stat_core import (arm_n, first_num, fisher_z_to_g, r_to_g,  # noqa: E402
+                       t_to_g)  # shared rules
 
 sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
 import analysis_log as AL  # noqa: E402  (durable log of dropped / refused rows)
@@ -239,7 +240,7 @@ def reported_effect(dv):
         n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
             return d, (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2)), "d"
-    converted = t_to_g(dv) or r_to_g(dv)
+    converted = fisher_z_to_g(dv) or t_to_g(dv) or r_to_g(dv)
     if converted:
         return converted
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
@@ -514,7 +515,8 @@ def _given(v):
     return v is not None and not (isinstance(v, str) and not v.strip())
 
 
-_NUMERIC_FIELDS = ("yi", "vi", "g_val", "d_val", "t_val", "r_val", "n_total", "df",
+_NUMERIC_FIELDS = ("yi", "vi", "g_val", "d_val", "t_val", "r_val", "fisher_z",
+                   "fisher_z_se", "n_total", "df",
                    "n1i", "n2i", "m1i", "m2i", "sd1i", "sd2i",
                    "n1i_pre", "n2i_pre", "m1i_pre", "m2i_pre", "sd1i_pre", "sd2i_pre",
                    "n1i_post", "n2i_post", "m1i_post", "m2i_post", "sd1i_post", "sd2i_post")
@@ -541,6 +543,8 @@ def why_no_effect(dv):
         notes.append("t_val without arm sizes or df")
     if has("r_val"):
         notes.append("r_val without sample size, or |r| >= 1")
+    if has("fisher_z"):
+        notes.append("fisher_z without sample size or fisher_z_se")
     desc = {"m1i": first_num(dv, "m1i_post", "m1i"), "m2i": first_num(dv, "m2i_post", "m2i"),
             "sd1i": first_num(dv, "sd1i_post", "sd1i"),
             "sd2i": first_num(dv, "sd2i_post", "sd2i")}

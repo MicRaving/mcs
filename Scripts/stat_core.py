@@ -1058,6 +1058,25 @@ def r_to_g(dv):
     return effect_r_to_g(num(dv.get("r_val")), dv)
 
 
+def fisher_z_to_g(dv):
+    """``(g, vi, "z->g")`` from the coded ``fisher_z``, or None.
+
+    ``r = tanh(z)`` (the sign is the coded one), then :func:`effect_r_to_g`, so
+    the variance is the r -> d one for the coded sample sizes.  ``fisher_z_se``
+    is used only when the row has no sample size: it stands for
+    ``n = 1/se^2 + 3``, the n behind ``var(z) = 1/(n-3)``.
+    """
+    z = num(dv.get("fisher_z"))
+    if np.isnan(z):
+        return None
+    r = math.tanh(z)
+    converted = effect_r_to_g(r, dv, "z->g")
+    if converted:
+        return converted
+    se = num(dv.get("fisher_z_se"))
+    return effect_r_to_g(r, {"n_total": 1 / se ** 2 + 3}, "z->g") if se > 0 else None
+
+
 def meta_effect(dv):
     """Return (yi, vi, metric, how) for one coded DV contrast."""
     yi, vi = num(dv.get("yi")), num(dv.get("vi"))
@@ -1085,6 +1104,9 @@ def meta_effect(dv):
         if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
             vi = (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2))
             return d, vi, "d", "d"
+    converted = fisher_z_to_g(dv)
+    if converted:
+        return converted[0], converted[1], "g", converted[2]
     b = num(dv.get("beta_val"))
     if not np.isnan(b):
         se = num(dv.get("beta_se"))

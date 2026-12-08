@@ -76,6 +76,8 @@ EFFECT_BUNDLES = (
     {"id": "F", "head": "F with ",
      "groups": (("df_num",), ("df_den",), ("n1",), ("n2",)), "tail": ""},
     {"id": "r", "head": "r with ", "groups": (("n_total",),), "tail": ""},
+    {"id": "fisher_z", "head": "Fisher z with ",
+     "groups": (("n_total", "fisher_z_se"),), "tail": ""},
     {"id": "yi", "head": "yi with ", "groups": (("vi", "sei"),), "tail": ""},
     {"id": "d_g", "head": "d or g with ", "groups": (("n1",), ("n2",)), "tail": ""},
 )

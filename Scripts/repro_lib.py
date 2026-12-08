@@ -613,7 +613,7 @@ def load_extraction(key):
 def coded_effect_value(dv):
     """(numeric value, metric label, human description) for one coded DV_Metric."""
     order = [
-        ("yi", "yi", "yi"), ("vi_effect", None, None),
+        ("yi", "yi", "yi"), ("vi_effect", None, None), ("fisher_z", "Fisher z", "z"),
         ("d_val", "Cohen's d", "d"), ("g_val", "Hedges' g", "g"),
         ("t_val", "t", "t"), ("r_val", "r", "r"),
         ("F_val", "F", "F (unsigned)"), ("chi2_val", "chi2", "chi2 (unsigned)"),

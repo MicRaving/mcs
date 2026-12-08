@@ -929,6 +929,8 @@ other - Other: describe it in Discernment Defined As Controlled list: separate_t
 * **z_val** — z statistic: Exact z statistic (e.g. logistic/ordinal regression). The exact z statistic the paper reports (e.g. logistic or ordinal regression). It is not one of the eight effect routes on its own: report it, but the row still needs a route it can be pooled by. [role: z]
 * **chi2_val** — Chi-square statistic: Exact chi-square statistic. The exact chi-square statistic the paper reports. A multi-df chi2 is an omnibus: it is never the eligible primary effect and must not be converted into a single two-arm effect. [role: chi2]
 * **r_val** — Correlation r: Exact correlation coefficient. Part of the 'r' effect route: r_val + n_total. [role: r]
+* **fisher_z** — Fisher z: Fisher's z of the contrast's two-group correlation (point-biserial r, phi, ...), signed like the effect (positive = group 1 higher). Converted to Hedges' g: r = tanh(z), then r to d with n1/n2 or N. Part of the 'Fisher z' effect route: fisher_z + (n1i and n2i, n_total or fisher_z_se). Enter Fisher's z of the two-group correlation here, NEVER in yi: yi is read as d/g, and a z there halves the effect. Sign it like the effect (positive = group 1 higher). [role: fisher_z]
+* **fisher_z_se** — Fisher z, standard error: Standard error of z.  Only used when the row has no sample size (it stands for n = 1/SE^2 + 3). Standard error of fisher_z; needed only when the row has no sample size. [role: fisher_z_se]
 * **n_total** — Total N: Total N for correlation/statistical fallback conversions. Part of the 't' and 'r' effect routes (t_val + n_total, r_val + n_total), and the fallback for a balanced two-arm design, where n1 = n2 = n_total / 2. A DV row with no complete effect route must carry a non-empty missing_metrics_reason. [role: n_total]
 * **beta_val** — Regression beta: Unstandardized or standardized regression coefficient (state which in conversion_method). Part of the 'regression coefficient' effect route: beta_val + (beta_se, sei or vi) or n_total. [role: beta]
 * **beta_se** — Regression beta, standard error: Standard error of the regression coefficient. The standard error of the regression coefficient - part of the 'regression coefficient' effect route. [role: beta_se]
@@ -962,11 +964,12 @@ eta2p - Partial eta squared
 beta - Regression coefficient
 odds_ratio - Odds ratio
 r - Correlation r
+fisher_z - Fisher z of a correlation
 means - Group means/SDs only
 dprime - d' (signal detection)
 c - c criterion (signal detection)
 other - Other: describe it in Conversion Method
-none - None reported Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why. Options: d, g, eta2p, beta, odds_ratio, r, means, none, dprime, c, other (Other (describe in Conversion Method)). [role: effect_type_reported]
+none - None reported Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, fisher_z, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why. Options: d, g, eta2p, beta, odds_ratio, r, fisher_z, means, none, dprime, c, other (Other (describe in Conversion Method)). [role: effect_type_reported]
 * **effect_favors** — Effect favors: Which group/condition the sign favors (e.g. "treatment", "control", "group1"). Which group/condition the sign favours, e.g. 'treatment', 'control', 'group1'. [role: effect_favors]
 * **effect_direction_meaning** — What the direction means: Interpretation of a positive sign (e.g. "positive = treatment reduced misinformation beliefs"). What a positive sign means, e.g. 'positive = treatment reduced misinformation beliefs'. [role: effect_direction_meaning]
 * **conversion_method** — Conversion method: How yi/vi were obtained, e.g. "reported d", "t+n to d", "d to vi formula". How yi and vi were obtained, e.g. 'reported d', 't+n to d', 'd to vi formula'. State any assumption and its size here when a value had to be estimated (an imputed SD, an F with df_num > 1, a p-value-only result), and only enter the effect when the leeway is small (<= 10%). [role: conversion_method]
@@ -977,9 +980,9 @@ none - None reported Which effect size the paper reported: d, g, eta2p, beta, od
 * **source_quote** — Source quote: Verbatim statistic from the paper, e.g. "d = 0.31, 95% CI [0.12, 0.50]"; must be findable in Text/<Key>.txt after whitespace normalisation. The verbatim statistic from the paper, e.g. 'd = 0.31, 95% CI [0.12, 0.50]'. Copy it word for word from the paper or Text/<Key>.txt - do not paraphrase it; it must be findable in the text after whitespace normalisation. If the quote cannot be found, shorten it to a contiguous phrase and retry; if it crosses a page break or sits in an image-only table, quote the table caption or the sentence that introduces the table. [role: source_quote]
 * **source_span** — Source span (PDF rectangle): The page and the normalised rectangles of the passage the source quote was taken from. The page and the normalised rectangles of the passage the source quote was taken from - the object printed by `python Scripts/mark_source.py "<Study Key>" "<quote>"`, added verbatim. Every DV needs one; if a DV is genuinely unmarkable (no extractable text), say why in missing_metrics_reason and Rationale_Notes and leave the best span you can (caption or heading). Check that the page and the rectangles are sensible before moving on. [role: source_span]
 
-Metric roles in use: F, beta, beta_se, cell_descriptives, chi2, comparison_label, contrast_type, conversion_inputs, conversion_method, d, d_ci_high, d_ci_low, d_se, delay_weeks, df_den, df_num, discernment, dv_domain, dv_name, effect_direction_meaning, effect_favors, effect_type_reported, eligible_primary, eta2p, eta2p_ci_high, eta2p_ci_low, g, g_ci_high, g_ci_low, g_se, group1_label, group2_label, log_odds, m1, m1_post, m1_pre, m2, m2_post, m2_pre, missing_reason, n1, n1_post, n1_pre, n2, n2_post, n2_pre, n_total, or, or_ci_high, or_ci_low, p, p_censored, polarity, posttest_type, r, rr, scale_max, scale_min, scale_points, scale_type, score_types, sd1, sd1_post, sd1_pre, sd2, sd2_post, sd2_pre, sei, source_location, source_quote, source_span, t, timepoint_1, timepoint_2, vi, yi, z.
+Metric roles in use: F, beta, beta_se, cell_descriptives, chi2, comparison_label, contrast_type, conversion_inputs, conversion_method, d, d_ci_high, d_ci_low, d_se, delay_weeks, df_den, df_num, discernment, dv_domain, dv_name, effect_direction_meaning, effect_favors, effect_type_reported, eligible_primary, eta2p, eta2p_ci_high, eta2p_ci_low, fisher_z, fisher_z_se, g, g_ci_high, g_ci_low, g_se, group1_label, group2_label, log_odds, m1, m1_post, m1_pre, m2, m2_post, m2_pre, missing_reason, n1, n1_post, n1_pre, n2, n2_post, n2_pre, n_total, or, or_ci_high, or_ci_low, p, p_censored, polarity, posttest_type, r, rr, scale_max, scale_min, scale_points, scale_type, score_types, sd1, sd1_post, sd1_pre, sd2, sd2_post, sd2_pre, sei, source_location, source_quote, source_span, t, timepoint_1, timepoint_2, vi, yi, z.
 
-Preferred effect-size families: descriptives, t, F, r, yi, d_g, odds_ratio, risk_ratio, beta, eta2p, chi2.
+Preferred effect-size families: descriptives, t, F, r, fisher_z, yi, d_g, odds_ratio, risk_ratio, beta, eta2p, chi2.
 
 A complete effect is one of these role bundles (field names in brackets):
 
@@ -987,6 +990,7 @@ A complete effect is one of these role bundles (field names in brackets):
 - t with n1i and n2i
 - F with df_num, df_den, n1i and n2i
 - r with n_total
+- Fisher z with n_total or fisher_z_se
 - yi with vi or sei
 - d or g with n1i and n2i
 
