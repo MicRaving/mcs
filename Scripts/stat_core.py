@@ -973,6 +973,11 @@ def first_num(dv, *keys):
     return np.nan
 
 
+def arm_n(dv, arm):
+    """Size of arm 1 or 2: ``n<arm>i``, else its posttest twin ``n<arm>i_post``."""
+    return first_num(dv, f"n{arm}i", f"n{arm}i_post")
+
+
 def _clamp_r(r):
     return max(min(r, 0.999999), -0.999999)
 
@@ -997,7 +1002,7 @@ def meta_effect(dv):
         return yi, vi, metric, "yi/vi"
     g = num(dv.get("g_val"))
     if not np.isnan(g):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if np.isnan(n1) or np.isnan(n2):
             nt = num(dv.get("n_total"))
             n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -1006,7 +1011,7 @@ def meta_effect(dv):
             return g, vi, "g", "g"
     d = num(dv.get("d_val"))
     if not np.isnan(d):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if np.isnan(n1) or np.isnan(n2):
             nt = num(dv.get("n_total"))
             n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -1037,7 +1042,7 @@ def meta_effect(dv):
             # Set ALLOW_BETA_N_VARIANCE=1 only to reproduce the pre-fix numbers.
             return b, 1.0 / max(nt - 3, 1), "beta", "beta/n"
     t = num(dv.get("t_val"))
-    n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
         nt = num(dv.get("n_total"))
         n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -1093,12 +1098,13 @@ def hedges_g(m1, s1, n1, m2, s2, n2):
 
 def meta_did(dv, r=0.5):
     """DiD from a coded DV: (post_IG - pre_IG) - (post_CG - pre_CG)."""
-    def arm(pref_m, pref_s, pref_n, postf_m, postf_s, postf_n):
-        return (num(dv.get(pref_m)), num(dv.get(pref_s)), num(dv.get(pref_n)),
-                num(dv.get(postf_m)), num(dv.get(postf_s)), num(dv.get(postf_n)))
+    def arm(i):
+        return (num(dv.get(f"m{i}i_pre")), num(dv.get(f"sd{i}i_pre")),
+                num(dv.get(f"n{i}i_pre")), first_num(dv, f"m{i}i_post", f"m{i}i"),
+                first_num(dv, f"sd{i}i_post", f"sd{i}i"),
+                first_num(dv, f"n{i}i_post", f"n{i}i"))
 
-    a1 = arm("m1i_pre", "sd1i_pre", "n1i_pre", "m1i_post", "sd1i_post", "n1i_post")
-    a2 = arm("m2i_pre", "sd2i_pre", "n2i_pre", "m2i_post", "sd2i_post", "n2i_post")
+    a1, a2 = arm(1), arm(2)
     src = "coded m/sd pre-post"
     if any(np.isnan(v) for v in a1 + a2):
         cells = dv.get("cell_descriptives") or []
@@ -1108,7 +1114,7 @@ def meta_did(dv, r=0.5):
                 continue
             g = str(c.get("group") or "").strip()
             tp = str(c.get("timepoint") or "").strip().lower()
-            mm, ss, nn = num(c.get("mean", c.get("m"))), num(c.get("sd")), num(c.get("n"))
+            mm, ss, nn = first_num(c, "mean", "m"), num(c.get("sd")), num(c.get("n"))
             if g and tp and not np.isnan(mm):
                 rec.setdefault(g, {})[tp] = (mm, ss, nn)
         g1, g2 = str(dv.get("group1_label") or "").strip(), str(dv.get("group2_label") or "").strip()
@@ -1146,14 +1152,14 @@ def meta_did(dv, r=0.5):
     if any(v <= 0 for v in (s1pre, s1post, s2pre, s2post)):
         return None
     if np.isnan(n1) or np.isnan(n2):
-        # Arm sizes: the pre-measurement n, else the post n of the SAME arm, else
+        # Arm sizes: the pre-measurement n, else the post/plain n of the SAME arm, else
         # half of the total.  (This used `num(a) or num(b)`, which never falls
         # through because NaN is truthy, and halved an arm size as if it were a
         # total; 21 DiD rows were silently dropped.)
         if np.isnan(n1):
-            n1 = num(dv.get("n1i_post"))
+            n1 = first_num(dv, "n1i_post", "n1i")
         if np.isnan(n2):
-            n2 = num(dv.get("n2i_post"))
+            n2 = first_num(dv, "n2i_post", "n2i")
         nt = num(dv.get("n_total"))
         if np.isnan(n1) and np.isnan(n2) and not np.isnan(nt):
             n1 = n2 = nt / 2

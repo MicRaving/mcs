@@ -64,6 +64,10 @@ import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
+from stat_core import arm_n, first_num  # noqa: E402  (a blank value is "not given")
+
+sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
+import analysis_log as AL  # noqa: E402  (durable log of dropped / refused rows)
 
 try:  # console-safe output for study names with non-cp1252 characters
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -84,6 +88,11 @@ SKIP_SECONDS = 0 if os.environ.get("SUITE_FORCE") else 15 * 60   # skip inputs c
 # confidence/metacognition (separate strand) and non-standardised effect types.
 METACOG_DROPPED = []
 STD_DROPPED = []
+# Eligible contrasts that ``load_contrasts`` refuses outright (before any question
+# is assigned); ``refusals`` adds the per-question ones.
+REFUSED = []
+QUESTION_SPECS = (("posttest", "post_all"), ("persistence", "persistence_all"),
+                  ("pre->post", "did_all"))
 # Study keys with at least one fully-within (single-arm, no-control) record.
 # ``load_contrasts`` fills this on every call; ``write_meta_spec_table`` uses it
 # to label a fully-within DiD row as the paper's reported pre->post change even
@@ -217,7 +226,7 @@ def reported_effect(dv):
         return yi, vi, "yi/vi"
     g = num(dv.get("g_val"))
     if not np.isnan(g):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if np.isnan(n1) or np.isnan(n2):
             nt = num(dv.get("n_total"))
             n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -225,11 +234,11 @@ def reported_effect(dv):
             return g, (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2)), "g"
     d = num(dv.get("d_val"))
     if not np.isnan(d):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
             return d, (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2)), "d"
     t = num(dv.get("t_val"))
-    n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if not np.isnan(t) and not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
         r = t / math.sqrt(t * t + n1 + n2 - 2)
         if abs(r) < 1:
@@ -249,10 +258,8 @@ def reported_effect(dv):
     if not np.isnan(r) and not np.isnan(n) and abs(r) < 1:
         z = 0.5 * math.log((1 + r) / (1 - r))
         return z, 1 / max(n - 3, 1), "r->z"
-    m1 = num(dv.get("m1i_post", dv.get("m1i")))
-    m2 = num(dv.get("m2i_post", dv.get("m2i")))
-    s1 = num(dv.get("sd1i_post", dv.get("sd1i")))
-    s2 = num(dv.get("sd2i_post", dv.get("sd2i")))
+    m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
+    s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
     g, v = hedges_g(m1, s1, n1, m2, s2, n2)
     if not np.isnan(g):
         return g, v, "means/sd"
@@ -264,7 +271,7 @@ def _cells(dv):
     for c in (dv.get("cell_descriptives") or []):
         if not isinstance(c, dict):
             continue
-        mean = num(c.get("mean"))
+        mean = first_num(c, "mean", "m")
         sd = num(c.get("sd"))
         grp = c.get("group")
         tp = c.get("timepoint")
@@ -306,8 +313,8 @@ def cells_post(dv):
     if not a or not b:
         return np.nan, np.nan, ""
     a, b = a[0], b[0]
-    n1 = a["n"] if not pd.isna(a["n"]) else num(dv.get("n1i"))
-    n2 = b["n"] if not pd.isna(b["n"]) else num(dv.get("n2i"))
+    n1 = a["n"] if not pd.isna(a["n"]) else arm_n(dv, 1)
+    n2 = b["n"] if not pd.isna(b["n"]) else arm_n(dv, 2)
     g, v = hedges_g(a["mean"], a["sd"], n1, b["mean"], b["sd"], n2)
     if np.isnan(g):
         return np.nan, np.nan, ""
@@ -367,12 +374,9 @@ def did_effect(dv, r):
     # (1) explicit pre/post fields
     m1p, s1p, n1p = num(dv.get("m1i_pre")), num(dv.get("sd1i_pre")), num(dv.get("n1i_pre"))
     m2p, s2p, n2p = num(dv.get("m2i_pre")), num(dv.get("sd2i_pre")), num(dv.get("n2i_pre"))
-    m1q = num(dv.get("m1i_post", dv.get("m1i")))
-    s1q = num(dv.get("sd1i_post", dv.get("sd1i")))
-    m2q = num(dv.get("m2i_post", dv.get("m2i")))
-    s2q = num(dv.get("sd2i_post", dv.get("sd2i")))
-    n1q = num(dv.get("n1i_post", dv.get("n1i")))
-    n2q = num(dv.get("n2i_post", dv.get("n2i")))
+    m1q, s1q = first_num(dv, "m1i_post", "m1i"), first_num(dv, "sd1i_post", "sd1i")
+    m2q, s2q = first_num(dv, "m2i_post", "m2i"), first_num(dv, "sd2i_post", "sd2i")
+    n1q, n2q = first_num(dv, "n1i_post", "n1i"), first_num(dv, "n2i_post", "n2i")
     did, var, info = _did_from_prepost(m1p, s1p, n1p, m1q, s1q, n1q,
                                        m2p, s2p, n2p, m2q, s2q, n2q, r)
     if not np.isnan(did):
@@ -395,8 +399,10 @@ def did_effect(dv, r):
             a_p, a_q = cell(g1, pre_tps), cell(g1, post_tps)
             b_p, b_q = cell(g2, pre_tps), cell(g2, post_tps)
             if all(x is not None for x in (a_p, a_q, b_p, b_q)):
-                n1p = a_p["n"] if not pd.isna(a_p["n"]) else num(dv.get("n1i"))
-                n2p = b_p["n"] if not pd.isna(b_p["n"]) else num(dv.get("n2i"))
+                n1p = a_p["n"] if not pd.isna(a_p["n"]) else first_num(
+                    dv, "n1i", "n1i_pre", "n1i_post")
+                n2p = b_p["n"] if not pd.isna(b_p["n"]) else first_num(
+                    dv, "n2i", "n2i_pre", "n2i_post")
                 n1q = a_q["n"] if not pd.isna(a_q["n"]) else n1p
                 n2q = b_q["n"] if not pd.isna(b_q["n"]) else n2p
                 did, var, info = _did_from_prepost(
@@ -518,6 +524,158 @@ def _arm_masks_from(wide, hdr, idcols, dv):
     return (cond == ig).to_numpy(), (cond == cg).to_numpy(), f"{ig}|{cg}"
 
 
+# ------------------------------------------------------------------ why a row is refused
+def _given(v):
+    return v is not None and not (isinstance(v, str) and not v.strip())
+
+
+_NUMERIC_FIELDS = ("yi", "vi", "g_val", "d_val", "t_val", "r_val", "n_total", "df",
+                   "n1i", "n2i", "m1i", "m2i", "sd1i", "sd2i",
+                   "n1i_pre", "n2i_pre", "m1i_pre", "m2i_pre", "sd1i_pre", "sd2i_pre",
+                   "n1i_post", "n2i_post", "m1i_post", "m2i_post", "sd1i_post", "sd2i_post")
+_UNCONVERTED = ("F_val", "chi2_val", "eta2_p", "beta_val", "odds_ratio", "z_val")
+
+
+def why_no_effect(dv):
+    """Why ``reported_effect`` finds nothing poolable in this row, as free text."""
+    has = lambda k: not np.isnan(num(dv.get(k)))
+    notes = []
+    unreadable = [k for k in _NUMERIC_FIELDS if _given(dv.get(k)) and not has(k)]
+    if unreadable:
+        notes.append("unreadable value in " + ", ".join(unreadable))
+    if has("yi"):
+        notes.append("yi without a positive vi" if not num(dv.get("vi")) > 0 else
+                     f"yi/vi not standardised (type '{dv.get('effect_size_type_reported')}')")
+    sizes = not (np.isnan(arm_n(dv, 1)) or np.isnan(arm_n(dv, 2)))
+    if has("d_val") and not sizes:
+        notes.append("d_val without arm sizes n1i/n2i"
+                     + (" (only n_total)" if has("n_total") else ""))
+    if has("g_val") and not sizes:
+        notes.append("g_val without arm sizes or n_total")
+    if has("t_val"):
+        notes.append("t_val without arm sizes or df")
+    if has("r_val"):
+        notes.append("r_val without n_total, or |r| >= 1")
+    desc = {"m1i": first_num(dv, "m1i_post", "m1i"), "m2i": first_num(dv, "m2i_post", "m2i"),
+            "sd1i": first_num(dv, "sd1i_post", "sd1i"),
+            "sd2i": first_num(dv, "sd2i_post", "sd2i")}
+    if any(not np.isnan(x) for x in desc.values()):
+        desc.update(n1i=arm_n(dv, 1), n2i=arm_n(dv, 2))
+        gone = [k for k, x in desc.items() if np.isnan(x)]
+        notes.append("incomplete descriptives (missing " + ", ".join(gone) + ")" if gone
+                     else "descriptives unusable (SD <= 0 or n1+n2 <= 2)")
+    other = [k for k in _UNCONVERTED if _given(dv.get(k))]
+    if other:
+        notes.append("no conversion route for " + ", ".join(other))
+    return "; ".join(notes) or "no effect statistic or descriptives coded"
+
+
+_CATEGORIES = (
+    ("unreadable value", "a coded value is not a number"),
+    ("yi/vi not standardised", "non-standardised effect type"),
+    ("pre/post descriptives", "pre/post descriptives incomplete or unusable"),
+    ("without arm sizes", "statistic without arm sizes or df"),
+    ("incomplete descriptives", "incomplete descriptives"),
+    ("no conversion route", "only F, chi2, beta or odds ratio (no conversion route)"),
+    ("no effect statistic", "no effect statistic or descriptives coded"),
+)
+
+
+def _category(detail):
+    """The countable reason behind a ``why_no_effect`` text."""
+    return next((name for mark, name in _CATEGORIES if mark in detail), "no poolable effect")
+
+
+def _has_pre_data(dv, spans):
+    """Whether the row is meant for the pre->post question at all."""
+    if spans or any(_given(dv.get(k)) for k in ("m1i_pre", "m2i_pre")):
+        return True
+    return any("pre" in c["tp"] or "baseline" in c["tp"] for c in _cells(dv))
+
+
+def _row_ref(key, sid, contrast, dv):
+    return {"study_key": key, "Study_ID": sid, "contrast": contrast,
+            "dv_name": dv.get("dv_name"), "dv_domain": dv.get("dv_domain")}
+
+
+def _refuse(reason, ref, question="all", detail=""):
+    REFUSED.append({"question": question, "reason": reason, "detail": detail, **ref})
+
+
+def _eligible_rows(o, key):
+    for _iv, _eff, i, dv in SC.effective_dvs_unique(o, key):
+        if isinstance(dv, dict) and dv.get("eligible_primary") == 1:
+            yield i, dv
+
+
+def refusals(coded):
+    """Every eligible contrast that is missing from a question's pool, and why.
+
+    The load-stage refusals plus, per question, each candidate row ``build_spec``
+    does not keep.  Rows the family rule routes to the components strand are not
+    refusals (they are listed in the non-redundancy log).
+    """
+    out = list(REFUSED)
+    if coded is None or not len(coded):
+        return out
+    post_like = coded["is_post"] & ~coded["is_followup"]
+    candidates = {"posttest": post_like, "persistence": coded["is_followup"],
+                  "pre->post": post_like & coded["pre_data"]}
+
+    def ref(r):
+        return {k: r[k] for k in ("study_key", "Study_ID", "contrast", "dv_name",
+                                  "dv_domain", "row_id")}
+
+    def add(r, question, reason, detail=""):
+        out.append({"question": question, "reason": reason, "detail": detail, **ref(r)})
+
+    for _, r in coded[~coded["is_post"] & ~coded["is_followup"]].iterrows():
+        add(r, "none", "timepoint maps to no question",
+            f"timepoint_1={r['timepoint_1']!r}, timepoint_2={r['timepoint_2']!r}")
+    for question, spec in QUESTION_SPECS:
+        kept = build_spec(coded, spec)
+        kept_y = dict(zip(kept["row_id"], kept["spec_yi"]))
+        for _, r in coded[candidates[question]].iterrows():
+            rid = r["row_id"]
+            if rid in kept_y:
+                if question == "pre->post" and abs(kept_y[rid]) > DID_ABS_MAX:
+                    add(r, question, "pre->post guard: |effect| above the plausible range",
+                        f"effect {kept_y[rid]:.3g}")
+                continue
+            col, vcol = {"posttest": ("post_yi", "post_vi"),
+                         "persistence": ("followup_yi", "followup_vi"),
+                         "pre->post": ("did_yi", "did_vi")}[question]
+            usable = pd.notna(r[col]) and pd.notna(r[vcol]) and r[vcol] > 0
+            if question == "pre->post" and not usable:
+                usable = pd.notna(r["prepost_yi"]) and r["prepost_vi"] > 0
+            if usable:
+                add(r, question, "non-standardised effect type",
+                    f"effect_size_type_reported='{r['reported_type']}'")
+            elif question == "pre->post" and r["did_guard"]:
+                add(r, question, "pre->post guard: |effect| above the plausible range",
+                    "derived from the coded pre/post descriptives")
+            elif question == "posttest" and r["spans_pre_post"]:
+                add(r, question, "reported value is a pre->post change, not a posttest effect",
+                    "no posttest cell")
+            else:
+                detail = r["why_did" if question == "pre->post" else "why_effect"]
+                add(r, question, _category(detail), detail)
+    return out
+
+
+def log_refusals(rows, where):
+    """Count the refused rows per question and reason into the analysis log."""
+    groups = {}
+    for r in rows:
+        groups.setdefault((r["question"], r["reason"]), []).append(r)
+    for (question, reason), members in sorted(groups.items()):
+        AL.log("rows_refused", where=where, question=question, reason=reason,
+               count=len(members),
+               records=[{k: v for k, v in m.items() if k not in ("question", "reason")}
+                        for m in members])
+    return {key: len(members) for key, members in sorted(groups.items())}
+
+
 # ------------------------------------------------------------------ extraction loading
 def load_contrasts(verbose=True, force=False):
     rows, skipped, did_excluded, missing_dropped = [], [], [], []
@@ -526,36 +684,59 @@ def load_contrasts(verbose=True, force=False):
     STD_DROPPED.clear()
     FW_STUDY_KEYS.clear()
     OMNIBUS_SKIPPED.clear()
+    REFUSED.clear()
     for p in sorted(glob.glob(os.path.join(EXTRACT, "*.json"))):
         key = os.path.splitext(os.path.basename(p))[0]
-        # Whole-study full-text exclusion agreed by coders in Coding Studio.
-        if SE.is_fulltext_excluded(key):
-            continue
+        # Whole-study full-text exclusion agreed by coders in Coding Studio.  The
+        # file is still read so its eligible rows are counted as refused.
+        ft_excluded = SE.is_fulltext_excluded(key)
         # ``force`` bypasses the concurrent-writer freshness guard: the standalone
         # spec-table rebuild (``suite_common.build_meta_specs``) must always read
         # every extraction, exactly as the pre-unification builder did.
-        if not force and fresh(p):
+        if not ft_excluded and not force and fresh(p):
             skipped.append(key)
+            _refuse("file skipped: modified in the last 15 minutes (rows not read)",
+                    _row_ref(key, "", "", {}))
             continue
         try:
             data = json.load(open(p, encoding="utf-8"))
         except Exception as e:
             print("  skip (parse)", key, e)
+            _refuse("file unreadable (rows not read)", _row_ref(key, "", "", {}),
+                    detail=f"{type(e).__name__}: {e}")
             continue
         data = data if isinstance(data, list) else [data]
         for o in data:
             if not isinstance(o, dict):
                 continue
-            if SE.is_excluded(key, o.get("Study_ID")):
-                continue                      # non-independent experiment (not an author exclusion)
-            # Fully-within (single-arm, no-control) experiments: excluded by default.
-            is_fw = SC.is_fully_within(o)
-            if is_fw:
-                FW_STUDY_KEYS.add(key)
-            if not SC.include_fully_within() and is_fw:
-                fw_skipped.append({"study_key": key, "Study_ID": o.get("Study_ID")})
+            why_record = ""
+            if ft_excluded:
+                why_record = "study excluded at full text"
+            elif SE.is_excluded(key, o.get("Study_ID")):
+                why_record = "experiment on the exclusion list (study_exclusions)"
+            else:
+                # Fully-within (single-arm, no-control) experiments: excluded by default.
+                is_fw = SC.is_fully_within(o)
+                if is_fw:
+                    FW_STUDY_KEYS.add(key)
+                if not SC.include_fully_within() and is_fw:
+                    fw_skipped.append({"study_key": key, "Study_ID": o.get("Study_ID")})
+                    why_record = "fully-within (single-arm) experiment"
+            if why_record:
+                for i, dv in _eligible_rows(o, key):
+                    _refuse(why_record, _row_ref(key, o.get("Study_ID"), i + 1, dv))
                 continue
             explicit_iv = SC.record_has_interventions(o)
+            if explicit_iv:
+                known = {str(x.get("Intervention_ID") or "").strip()
+                         for x in SC.record_interventions(o)}
+                for i, dv in enumerate(o.get("DV_Metrics") or []):
+                    if (isinstance(dv, dict) and dv.get("eligible_primary") == 1
+                            and SC.intervention_id_of(dv)
+                            and SC.intervention_id_of(dv) not in known):
+                        _refuse("bound to an Intervention_ID the experiment does not define",
+                                _row_ref(key, o.get("Study_ID"), i + 1, dv),
+                                detail=SC.intervention_id_of(dv))
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
                 if not isinstance(dv, dict) or dv.get("eligible_primary") != 1:
@@ -572,6 +753,8 @@ def load_contrasts(verbose=True, force=False):
                         "df_num": dv.get("df_num"), "df_den": dv.get("df_den"),
                         "F_val": dv.get("F_val"), "chi2_val": dv.get("chi2_val"),
                         "eta2_p": dv.get("eta2_p")})
+                    _refuse("multi-df omnibus or model term (contrast_type 11)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 # Contradictory rows (a numeric effect AND a non-empty missing_metrics_reason)
                 # are excluded from pooling; the coder flagged the effect as unavailable.
@@ -582,6 +765,8 @@ def load_contrasts(verbose=True, force=False):
                 if _reason and np.isfinite(_yi) and np.isfinite(_vi) and _vi > 0:
                     missing_dropped.append({"study_key": key, "Study_ID": o.get("Study_ID"),
                                             "dv_name": dv.get("dv_name"), "reason": _reason})
+                    _refuse("yi/vi coded but missing_metrics_reason set",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv), detail=_reason)
                     continue
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
                 # Confidence / certainty / metacognition is a SEPARATE strand and must
@@ -589,6 +774,8 @@ def load_contrasts(verbose=True, force=False):
                 if DR.is_non_outcome(dom) or SC.is_metacognition(dom, dv.get("dv_name")):
                     METACOG_DROPPED.append({"study_key": key, "Study_ID": o.get("Study_ID"),
                                             "dv_name": dv.get("dv_name"), "dv_domain": dom})
+                    _refuse("confidence/metacognition strand (never pooled)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 is_post, is_follow, spans = timing(dv)
                 # ---- posttest effect ----
@@ -617,7 +804,9 @@ def load_contrasts(verbose=True, force=False):
                 # errors (e.g. Linegar et al. 2025: pre-SD 0.09 on a 1-10 scale, n>2000).
                 # They are excluded from the DiD pools and listed in temp/meta_did_excluded.csv
                 # rather than silently corrected.
-                if not np.isnan(did[R_PRIMARY][0]) and abs(did[R_PRIMARY][0]) > DID_ABS_MAX:
+                did_guard = bool(not np.isnan(did[R_PRIMARY][0])
+                                 and abs(did[R_PRIMARY][0]) > DID_ABS_MAX)
+                if did_guard:
                     did_excluded.append({
                         "study_key": key, "Study_ID": o.get("Study_ID"),
                         "dv_name": dv.get("dv_name"), "dv_domain": dom,
@@ -640,8 +829,28 @@ def load_contrasts(verbose=True, force=False):
                     follow_y, follow_v, follow_src = pol_mult(dv) * ry, rv, f"reported:followup:{rh}"
                 else:
                     follow_y, follow_v, follow_src = np.nan, np.nan, ""
+                pre_data = _has_pre_data(dv, spans)
+                why = ("" if not np.isnan(ry) else why_no_effect(dv))
+                if why and str(dv.get("missing_metrics_reason") or "").strip():
+                    why += "; coder set missing_metrics_reason"
+                if why and is_follow and _cells(dv):
+                    why += "; cell_descriptives are not used at follow-up"
+                if why and is_withheld(dv):
+                    why += "; coding withheld a large effect"
+                why_did = ""
+                if pre_data and np.isnan(did[R_PRIMARY][0]) and np.isnan(prepost_y):
+                    need = {f"{a}{i_}i_{t}": first_num(dv, f"{a}{i_}i_{t}",
+                                                       *([f"{a}{i_}i"] if t == "post" else []))
+                            for a in ("m", "sd") for i_ in (1, 2) for t in ("pre", "post")}
+                    gone = [k for k, x in need.items() if np.isnan(x)]
+                    why_did = ("pre/post descriptives incomplete (missing " + ", ".join(gone) + ")"
+                               if gone else "pre/post descriptives unusable (arm sizes or SD)")
+                    why_did += ("; no reported pre->post effect" if spans
+                                else "; the reported effect is not a pre->post change")
                 row = {
                     "study_key": key, "Study_ID": o.get("Study_ID"), "contrast": i + 1,
+                    "row_id": len(rows), "pre_data": pre_data, "did_guard": did_guard,
+                    "why_effect": why, "why_did": why_did,
                     "dv_name": dv.get("dv_name"), "dv_domain": dom,
                     "dv_polarity": dv.get("dv_polarity"),
                     "dv_family": SC.dv_family(dv),
@@ -1044,8 +1253,10 @@ def build_spec(df, spec):
            else pd.Series([""] * len(d)))
     cv = (d["conversion_text"] if "conversion_text" in d.columns
           else pd.Series([""] * len(d)))
-    d["_std"] = [SC.source_is_standardised(s, r, c)
-                 for s, r, c in zip(d["spec_src"], rep, cv)]
+    # an explicit bool dtype: an empty list would not work as a row mask below
+    d["_std"] = pd.Series([SC.source_is_standardised(s, r, c)
+                           for s, r, c in zip(d["spec_src"], rep, cv)],
+                          index=d.index, dtype=bool)
     for _, r in d[~d["_std"]].iterrows():
         STD_DROPPED.append({"study_key": r.get("study_key"), "Study_ID": r.get("Study_ID"),
                             "dv_name": r.get("dv_name"), "dv_domain": r.get("dv_domain"),
@@ -1638,6 +1849,11 @@ def main():
     SC.announce_fully_within("meta-layer multiverse")
     print("== meta-layer multiverse ==")
     coded, skipped, did_excluded, missing_dropped = load_contrasts()
+    AL.reset("analysis_multiverse_meta")
+    _refused = refusals(coded)
+    log_refusals(_refused, "analysis_multiverse_meta")
+    print(f"  refused rows: {len(_refused)} (question x row) -> Results/analysis_log.jsonl "
+          f"kind=rows_refused")
     if len(coded) == 0:
         print("no coded contrasts; aborting")
         return 1

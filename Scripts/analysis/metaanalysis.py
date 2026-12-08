@@ -445,6 +445,8 @@ def main():
             "persistence_all": "follow-up (persistence)",
             "did_all": "DiD (pre->post)"}
 
+    guard_dropped = {}
+
     def _am_prim(spec, restricted=False):
         d0 = AM.build_spec(coded_am, spec)
         if not len(d0):
@@ -461,6 +463,13 @@ def main():
         # quality guard |effect| <= DID_ABS_MAX applies to every did* spec, so the
         # workbook pools exactly the rows the spec-based app pool does.
         if spec.startswith("did") and len(prim):
+            for _, r in prim[prim["spec_yi"].abs() > DID_ABS_MAX].iterrows():
+                guard_dropped[r["row_id"]] = {
+                    "question": "pre->post",
+                    "reason": "pre->post guard: |effect| above the plausible range",
+                    "detail": f"derived composite, effect {r['spec_yi']:.3g}",
+                    **{k: r[k] for k in ("study_key", "Study_ID", "contrast", "dv_name",
+                                         "dv_domain", "row_id")}}
             prim = prim[prim["spec_yi"].abs() <= DID_ABS_MAX]
         if restricted:
             prim = prim[prim["dv_domain"].isin(DR.SUSCEPTIBILITY_DOMAINS)]
@@ -509,6 +518,13 @@ def main():
                             "max_weight_share_dl": dep["max_weight_share_dl"],
                             "max_weight_share_rve": dep["max_weight_share_rve"]})
     domain_counts = pd.DataFrame(dc_rows)
+    # Every eligible contrast the canonical pools do not use, counted per question
+    # and reason (analysis log + sheet Refused_Rows).
+    refused = AM.refusals(coded_am)
+    _seen = {(r["question"], r.get("row_id")) for r in refused}
+    refused += [r for rid, r in guard_dropped.items() if ("pre->post", rid) not in _seen]
+    refused_counts = AM.log_refusals(refused, "metaanalysis")
+    refused_tbl = pd.DataFrame(refused).drop(columns=["row_id"], errors="ignore")
     excluded_tbl = pd.DataFrame(SE.table())
     ft_tbl = pd.DataFrame({
         "study_key": ft_dropped_studies,
@@ -548,6 +564,7 @@ def main():
         safe(components).to_excel(xl, sheet_name="Components_Strand", index=False)
         safe(pd.DataFrame([fam_stats])).to_excel(xl, sheet_name="Family_Stats", index=False)
         safe(pd.DataFrame(omnibus_skipped)).to_excel(xl, sheet_name="Omnibus_Guard", index=False)
+        safe(refused_tbl).to_excel(xl, sheet_name="Refused_Rows", index=False)
         if len(excluded_tbl):
             safe(excluded_tbl).to_excel(xl, sheet_name="Excluded_Experiments", index=False)
         if len(ft_tbl):
@@ -579,6 +596,10 @@ def main():
         # the run's audit, so record why they are missing.
         AL.log("am_import_failed", error=f"{type(e).__name__}: {e}")
         print(f"  ! canonical guard diagnostics unavailable: {type(e).__name__}: {e}")
+    print("eligible rows refused from the pools (sheet 'Refused_Rows', "
+          "Results/analysis_log.jsonl kind=rows_refused):")
+    for (question, reason), n in refused_counts.items():
+        print(f"  {question:11s} {n:5d}  {reason}")
     if len(res):
         print(res[res["group"] == "ALL"].to_string(index=False))
     if len(res_restricted):
