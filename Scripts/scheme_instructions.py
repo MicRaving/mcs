@@ -626,10 +626,13 @@ _add("dv_rules", {
     "dv_domain": (
         "Controlled list: technique_recognition, credibility, "
         "sharing_intention, search_behavior, attitude_policy, trust, "
-        "media_literacy_attitudes, critical_thinking, other. Do not code "
-        "confidence, certainty or metacognition as a dv_domain - they are a "
-        "separate strand that is never pooled, so they are coded as 'other' "
-        "(the retired label 'affect' is also read as 'other'). The domain "
+        "media_literacy_attitudes, critical_thinking, other. Confidence in "
+        "one's own judgement and other metacognition is not a core outcome: "
+        "code domain 'other', outcome_scope 'transfer' and eligible_primary 0. "
+        "A belief or accuracy outcome that is only measured with certainty "
+        "('truth discernment with certainty') is a credibility outcome "
+        "(outcome_scope 'core'). The retired label 'affect' is read as "
+        "'other'. The domain "
         "decides dv_polarity: a credibility score is better when it is higher "
         "for TRUE news, a sharing score is worse when it is higher for FALSE "
         "news, and technique_recognition mixes the two - derive the polarity "
@@ -729,6 +732,18 @@ _add("contrast", {
         "training gains, moderator terms, omnibus terms, interactions, "
         "descriptives and arm-vs-arm contrasts. Never code an omnibus term or "
         "a decomposition more than once as eligible."
+    ),
+    "effect_standardiser": (
+        "Which SD the coded effect divides by: raw_pre, raw_post_pooled, "
+        "change_score (paired or change-score t, time x condition t or F, d_z), "
+        "model_residual (ANCOVA or regression with the pretest as covariate), "
+        "unknown. Decide from what the paper says it did, never from the size of "
+        "the value. Empty for odds ratios and effects computed from the arm "
+        "descriptives."
+    ),
+    "prepost_r": (
+        "The study's own pretest-posttest correlation for this outcome, from the "
+        "paper or its data. Never an assumed or typical value."
     ),
     "outcome_scope": (
         "core = misinformation susceptibility (belief, credibility or accuracy "

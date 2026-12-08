@@ -3473,7 +3473,7 @@
     "derived": false,
     "moderator": true,
     "description": "The outcome's domain (choose all).\ntechnique_recognition - Technique recognition: spotting manipulation tactics\ncredibility - Credibility: perceived accuracy or credibility of claims/sources\nsharing_intention - Sharing intention: willingness to share\nsearch_behavior - Search behavior: information-seeking actions\nattitude_policy - Attitude/policy: opinions or policy views\ntrust - Trust: trust in media or institutions\nmedia_literacy_attitudes - Media-literacy attitudes: confidence in one's skills\ncritical_thinking - Critical thinking: general reasoning\nother - Other: say which in the DV name",
-    "instruction": "Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Do not code confidence, certainty or metacognition as a dv_domain - they are a separate strand that is never pooled, so they are coded as 'other' (the retired label 'affect' is also read as 'other'). The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
+    "instruction": "Controlled list: technique_recognition, credibility, sharing_intention, search_behavior, attitude_policy, trust, media_literacy_attitudes, critical_thinking, other. Confidence in one's own judgement and other metacognition is not a core outcome: code domain 'other', outcome_scope 'transfer' and eligible_primary 0. A belief or accuracy outcome that is only measured with certainty ('truth discernment with certainty') is a credibility outcome (outcome_scope 'core'). The retired label 'affect' is read as 'other'. The domain decides dv_polarity: a credibility score is better when it is higher for TRUE news, a sharing score is worse when it is higher for FALSE news, and technique_recognition mixes the two - derive the polarity per DV, never per domain.",
     "show_if": null,
     "required_if": null,
     "module": null,
@@ -4317,6 +4317,39 @@
     "coder": {
      "auto": true,
      "hidden": true
+    }
+   },
+   {
+    "name": "prepost_r",
+    "label": "Pre-post correlation",
+    "group": "DV_Metrics",
+    "scope": "metric",
+    "type": "number",
+    "base_type": "number",
+    "nullable": true,
+    "editor": "number",
+    "options": [],
+    "vocab": [],
+    "controlled_values": [],
+    "legacy_options": [],
+    "columns": [],
+    "role": "prepost_r",
+    "layer": "numbers",
+    "advanced": true,
+    "required": false,
+    "derived": false,
+    "moderator": true,
+    "description": "The study's own correlation between pretest and posttest of this outcome, from the paper or its data (-1 to 1). Empty = the project default is used.",
+    "instruction": "The study's own pretest-posttest correlation for this outcome, from the paper or its data. Never an assumed or typical value.",
+    "show_if": null,
+    "required_if": null,
+    "module": null,
+    "module_options": {},
+    "kind": null,
+    "source": {},
+    "coder": {
+     "auto": true,
+     "hidden": false
     }
    },
    {
@@ -6136,6 +6169,60 @@
     "coder": {
      "auto": true,
      "hidden": true
+    }
+   },
+   {
+    "name": "effect_standardiser",
+    "label": "Standardised by",
+    "group": "DV_Metrics",
+    "scope": "metric",
+    "type": "string",
+    "base_type": "string",
+    "nullable": true,
+    "editor": "select",
+    "options": [
+     {
+      "value": "raw_pre",
+      "label": "Pretest SD"
+     },
+     {
+      "value": "raw_post_pooled",
+      "label": "Posttest or pooled SD"
+     },
+     {
+      "value": "change_score",
+      "label": "Change-score SD"
+     },
+     {
+      "value": "model_residual",
+      "label": "Residual SD after the pretest"
+     },
+     {
+      "value": "unknown",
+      "label": "The paper does not say"
+     }
+    ],
+    "vocab": [],
+    "controlled_values": [],
+    "legacy_options": [],
+    "columns": [],
+    "role": "effect_standardiser",
+    "layer": "detail",
+    "advanced": false,
+    "required": false,
+    "derived": false,
+    "moderator": true,
+    "description": "Which standard deviation the coded effect (yi, d, g, t, F, r) divides by.\nraw_pre - the pretest SD\nraw_post_pooled - the posttest SD, or SDs pooled over timepoints or arms\nchange_score - the SD of change scores: paired or change-score t, time x condition t or F of a repeated-measures or mixed model, d_z\nmodel_residual - the residual SD of a model with the pretest as covariate (ANCOVA, posttest regressed on condition and pretest)\nunknown - the paper does not say\nchange_score and model_residual are converted to the raw-score scale. Leave empty for odds ratios and effects computed from the arm descriptives.",
+    "instruction": "Which SD the coded effect divides by: raw_pre, raw_post_pooled, change_score (paired or change-score t, time x condition t or F, d_z), model_residual (ANCOVA or regression with the pretest as covariate), unknown. Decide from what the paper says it did, never from the size of the value. Empty for odds ratios and effects computed from the arm descriptives.",
+    "show_if": null,
+    "required_if": null,
+    "module": null,
+    "module_options": {},
+    "kind": null,
+    "source": {},
+    "coder": {
+     "auto": true,
+     "hidden": false
     }
    },
    {
