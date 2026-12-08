@@ -68,6 +68,11 @@ SLOT_WEIGHT = {
     "S6cell": 5.0, "S7": 1.0, "S8": 3.0, "S9": 2.0, "S11": 1.0,
 }
 
+#: what the screen shows: the ten essential slots.  The pipeline checks the
+#: true/false pair (S6cell) separately; it is part of "true vs false" (S6).
+UI_SLOTS = [(s, ("S6", "S6cell") if s == "S6" else (s,))
+            for s in SLOT_ORDER if s != "S6cell"]
+
 _FILTERS = ("all", "blocks_sdt", "blocks_did", "blocks_exclusions_on",
             "needs_na_verdict", "has_dataset", "paper_only")
 
@@ -282,14 +287,19 @@ def pd_num(series):
     return pd.to_numeric(series, errors="coerce").fillna(0)
 
 
-def _audit_block():
-    """Aggregate ``Results/assignment_audit.csv`` into counters + findings."""
+def _audit_block(needs_veracity):
+    """Aggregate ``Results/assignment_audit.csv`` into counters + findings.
+
+    In ``parity``, ``ok``/``bad`` count STUDIES and ``n`` counts the confirmed
+    label rows that were compared.
+    """
     checks, findings = _audit_checks()
     parity = next((c for c in checks if c["check"] == "parity"), {"ok": 0, "bad": 0, "n": 0})
     return {"checks": checks, "parity": parity, "findings": findings,
+            "checked_at": _iso(_mtime(_path("assignment_audit.csv"))),
             "conflicts": _count_conflicts(),
             "conflict_studies": _conflict_studies(),
-            "needs_veracity": _count_needs_veracity()}
+            "needs_veracity": needs_veracity}
 
 
 _CONFLICTS = {"root": None, "at": 0.0, "stamp": None, "n": 0}
@@ -366,18 +376,6 @@ def _conflict_studies(limit=8):
     return out[:limit]
 
 
-def _count_needs_veracity():
-    """Studies whose sidecar still carries a blank veracity (S6 missing)."""
-    d = _derive()
-    s = d["summary"]
-    if s is None or "S6_missing" not in s.columns:
-        return 0
-    try:
-        return int((s["S6_missing"].fillna(0).astype(float) > 0).sum())
-    except Exception:  # noqa: BLE001
-        return 0
-
-
 def _paper_keys():
     return set(getattr(S, "KEYS", set()) or set())
 
@@ -412,8 +410,44 @@ def _study_record(rec, slot_counts, open_by_study, paper_keys):
     # redesign additions (additive -- old keys unchanged): the three pool
     # pills with what still blocks each pool, and the open-gap count
     out["open_count"] = len(opens)
+    out["open_by_slot"] = {code: sum(1 for o in opens if o["slot"] in inc)
+                           for code, inc in UI_SLOTS}
+    # ONE definition of "needs a true/false answer", used by the headline, the
+    # filter and the rows: an open question in the true-vs-false slot
+    out["needs_na_verdict"] = int(out["open_by_slot"]["S6"] > 0)
     out["pools"] = _pools_block(rec, opens)
+    if out["pools"]["sdt"]["joins"] is False and out["blocks_sdt"] is not None:
+        out["blocks_sdt"] = 1       # one answer for the chip, the filter and the count
     return out
+
+
+_LITE_KEYS = ("study_key", "has_dataset", "open_count", "open_by_slot", "pools",
+              "blocks_sdt", "blocks_did", "blocks_exclusions_on", "needs_na_verdict",
+              "missingness_score")
+
+
+def _lite(rec):
+    """The fields the study list draws (the full record is ~3 MB for the corpus)."""
+    out = {k: rec.get(k) for k in _LITE_KEYS}
+    out["first_open"] = (rec.get("first_open_slot") or {}).get("slot", "")
+    return out
+
+
+def _saved_since_products():
+    """Studies whose assignment file is newer than the coverage products."""
+    mt = _mtime(_path("harmonization_coverage.csv"))
+    if mt is None:
+        return set()
+    return {key for key, _p, t in _assignment_files() if t > mt}
+
+
+def _needs_live(key):
+    """True when a coder saved something the products on disk do not know."""
+    if key in _DIRTY:
+        return _is_stale(key)
+    mt = _mtime(_path("harmonization_coverage.csv"))
+    own = _mtime(os.path.join(S.DATASETS or "", key, key + " - variable_assignments.csv"))
+    return mt is not None and own is not None and own > mt
 
 
 def _pools_block(rec, opens):
@@ -426,7 +460,7 @@ def _pools_block(rec, opens):
     try:
         return pools_for(rec, opens)
     except Exception:  # noqa: BLE001  (never take the tab down)
-        return {"sdt": {"joins": None, "label": "Joins the signal-detection pool",
+        return {"sdt": {"joins": None, "label": "Joins the signal detection pool",
                         "define": "", "missing": []},
                 "did": {"joins": None, "label": "Joins the pre-post pool",
                         "define": "", "missing": []},
@@ -469,8 +503,8 @@ def api_coverage():
             studies.append(_study_record(rec, d["slot_counts"], d["open_by_study"],
                                          paper_keys))
     # studies saved from the assignment workspace since the products were built
-    for key in sorted(_DIRTY):
-        if not _is_stale(key):
+    for key in sorted(_DIRTY | _saved_since_products()):
+        if not _needs_live(key):
             _DIRTY.discard(key)
             continue
         live = _live_study(key)
@@ -513,6 +547,8 @@ def api_coverage():
         "datasets": n_ds,
     }
 
+    n_veracity = sum(1 for s in studies if s.get("needs_na_verdict") == 1)
+
     # filters
     flt = (request.args.get("filter") or "all").strip().lower()
     if flt not in _FILTERS:
@@ -550,7 +586,9 @@ def api_coverage():
               "blocks_exclusions_on": sum(1 for s in studies if s.get("blocks_exclusions_on") == 1),
               "needs_na_verdict": sum(1 for s in studies if s.get("needs_na_verdict") == 1)}
 
-    studies = [s for s in studies if _keep(s) and (not q or q in s["study_key"].lower())]
+    # the lite list is filtered, searched and sorted by the client: send it whole
+    if not request.args.get("lite"):
+        studies = [s for s in studies if _keep(s) and (not q or q in s["study_key"].lower())]
     counts["shown"] = len(studies)
 
     def _val(s):
@@ -569,16 +607,20 @@ def api_coverage():
     except TypeError:
         have.sort(key=lambda s: str(_val(s)).lower(), reverse=(direction == "desc"))
     studies = have + miss
+    if request.args.get("lite"):
+        studies = [_lite(s) for s in studies]
 
     return jsonify({
         "generated_at": _iso(_mtime(_path("harmonization_coverage_summary.csv"))),
         "slots": _slot_meta(),
+        "ui_slots": [dict(m, includes=list(dict(UI_SLOTS)[m["code"]]))
+                     for m in _slot_meta() if m["code"] != "S6cell"],
         "funnel": funnel,
         "counts": counts,
         "filter": flt,
         "sort": sort_key,
         "dir": direction,
-        "audit": _audit_block(),
+        "audit": _audit_block(n_veracity),
         "studies": studies,
         "filters": list(_FILTERS),
         "sort_note": ("studies are ranked by the coverage pipeline's "
@@ -608,6 +650,13 @@ def api_gapwalk(key):
                         "profile": [], "wide_columns": [],
                         "warning": "no dataset folder for this study"})
     d = _derive()
+    live = _live_study(key) if _needs_live(key) else None
+    if live is not None:
+        # a save since the last coverage run: show what is open NOW
+        import pandas as pd
+        _counts, opens = _index_rows(live[0])
+        d = {"matrix": pd.DataFrame(live[0]), "summary": pd.DataFrame([live[1]]),
+             "open_by_study": {key: opens}}
     if d["matrix"] is None:
         return jsonify({"key": key, "exists": True, "has_dataset": True,
                         "queue": [], "answered": [], "checklist": [],
@@ -620,8 +669,9 @@ def api_gapwalk(key):
     # leftover capability from the previous workspace: unmapped raw columns as
     # optional extra cards (kind "raw"), kept out of the main gap queue
     try:
-        payload["raw_targets"] = [t for t in _assignment_targets(key, d)
-                                  if t.get("kind") == "raw"]
+        payload["raw_targets"] = [
+            t for t in _assignment_targets(key, d["open_by_study"].get(key, []))
+            if t.get("kind") == "raw"]
     except Exception:  # noqa: BLE001
         payload["raw_targets"] = []
     return jsonify(payload)
@@ -705,7 +755,10 @@ def _assignment_targets(key, open_slots):
             pass
 
     # 3) raw headers not present in variables.csv
+    from routes_harmonizer import is_route_copy
     for p in _dataset_paths(folder, glob.escape(key) + " - prepared*.csv"):
+        if is_route_copy(os.path.basename(p)):
+            continue
         p = S.ensure_local(p)
         try:
             with open(p, encoding="utf-8-sig", newline="") as fh:

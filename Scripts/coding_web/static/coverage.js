@@ -1,21 +1,15 @@
 /* ============================================================
-   Coding Studio — Harmonization tab (coverage triage, redesigned)
+   Coding Studio — Harmonization tab: the study list
 
-   The study list is a WORK QUEUE ordered most-pools-unblocked first
-   (the backend's poolability-weighted missingness score, ascending;
-   finished studies sink to the end).  Everything is named in plain
-   words: the readiness sentence spells out the three pool counts, the
-   audit chips read as human sentences and click through to the
-   disagreement, the slot chips carry the ten questions with the
-   S-codes in tooltips only (the S10 covariates slot was retired
-   2026-11-19 - its coding field was never coded), and each row shows
-   the three pool pills
-   ("Joins the signal-detection pool" / "Joins the pre-post pool" /
-   "Author exclusions apply") with a hover that defines the pool and
-   names what is still missing.
+   One compact row per study: how many questions are open, how far the ten
+   essential slots are answered, and which pools the study can enter.  The list
+   is fetched once (GET /api/coverage?lite=1); search, filter and sort happen
+   here.  It is fetched again only after a save or an undo.
 
-   Driven by GET /api/coverage; the workspace (static/assignment.js)
-   walks the queue one gap at a time.
+   Colours: amber = open, blue = suggested, green = done,
+   grey = not applicable.
+
+   The workspace for one study is static/assignment.js.
    ============================================================ */
 (() => {
   "use strict";
@@ -23,345 +17,327 @@
   const { $, $$, esc, api, toast } = window.CS;
 
   const state = {
-    data: null,
-    // fewest open gaps first = most pools unblocked first (the backend sort,
-    // ascending); the stable partition below only demotes finished studies
-    sort: "missingness_score", dir: "asc", filter: "all", q: "",
-    started: false, loading: false,
+    data: null, filter: "all", q: "", sort: "open", dir: 1,
+    started: false, loading: false, token: 0, checksOpen: false,
   };
 
-  const FILTER_LABEL = {
-    all: "All studies",
-    blocks_sdt: "Can't join the signal-detection pool",
-    blocks_did: "Can't join the pre-post pool",
-    blocks_exclusions_on: "Exclusions not encoded",
-    needs_na_verdict: "Needs a true/false verdict",
-    has_dataset: "Has a dataset",
-    paper_only: "No public dataset",
-  };
-  const FILTER_HINT = {
-    all: "Every study in the harmonization coverage products.",
-    blocks_sdt: "Studies that cannot enter the signal-detection (d') pool yet: "
-      + "missing arm roles, a true/false pair, or an outcome's 0-1 twin.",
-    blocks_did: "Studies that cannot enter the pre-post (DiD) pool yet: "
-      + "missing the participant id, the group column, or an outcome's 0-1 twin.",
-    blocks_exclusions_on: "Studies with author attention/comprehension checks "
-      + "(flag_* columns) but no encoded drop rules.",
-    needs_na_verdict: "Studies whose composite outcomes carry no stimulus "
-      + "veracity: confirm the study truly has no true/false split, or label "
-      + "the pair.",
-    has_dataset: "Studies whose public dataset is acquired and harmonized.",
-    paper_only: "Included papers without a public dataset - nothing to label here.",
+  const FILTERS = [
+    ["all", "With a dataset", "Studies whose public dataset is acquired and harmonized.",
+      (s) => s.has_dataset],
+    ["blocks_sdt", "Not in signal detection",
+      "Cannot enter the signal detection (d′) pool yet: arm roles, a true/false pair or a 0–1 copy of an outcome is missing.",
+      (s) => s.has_dataset && s.blocks_sdt === 1],
+    ["blocks_did", "Not in pre-post",
+      "Cannot enter the pre-post pool yet: the participant ID, the group column or a 0–1 copy of an outcome is missing.",
+      (s) => s.has_dataset && s.blocks_did === 1],
+    ["needs_na_verdict", "True/false open",
+      "At least one open question about true versus false stories: label the columns, or record that the study has no true/false split.",
+      (s) => s.has_dataset && s.needs_na_verdict === 1],
+    ["blocks_exclusions_on", "Drop rules missing",
+      "The data has the authors' attention or comprehension checks, but no rule says which rows to drop.",
+      (s) => s.has_dataset && s.blocks_exclusions_on === 1],
+    ["paper_only", "No public dataset", "Included papers without a public dataset: nothing to label here.",
+      (s) => !s.has_dataset],
+  ];
+
+  const SORTS = {
+    open: ["Open questions", (s) => s.open_count],
+    study: ["Study name", (s) => s.study_key.toLowerCase()],
+    progress: ["Slots answered", (s) => answered(s)],
+    weighted: ["Weighted: pool blockers count more", (s) => s.missingness_score],
   };
 
-  const CHIP_STATE = {
-    filled: ["ok", "answered"], confirmed: ["ok", "answered"],
-    na: ["na", "not applicable"], missing: ["bad", "still to answer"],
-    ambiguous: ["warn", "needs your verdict"], partial: ["warn", "partly answered"],
-    "": ["na", "unknown"],
-  };
+  // ---------------------------------------------------------------- helpers
+  const uiSlots = () => state.data.ui_slots || [];
+  const answered = (s) => uiSlots().filter((m) => !(s.open_by_slot || {})[m.code]).length;
+  const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined,
+    { day: "numeric", month: "short", year: "numeric" }) : "never");
+  const plural = (n, one, many) => (n === 1 ? one : many);
+
+  function visible() {
+    const flt = (FILTERS.find((f) => f[0] === state.filter) || FILTERS[0])[3];
+    const q = state.q.toLowerCase();
+    const val = SORTS[state.sort][1];
+    const dir = state.dir;
+    const rows = (state.data.studies || []).filter(
+      (s) => flt(s) && (!q || s.study_key.toLowerCase().includes(q)));
+    // studies with nothing open stay at the end of the work-queue orders
+    const rank = (s) => (state.sort !== "study" && dir === 1 && !s.open_count ? 1 : 0);
+    return rows.sort((a, b) => {
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
+      const x = val(a), y = val(b);
+      if (x !== y) {
+        if (x == null) return 1;
+        if (y == null) return -1;
+        return (x < y ? -1 : 1) * dir;
+      }
+      return a.study_key.localeCompare(b.study_key);
+    });
+  }
 
   // ---------------------------------------------------------------- loading
   async function load(force = false) {
-    if (state.data && !force) return;
+    if ((state.data && !force) || (state.loading && !force)) return;
+    const token = ++state.token;
     state.loading = true;
-    try {
-      const qs = new URLSearchParams({ sort: state.sort, dir: state.dir, filter: state.filter });
-      if (state.q) qs.set("q", state.q);
-      state.data = await api("api/coverage?" + qs.toString());
-    } catch (e) {
-      toast("Could not load the harmonization queue", "err", String(e.message || e));
-      state.data = { studies: [], funnel: {}, counts: {}, audit: { checks: [], findings: [] }, slots: [] };
+    const host = $("#cv-table");
+    if (!state.data && host) {
+      host.innerHTML = `<div class="cv-loading"><span class="spinner"></span> Reading what every study still needs…</div>`;
     }
+    let data;
+    try {
+      data = await api("api/coverage?lite=1");
+    } catch (e) {
+      if (token !== state.token) return;
+      state.loading = false;
+      toast("Could not load the study list", "err", String(e.message || e));
+      if (!state.data && host) {
+        host.innerHTML = `<div class="empty"><b>Could not load the study list</b>` +
+          `<p><button type="button" class="btn" id="cv-retry">Try again</button></p></div>`;
+        $("#cv-retry").addEventListener("click", () => load(true));
+      }
+      return;
+    }
+    if (token !== state.token) return;
     state.loading = false;
+    state.data = data;
     render();
   }
 
-  // ------------------------------------------------------- ordered queue
-  function orderedStudies() {
-    // keep the backend's missingness order, but finished studies (no open
-    // gaps) sink below the ones that still need work
-    const studies = (state.data.studies || []).slice();
-    const open = studies.filter((s) => (s.open_count || s.open_slots?.length || 0) > 0);
-    const done = studies.filter((s) => !(s.open_count || s.open_slots?.length || 0));
-    return open.concat(done);
-  }
-
-  // ------------------------------------------------------- readiness line
-  function renderReadiness() {
+  // ------------------------------------------------------------ headline
+  function renderHeadline() {
     const host = $("#cv-funnel");
     if (!host) return;
     const f = (state.data.funnel || {}).pools || {};
-    const any = f.any ?? "–";
-    const sentence =
-      `<span class="cv-readiness-main"><b>${esc(any)}</b> studies join a pool today:</span>` +
-      `<span class="cv-read-item ok" title="The signal-detection pool: the intervention-vs-control effect on discrimination (d' = z(hit rate) - z(false-alarm rate)), pooled across studies. A study joins when its arm roles, its true/false pair and every outcome's 0-1 twin are labelled."><b>${esc(f.sdt ?? "–")}</b> join the signal-detection pool</span>` +
-      `<span class="cv-read-item ok" title="The pre-post pool: the pretest-to-posttest (difference-in-differences) effect, pooled across studies that measured the outcome twice. A study joins when its participant id, its group column and every outcome's 0-1 twin are labelled."><b>${esc(f.did ?? "–")}</b> join the pre-post pool</span>` +
-      `<span class="cv-read-item warn" title="These studies have author attention/comprehension checks (flag_* columns) but no encoded drop rules - answer 'Which rows should be dropped?' for each."><b>${esc(f.exclusions_on ?? "–")}</b> have author exclusions waiting to be encoded</span>` +
+    host.innerHTML =
+      `<span class="cv-head-main"><b>${esc(f.any ?? "–")}</b> of ${esc(f.datasets ?? "–")} datasets can enter a pool</span>` +
+      `<span title="The intervention-vs-control effect on discrimination (d′), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal detection</span>` +
+      `<span title="The pretest-to-posttest effect, pooled across studies that measured twice."><b class="ok">${esc(f.did ?? "–")}</b> pre-post</span>` +
+      `<span title="The data has author checks, but no rule says which rows to drop."><b class="open">${esc(f.exclusions_on ?? "–")}</b> without drop rules</span>` +
       `<span class="cv-grow"></span>` +
-      `<span class="cv-read-item muted" title="Studies with a public dataset that has been harmonized.">${esc(f.datasets ?? "–")} datasets · ${esc((state.data.funnel || {}).harmonized ?? "–")} rows in the products</span>`;
-    host.innerHTML = sentence;
+      `<span class="cv-muted" title="The pool counts come from the last coverage run; studies you save here are updated at once.">as of ${esc(day(state.data.generated_at))}</span>`;
   }
 
-  // ------------------------------------------------------------ audit
-  function renderAudit() {
+  // ------------------------------------------------------------ data checks
+  const CHECK_WORDS = {
+    parity: "A saved label is not in the data",
+    stale_key: "A saved label points at a column that no longer exists",
+    veracity_of: "A column's name and its true/false label disagree",
+    no_flag_01: "A check column was rescaled by mistake",
+    exclusions_flag: "A drop rule names a column that is not there",
+    conditions_cover: "Arm roles do not match the group values in the data",
+  };
+  function detailWords(text) {
+    return String(text || "")
+      .replace(/observed not covered:/g, "in the data without a role:")
+      .replace(/codes not observed:/g, "listed but not in the data:")
+      .replace(/decoded=/g, "name says ")
+      .replace(/sidecar=/g, "label says ");
+  }
+
+  function renderChecks() {
     const host = $("#cv-audit");
     if (!host) return;
     const a = state.data.audit || {};
     const parity = a.parity || { ok: 0, bad: 0, n: 0 };
-    const tot = parity.ok + parity.bad;
-    const parts = [`<span class="cv-audit-t">Assignment audit</span>`];
-
-    // parity: every confirmed assignment is reflected in the harmonized labels
-    const parityBad = parity.bad ? parity.bad : 0;
-    parts.push(
-      `<button type="button" class="cv-sentence ${parityBad ? "warn" : "ok"}" ` +
-      `title="Parity check: every confirmed assignment row must be reflected in the harmonized sidecar. ${esc(parityBad)} row(s) disagree - click to see which study.">` +
-      (parityBad
-        ? `<b>${esc(parityBad)}</b> confirmed label${parityBad === 1 ? "" : "s"} not yet reflected in the harmonized data`
-        : `All <b>${esc(parity.ok)}</b> confirmed label${parity.ok === 1 ? "" : "s"} are reflected in the harmonized data`) +
-      `</button>`);
-
-    // conflicts: assignment rows stamped 'conflict' (two labels disagreed)
+    const findings = a.findings || [];
     const nConf = a.conflicts || 0;
-    const confStudies = a.conflict_studies || [];
-    parts.push(
-      `<button type="button" class="cv-sentence ${nConf ? "bad" : "ok"}" ` +
-      `title="A conflict is stamped when a coder's proposed label disagrees with a non-blank label that is already in the sidecar - the existing label is never silently overwritten. Click to open the most-affected study.">` +
-      (nConf
-        ? `<b>${esc(nConf)}</b> variable label${nConf === 1 ? "" : "s"} where a coder disagreed with the existing label` +
-          (confStudies.length ? ` (${esc(confStudies.map((s) => s.study_key).slice(0, 2).join(", "))}${confStudies.length > 2 ? "…" : ""})` : "")
-        : `No labelling disagreements recorded`) +
-      `</button>`);
-
-    // needs veracity
     const nVer = a.needs_veracity || 0;
-    parts.push(
-      `<button type="button" class="cv-sentence ${nVer ? "warn" : "ok"}" ` +
-      `title="Studies whose composite outcomes carry no stimulus veracity yet. Confirm the study truly has no true/false split (N/A) or label the true/false pair - the verdict removes it from the queue.">` +
+
+    let parityCls = "na";
+    let parityText = "No confirmed labels yet, so there is nothing to compare with the data";
+    if (parity.bad) {
+      parityCls = "open";
+      parityText = `${parity.bad} ${plural(parity.bad, "study has", "studies have")} a saved label that is not in the data`;
+    } else if (parity.n) {
+      parityCls = "done";
+      parityText = `All ${parity.n} confirmed ${plural(parity.n, "label is", "labels are")} in the data`;
+    }
+
+    const summary = [
+      findings.length ? `${findings.length} ${plural(findings.length, "finding", "findings")}` : "no findings",
+      nConf ? `${nConf} ${plural(nConf, "disagreement", "disagreements")}` : "",
+    ].filter(Boolean).join(" · ");
+
+    host.innerHTML =
+      `<details class="cv-drawer"${state.checksOpen ? " open" : ""}>` +
+      `<summary><b>Data checks</b><span class="cv-dot ${findings.length || nConf ? "open" : "done"}"></span>` +
+      `<span>${esc(summary)}</span>` +
+      `<span class="cv-muted">last checked ${esc(day(a.checked_at))}</span></summary>` +
+      `<div class="cv-checks">` +
+      `<p><span class="cv-dot ${parityCls}"></span>${esc(parityText)}.</p>` +
+      `<p><span class="cv-dot ${nConf ? "open" : "done"}"></span>` +
+      (nConf
+        ? `${nConf} ${plural(nConf, "label", "labels")} where a coder disagreed with the existing one.`
+        : "No labelling disagreements recorded.") + `</p>` +
+      `<p><span class="cv-dot ${nVer ? "open" : "done"}"></span>` +
       (nVer
-        ? `<b>${esc(nVer)}</b> stud${nVer === 1 ? "y" : "ies"} still need a true/false verdict`
-        : `Every study's true/false verdict is in`) +
-      `</button>`);
+        ? `<button type="button" class="cv-textbtn" data-showfilter="needs_na_verdict">${nVer} ${plural(nVer, "study has", "studies have")} an open true/false question</button>`
+        : "No open true/false question.") + `</p>` +
+      (findings.length
+        ? `<div class="cv-findlist">` + findings.map((f) =>
+          `<button type="button" class="cv-finding" data-key="${esc(f.study_key)}" title="${esc(f.check + ": " + (f.detail || ""))}">` +
+          `<b>${esc(f.study_key)}</b>` +
+          `<span>${esc(CHECK_WORDS[f.check] || f.check)}</span>` +
+          `<span class="cv-muted">${esc(detailWords(f.detail))}</span></button>`).join("") + `</div>`
+        : "") +
+      `</div></details>`;
 
-    // click-throughs
-    const findings = (a.findings || []).filter((f) => f.check === "parity");
-    host.innerHTML = parts.join("");
-    const btns = $$("#cv-audit .cv-sentence");
-    if (btns[0] && findings.length) {
-      btns[0].addEventListener("click", () => openAssignment(findings[0].study_key, ""));
-    }
-    if (btns[1] && confStudies.length) {
-      btns[1].addEventListener("click", () => openAssignment(confStudies[0].study_key, ""));
-    } else if (btns[1]) {
-      btns[1].disabled = true;
-    }
-    if (btns[2]) {
-      btns[2].addEventListener("click", () => {
-        const first = orderedStudies().find((s) => s.needs_na_verdict === 1);
-        if (first) openAssignment(first.study_key, "S6cell");
-        else toast("No study needs a verdict right now", "ok");
-      });
-    }
-
-    // non-parity findings keep a compact expandable list
-    const other = (a.findings || []).filter((f) => f.check !== "parity");
-    if (other.length) {
-      const wrap = document.createElement("details");
-      wrap.className = "cv-findings";
-      wrap.innerHTML = `<summary>${other.length} other finding(s) — click to review</summary>` +
-        `<div class="cv-findlist">` + other.map((f) =>
-          `<button type="button" class="cv-finding" data-key="${esc(f.study_key)}">` +
-          `<b>${esc(f.study_key)}</b><span class="cv-findchk">${esc(f.check)}</span>` +
-          `<span class="cv-finddet">${esc(f.detail || "")}</span></button>`).join("") +
-        `</div>`;
-      host.appendChild(wrap);
-      $$(".cv-finding", wrap).forEach((b) =>
-        b.addEventListener("click", () => openAssignment(b.dataset.key, "")));
-    }
+    const drawer = $(".cv-drawer", host);
+    drawer.addEventListener("toggle", () => { state.checksOpen = drawer.open; });
+    $$(".cv-finding", host).forEach((b) =>
+      b.addEventListener("click", () => openStudy(b.dataset.key, "")));
+    $$("[data-showfilter]", host).forEach((b) => b.addEventListener("click", () => {
+      state.filter = b.dataset.showfilter;
+      renderFilters();
+      renderTable();
+    }));
   }
 
   // ------------------------------------------------------------ filters
   function renderFilters() {
     const host = $("#cv-filters");
     if (!host) return;
-    const filters = state.data.filters || Object.keys(FILTER_LABEL);
-    host.innerHTML = filters.map((f) =>
-      `<button class="chip${f === state.filter ? " active" : ""}" data-cfilter="${esc(f)}" ` +
-      `title="${esc(FILTER_HINT[f] || f)}">${esc(FILTER_LABEL[f] || f)}</button>`).join("");
-    $$("#cv-filters .chip").forEach((c) => c.addEventListener("click", () => {
+    const studies = state.data.studies || [];
+    host.innerHTML = FILTERS.map(([id, label, hint, test]) =>
+      `<button type="button" class="chip${id === state.filter ? " active" : ""}" data-cfilter="${id}" ` +
+      `aria-pressed="${id === state.filter}" title="${esc(hint)}">${esc(label)} ` +
+      `<span class="cv-count">${studies.filter(test).length}</span></button>`).join("") +
+      `<label class="cv-sort">Sort <select class="select" id="cv-sort">` +
+      Object.entries(SORTS).map(([id, [label]]) =>
+        `<option value="${id}"${id === state.sort ? " selected" : ""}>${esc(label)}</option>`).join("") +
+      `</select></label>` +
+      `<button type="button" class="btn ghost cv-dirbtn" id="cv-dir" title="Reverse the order">` +
+      `${state.dir === 1 ? "↑" : "↓"}</button>`;
+    $$("[data-cfilter]", host).forEach((c) => c.addEventListener("click", () => {
       state.filter = c.dataset.cfilter;
-      load(true);
+      renderFilters();
+      renderTable();
     }));
-  }
-
-  // ------------------------------------------------------- pool pills
-  function poolPills(s) {
-    if (!s.has_dataset) return `<span class="cv-tag">no public dataset — code it in the Coding tab</span>`;
-    const pools = s.pools || {};
-    const miss = (list) => (list && list.length
-      ? ` Still missing: ${list.join("; ")}.` : "");
-    const sdt = pools.sdt || {};
-    const did = pools.did || {};
-    const excl = pools.excl || {};
-    const pills = [];
-    pills.push(
-      `<button type="button" class="cv-pool ${sdt.joins ? "ok" : "bad"}" data-pool="sdt" data-key="${esc(s.study_key)}" ` +
-      `title="${esc((sdt.define || "The signal-detection (d') pool.") + (sdt.joins ? " This study joins it." : miss(sdt.missing)))}">` +
-      (sdt.joins ? "✓ signal-detection pool" : "✗ signal-detection pool") + `</button>`);
-    pills.push(
-      `<button type="button" class="cv-pool ${did.joins ? "ok" : "bad"}" data-pool="did" data-key="${esc(s.study_key)}" ` +
-      `title="${esc((did.define || "The pre-post (DiD) pool.") + (did.joins ? " This study joins it." : miss(did.missing)))}">` +
-      (did.joins ? "✓ pre-post pool" : "✗ pre-post pool") + `</button>`);
-    const exState = excl.state || "";
-    const exCls = exState === "applied" ? "ok" : (exState === "rules-missing" ? "warn" : "na");
-    pills.push(
-      `<button type="button" class="cv-pool ${exCls}" data-pool="excl" data-key="${esc(s.study_key)}" ` +
-      `title="${esc((excl.define || "The authors' own attention/comprehension checks.") + " " +
-        (exState === "applied" ? "Drop rules are encoded (exclusions.csv)."
-          : exState === "none" ? "This study has no author exclusion checks — nothing to encode."
-          : "flag_* columns exist but no drop rules are encoded yet." + miss(excl.missing)))}">` +
-      (exState === "applied" ? "author exclusions applied"
-        : exState === "none" ? "no author exclusions"
-        : "author exclusions apply") + `</button>`);
-    if (s.needs_na_verdict === 1) {
-      pills.push(
-        `<button type="button" class="cv-pool warn" data-pool="na" data-key="${esc(s.study_key)}" ` +
-        `title="This study's composite outcomes carry no true/false side. Confirm the study truly has no true/false split (an N/A verdict with a one-line reason) — confirming removes the study from the queue. Click to answer.">` +
-        `confirm: no true/false split?</button>`);
-    }
-    return pills.join("");
-  }
-
-  // ------------------------------------------------------- slot chips
-  function slotMeta() {
-    const byCode = {};
-    (state.data.slots || []).forEach((sl) => { byCode[sl.code] = sl; });
-    return byCode;
-  }
-
-  function slotChip(study, slot, meta) {
-    const status = study[slot] || "";
-    const counts = (study.slot_counts || {})[slot] || {};
-    const tot = Object.values(counts).reduce((a, b) => a + (b || 0), 0);
-    const res = (counts.filled || 0) + (counts.confirmed || 0) + (counts.na || 0);
-    const miss = study[slot + "_missing"] || 0;
-    const m = meta[slot] || { short: slot, question: "", hint: "" };
-    const [cls, stateLabel] = CHIP_STATE[status] || CHIP_STATE[""];
-    let cnt = "";
-    if (tot > 1) cnt = `${res}/${tot}`;
-    else if (status === "na") cnt = "n/a";
-    else cnt = status === "filled" || status === "confirmed" ? "✓" : "–";
-    // the S-code lives in the tooltip only: the chip shows the plain question
-    const title = `${slot} · ${m.question || m.short} — ${stateLabel}` +
-      (miss ? ` (${miss} to answer)` : "") +
-      (tot > 1 ? ` · ${res}/${tot} answered` : "") +
-      (m.hint ? `\n${m.hint}` : "");
-    return `<button type="button" class="cv-slot ${cls}" data-key="${esc(study.study_key)}" ` +
-      `data-slot="${esc(slot)}" title="${esc(title)}">` +
-      `<span class="cv-slot-s">${esc(m.short || slot)}</span>` +
-      `<span class="cv-slot-c">${esc(cnt)}</span></button>`;
+    $("#cv-sort").addEventListener("change", (e) => {
+      state.sort = e.target.value;
+      state.dir = state.sort === "progress" ? -1 : 1;
+      renderFilters();
+      renderTable();
+    });
+    $("#cv-dir").addEventListener("click", () => {
+      state.dir = -state.dir;
+      renderFilters();
+      renderTable();
+    });
   }
 
   // ------------------------------------------------------------ table
+  function poolChips(s) {
+    const pools = s.pools || {};
+    const chip = (cls, text, title, slot) =>
+      `<button type="button" class="cv-pool ${cls}" data-key="${esc(s.study_key)}" ` +
+      `data-slot="${esc(slot || "")}" title="${esc(title)}">${text}</button>`;
+    const pool = (p, name) => {
+      const missing = p.missing && p.missing.length ? " Still missing: " + p.missing.join("; ") + "." : "";
+      return chip(p.joins ? "done" : "open", `${p.joins ? "✓" : "○"} ${name}`,
+        (p.define || "") + (p.joins ? " This study can enter it." : " Not yet." + missing));
+    };
+    const excl = pools.excl || {};
+    const ex = excl.state === "applied" ? ["done", "✓ drop rules", "The authors' drop rules are in place."]
+      : excl.state === "none" ? ["na", "no checks", "The data has no author checks: nothing to drop."]
+        : ["open", "○ drop rules", "The data has author checks, but no rule says which rows to drop."];
+    return pool(pools.sdt || {}, "signal detection") + pool(pools.did || {}, "pre-post") + chip(ex[0], ex[1], ex[2], "S9");
+  }
+
+  function progressCell(s) {
+    const slots = uiSlots();
+    const done = answered(s);
+    const open = slots.filter((m) => (s.open_by_slot || {})[m.code])
+      .map((m) => `${m.short}: ${s.open_by_slot[m.code]} open`);
+    const title = open.length ? open.join("\n") : "All ten slots are answered.";
+    return `<span class="cv-progress" title="${esc(title)}">` +
+      `<span class="cv-bar${done === slots.length ? " full" : ""}"><span style="width:${slots.length ? (done / slots.length) * 100 : 0}%"></span></span>` +
+      `<span class="cv-progress-n">${done}/${slots.length}</span></span>`;
+  }
+
   function renderTable() {
     const host = $("#cv-table");
     if (!host) return;
-    const meta = slotMeta();
-    const studies = orderedStudies();
-    if (!studies.length) {
+    const rows = visible();
+    if (!rows.length) {
       host.innerHTML = `<div class="empty"><b>No studies match</b><p>Try another filter or search.</p></div>`;
       return;
     }
-    const sortBtn = (key, label, cls = "") => {
-      const active = state.sort === key ? " active" : "";
-      const arrow = state.sort === key ? (state.dir === "desc" ? " ↓" : " ↑") : "";
-      return `<button class="cv-th${cls}${active}" data-sort="${esc(key)}" ` +
-        `title="${esc(key === "missingness_score"
-          ? "The coverage pipeline's poolability-weighted missingness score: how much still blocks the pools. Ascending = the most pools already unblocked first."
-          : "Alphabetical study order.")}">${esc(label)}${arrow}</button>`;
-    };
-    const slotCodes = (state.data.slots || []).map((s) => s.code);
-    const head = `<div class="cv-row cv-head">` +
-      `<span class="cv-study">${sortBtn("study_key", "Study")}</span>` +
-      `<span class="cv-score" title="How many questions this study still has to answer (the coverage pipeline's weighted score in the tooltip)">${sortBtn("missingness_score", "Gaps")}</span>` +
-      `<span class="cv-flags" title="Which pooled analyses this study can join today - hover each pill for the definition and what is still missing">Pools</span>` +
-      `<span class="cv-slots" title="The ten harmonization questions - hover a chip for the question and its state">` +
-      slotCodes.map((s) => `<span class="cv-slothead" title="${esc((meta[s] || {}).question || s)}">${esc((meta[s] || {}).short || s)}</span>`).join("") +
-      `</span><span class="cv-open"></span></div>`;
-    const rows = studies.map((s) => {
-      const score = s.missingness_score == null ? "–" : s.missingness_score;
-      const nOpen = s.open_count != null ? s.open_count : (s.open_slots || []).length;
-      const first = (s.first_open_slot || {}).slot || "";
-      const openBtn = !s.has_dataset
-        ? `<button class="btn ghost cv-openbtn" data-key="${esc(s.study_key)}" data-nodata="1" ` +
-          `title="No public dataset for this study - open it in the Coding tab instead">Coding tab</button>`
-        : `<button class="btn ghost cv-openbtn" data-key="${esc(s.study_key)}" data-slot="${esc(first)}" ` +
-          `title="${nOpen ? `Answer the ${nOpen} open question${nOpen === 1 ? "" : "s"} one at a time` : "Nothing to label - every question is answered"}">` +
-          `${nOpen ? `Answer ${nOpen}` : "done"}</button>`;
-      return `<div class="cv-row${s.has_dataset ? "" : " nodata"}">` +
-        `<span class="cv-study"><button class="cv-link" data-key="${esc(s.study_key)}" data-slot="${esc(first)}" ` +
-        `title="Open the guided gap queue for this study">${esc(s.study_key)}</button>` +
-        (s.has_dataset ? "" : ' <span class="cv-tag">paper only</span>') + `</span>` +
-        `<span class="cv-score" title="poolability-weighted missingness score ${esc(score)}">${esc(nOpen)}</span>` +
-        `<span class="cv-flags">${poolPills(s)}</span>` +
-        `<span class="cv-slots">${slotCodes.map((sl) => slotChip(s, sl, meta)).join("")}</span>` +
-        `<span class="cv-open">${openBtn}</span>` +
-        `</div>`;
-    }).join("");
-    host.innerHTML = head + rows;
-
-    $$("#cv-table [data-sort]").forEach((b) => b.addEventListener("click", () => {
-      const key = b.dataset.sort;
-      if (state.sort === key) {
-        state.dir = state.dir === "desc" ? "asc" : "desc";  // second click flips
-      } else {
-        state.sort = key;
-        // "Gaps" is a work queue: fewest first; study names read A->Z
-        state.dir = key === "missingness_score" ? "asc" : "asc";
+    const th = (key, label, cls, title) =>
+      `<span class="${cls}"><button type="button" class="cv-th${state.sort === key ? " active" : ""}" ` +
+      `data-sort="${key}" title="${esc(title)}">${esc(label)}${state.sort === key ? (state.dir === 1 ? " ↑" : " ↓") : ""}</button></span>`;
+    const head = `<div class="cv-row cv-headrow">` +
+      th("study", "Study", "cv-study", "Sort by study name") +
+      th("open", "Open", "cv-num", "Sort by the number of open questions") +
+      th("progress", "Slots answered", "cv-prog", "Sort by how many of the ten essential slots are answered") +
+      `<span class="cv-flags" title="The signal detection pool (d′), the pre-post pool, and the authors' drop rules">Pools</span>` +
+      `<span class="cv-open"></span></div>`;
+    host.innerHTML = head + rows.map((s) => {
+      const key = esc(s.study_key);
+      if (!s.has_dataset) {
+        return `<div class="cv-row nodata" tabindex="0" data-paper="${key}" aria-label="${key}: open in Coding">` +
+          `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-paper="${key}">${key}</button></span>` +
+          `<span class="cv-num">–</span><span class="cv-prog cv-muted">no public dataset</span><span class="cv-flags"></span>` +
+          `<span class="cv-open"><button type="button" class="btn ghost cv-openbtn" tabindex="-1" data-paper="${key}">Open in Coding</button></span></div>`;
       }
-      load(true);
-    }));
-    $$("#cv-table .cv-link, #cv-table .cv-openbtn[data-slot]").forEach((b) =>
-      b.addEventListener("click", () => openAssignment(b.dataset.key, b.dataset.slot)));
-    $$("#cv-table .cv-openbtn[data-nodata]").forEach((b) =>
-      b.addEventListener("click", () => {
-        window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: b.dataset.key } }));
-      }));
-    $$("#cv-table .cv-slot").forEach((b) =>
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openAssignment(b.dataset.key, b.dataset.slot);
-      }));
-    $$("#cv-table .cv-pool").forEach((b) =>
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openAssignment(b.dataset.key, b.dataset.pool === "na" ? "S6cell" : "");
-      }));
+      return `<div class="cv-row" tabindex="0" data-key="${key}" data-slot="${esc(s.first_open)}" ` +
+        `aria-label="${key}: ${s.open_count} open ${plural(s.open_count, "question", "questions")}. Press Enter to open.">` +
+        `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-key="${key}" data-slot="${esc(s.first_open)}">${key}</button></span>` +
+        `<span class="cv-num${s.open_count ? " open" : ""}">${esc(s.open_count)}</span>` +
+        `<span class="cv-prog">${progressCell(s)}</span>` +
+        `<span class="cv-flags">${poolChips(s)}</span>` +
+        `<span class="cv-open">` +
+        (s.open_count
+          ? `<button type="button" class="btn cv-openbtn" tabindex="-1" data-key="${key}" data-slot="${esc(s.first_open)}">Answer</button>`
+          : `<button type="button" class="btn ghost cv-openbtn done" tabindex="-1" data-key="${key}" data-slot="">✓ Done</button>`) +
+        `</span></div>`;
+    }).join("");
   }
 
-  // ------------------------------------------------------------ render
-  function render() {
-    if (!state.data) return;
-    renderReadiness();
-    renderAudit();
-    renderFilters();
-    renderTable();
-    const note = $("#cv-note");
-    if (note) {
-      const c = state.data.counts || {};
-      note.textContent =
-        `${c.total ?? 0} studies · queue ordered most-pools-unblocked first ` +
-        `(coverage pipeline missingness score, ascending; finished studies at the end) · ` +
-        `coverage generated ${state.data.generated_at || "–"} · click a study to answer its open questions one at a time`;
+  function onTableKey(e) {
+    // only the row itself: its chips are buttons and handle their own keys
+    if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches(".cv-row[tabindex]")) return;
+    e.preventDefault();
+    e.target.click();
+  }
+
+  function onTableClick(e) {
+    const b = e.target.closest("button") || e.target.closest(".cv-row[tabindex]");
+    if (!b) return;
+    if (b.dataset.sort) {
+      if (state.sort === b.dataset.sort) state.dir = -state.dir;
+      else { state.sort = b.dataset.sort; state.dir = state.sort === "progress" ? -1 : 1; }
+      renderFilters();
+      renderTable();
+    } else if (b.dataset.paper) {
+      document.querySelector('.viewtab[data-view="coding"]')?.click();
+      window.dispatchEvent(new CustomEvent("cs:open-paper", { detail: { key: b.dataset.paper } }));
+    } else if (b.dataset.key) {
+      openStudy(b.dataset.key, b.dataset.slot);
     }
   }
 
-  function openAssignment(key, slot) {
-    if (!key) return;
-    // The workspace lives inside this view — open it inline and keep the
-    // table (filter/sort/scroll state) exactly as it is.
-    if (window.CSAssign) window.CSAssign.open(key, slot || "");
+  function render() {
+    if (!state.data) return;
+    renderHeadline();
+    renderChecks();
+    renderFilters();
+    renderTable();
+  }
+
+  function openStudy(key, slot) {
+    if (key && window.CSAssign) window.CSAssign.open(key, slot || "");
+  }
+
+  /* The next study with open questions after `key`, in the order on screen. */
+  function next(key) {
+    if (!state.data) return null;
+    const rows = visible().filter((s) => s.has_dataset);
+    const at = rows.findIndex((s) => s.study_key === key);
+    const ring = rows.slice(at + 1).concat(rows.slice(0, Math.max(at, 0)));
+    const hit = ring.find((s) => s.open_count && s.study_key !== key);
+    return hit ? hit.study_key : null;
   }
 
   // ------------------------------------------------------------ wiring
@@ -369,14 +345,23 @@
     if (state.started) return;
     state.started = true;
     if (window.CSAssign) window.CSAssign.mount($("#cv-assign-host"));
+    $("#cv-table")?.addEventListener("click", onTableClick);
+    $("#cv-table")?.addEventListener("keydown", onTableKey);
     const search = $("#cv-search");
     if (search) {
       let t = null;
       search.addEventListener("input", () => {
         clearTimeout(t);
-        t = setTimeout(() => { state.q = search.value.trim(); load(true); }, 200);
+        t = setTimeout(() => { state.q = search.value.trim(); if (state.data) renderTable(); }, 120);
       });
     }
+    // the body class hides the Coding tab's Save / Next buttons on this tab
+    const show = () => {
+      const v = $("#view-coverage");
+      if (v) v.hidden = false;
+      document.body.classList.add("view-coverage");
+      load();
+    };
     document.addEventListener("cs:view", (e) => {
       const view = $("#view-coverage");
       if (!view) return;
@@ -388,15 +373,13 @@
       if (on) load();
     });
     // own tab click (analysis.js's showView fires cs:view which shows us)
-    const tab = document.querySelector('.viewtab[data-view="coverage"]');
-    if (tab) tab.addEventListener("click", () => { const v = $("#view-coverage"); if (v) v.hidden = false; load(); });
+    document.querySelector('.viewtab[data-view="coverage"]')?.addEventListener("click", show);
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
-    if (saved === "coverage") { const v = $("#view-coverage"); if (v) v.hidden = false; load(); }
+    if (saved === "coverage") show();
   }
 
-  // Let the assignment workspace refresh the coverage counts after a save.
-  window.CSCoverage = { reload: () => load(true) };
+  window.CSCoverage = { reload: () => load(true), next };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();

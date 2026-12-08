@@ -57,37 +57,37 @@ SLOT_QUESTIONS = {
         "question": "One row per person - which column identifies a participant?",
         "short": "Participant ID",
         "hint": "The pooled analyses need one column that identifies a participant. "
-                "Without it the study cannot join the pre-post (DiD) pool.",
+                "Without it the study cannot join the pre-post pool.",
     },
     "S2": {
         "question": "Which column says which group a person was in?",
         "short": "Group column",
-        "hint": "One column with the study's arm codes (condition / condition_raw). "
-                "Without it no arm can be split into intervention vs control.",
+        "hint": "One column that says which group each person was in. "
+                "Without it no group can be split into intervention vs control.",
     },
     "S3": {
         "question": "Which group is the intervention, which the control?",
         "short": "Intervention vs control",
-        "hint": "The arm-role map: which condition values are the intervention arm "
-                "and which are the no-misinformation-intervention control.",
+        "hint": "For every group value: is it the intervention, or the control that "
+                "gets no misinformation intervention?",
     },
     "S4": {
         "question": "Which columns are the outcome measures?",
         "short": "Outcome columns",
-        "hint": "Every outcome (dv_*) needs a 0-1 rescaled twin (_01) so a 1-7 scale "
-                "cannot dominate a 0-1 scale in the pooled tables.",
+        "hint": "Every outcome needs a copy rescaled to 0-1, so a 1-7 scale cannot "
+                "dominate a 0-1 scale in the pooled tables.",
     },
     "S5": {
         "question": "What does each outcome measure (belief, credibility, sharing...)?",
         "short": "What it measures",
-        "hint": "The DV domain: credibility, sharing intention, belief, trust... "
-                "used to group effects per outcome family in the meta-analysis.",
+        "hint": "Credibility, sharing intention, belief, trust... used to group "
+                "effects per outcome family in the meta-analysis.",
     },
     "S6": {
         "question": "Which outcomes are about TRUE stories, which about FALSE ones?",
         "short": "True vs false",
-        "hint": "Veracity of the stimuli the outcome is about. True+false outcomes "
-                "are what the signal-detection (d') pool is built from.",
+        "hint": "Whether the stories the outcome is about are true or false. True and "
+                "false outcomes are what the signal detection (d') pool is built from.",
     },
     "S6cell": {
         "question": "The true-vs-false pair used for discernment - which two columns?",
@@ -98,26 +98,24 @@ SLOT_QUESTIONS = {
     "S7": {
         "question": "Was each outcome measured before, right after, or later?",
         "short": "When it was measured",
-        "hint": "Timepoint: pre, post (right after) or followup (later). A blank "
-                "timepoint is read as the immediate posttest by convention.",
+        "hint": "Before, right after, or later. A blank is read as right after "
+                "the intervention.",
     },
     "S8": {
         "question": "Is a higher number better or worse?",
         "short": "Direction",
-        "hint": "Every DV is oriented so higher = more desirable before pooling; "
-                "higher_is_worse outcomes are reverse-coded by reanalysis.py.",
+        "hint": "Before pooling, every outcome is turned so that higher means more "
+                "desirable; 'higher is worse' outcomes are reversed.",
     },
     "S9": {
         "question": "Which rows should be dropped (attention checks, failed checks)?",
         "short": "Rows to drop",
-        "hint": "The authors' own exclusion rules over the flag_* columns "
-                "(which checks gate which outcomes).",
+        "hint": "The authors' own exclusion rules: which check drops which rows.",
     },
     "S11": {
         "question": "Where did each variable come from (source/derivation)?",
         "short": "Variable sources",
-        "hint": "The provenance map (variables.csv): which raw column each "
-                "harmonized variable was derived from.",
+        "hint": "Which column of the original data each variable was made from.",
     },
 }
 
@@ -362,7 +360,7 @@ _PROFILE_ROWS = 60
 def _profile_from_csv(path, label, artifact):
     import pandas as pd
     hdr = []
-    with open(path, encoding="utf-8-sig", newline="", errors="replace") as fh:
+    with CSVIO.open_text(path, newline="", errors="replace") as fh:
         rd = csv.reader(fh)
         for row in rd:
             hdr = [str(c).strip().lstrip("\ufeff") for c in row]
@@ -408,6 +406,8 @@ def profile_columns(key, folder):
     readable."""
     cands = []
     for p in sorted(_glob(folder, key + " - prepared*.csv")):
+        if re.search(r" - (SB|MM|DS)(?=[ .])", os.path.basename(p)):
+            continue
         cands.append((p, "prepared", _artifact_of(os.path.basename(p), key)))
     harm = CSVIO.resolve(os.path.join(folder, f"{key} - harmonized.csv"))
     if S.has_file(harm):
@@ -502,6 +502,37 @@ def _tokens(s):
     return [t for t in _TOKEN_RE.findall(str(s or "").lower()) if t not in _STOP]
 
 
+def _labels(field, value):
+    """The scheme's words for a coded value (``setting 5`` -> "Online experiment")."""
+    try:
+        from studio_lib import _schema
+        found = []
+
+        def walk(node):
+            if found:
+                return
+            if isinstance(node, dict):
+                if node.get("name") == field and node.get("options"):
+                    found.append(node["options"])
+                    return
+                for v in node.values():
+                    walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+
+        walk(_schema())
+        table = {}
+        for opt in (found[0] if found else []):
+            if isinstance(opt, dict):
+                table[str(opt.get("value"))] = str(opt.get("label") or opt.get("value"))
+    except Exception:  # noqa: BLE001  (words are a nicety; never take the pane down)
+        table = {}
+    values = value if isinstance(value, (list, tuple)) else [value]
+    return "; ".join(table.get(str(v), str(v).replace("_", " "))
+                     for v in values if v not in (None, ""))
+
+
 def coding_facts(key):
     """Records + a flat DV list from the coding tab, for pane (a) and the
     pre-fills.  ``[]`` / ``[]`` when the study is not coded."""
@@ -549,8 +580,8 @@ def coding_facts(key):
             "control_group_type": cgt,
             "control_group_label": _CONTROL_GROUP_LABELS.get(cgt, "") if isinstance(cgt, int) else "",
             "within_between": rec.get("within_between"),
-            "intervention_types": _join(rec.get("Intervention_Type")),
-            "setting": _join(rec.get("Setting")),
+            "intervention_types": _labels("Intervention_Type", rec.get("Intervention_Type")),
+            "setting": _labels("Setting", rec.get("Setting")),
             "country": _join(rec.get("Country")),
             "covariates": _join(rec.get("Covariates")),
             "fully_within": bool(rec.get("Fully_Within")),
@@ -592,8 +623,8 @@ def prefill_for(slot, uv, orig, notes, dv):
         if not dv["domain"]:
             return None
         return {"value": dv["domain"].split(";")[0].strip(),
-                "detail": f"coding tab: the DV \u201c{name}\u201d is coded "
-                          f"dv_domain = {dv['domain']}",
+                "detail": f"The coding records \u201c{name}\u201d as measuring "
+                          f"{dv['domain'].replace('_', ' ')}",
                 "confidence": "high" if strong >= 0.5 else "medium"}
     if slot == "S6":
         low = name.lower()
@@ -611,9 +642,8 @@ def prefill_for(slot, uv, orig, notes, dv):
         else:
             return None
         return {"value": val,
-                "detail": f"coding tab: the DV \u201c{name}\u201d is scored "
-                          f"({dv['score_types']}) and its name reads "
-                          f"{'true' if val == 'true' else 'false'}-side",
+                "detail": f"The coding records \u201c{name}\u201d as an outcome about "
+                          f"{val} stories",
                 "confidence": "high" if strong >= 0.5 else "medium"}
     if slot == "S7":
         tp = (dv["timepoint_1"] or "").lower()
@@ -627,8 +657,8 @@ def prefill_for(slot, uv, orig, notes, dv):
             val = "post"
         pt = _POSTTEST_LABELS.get(dv["posttest_type"], "")
         return {"value": val,
-                "detail": f"coding tab: the DV \u201c{name}\u201d is coded "
-                          f"timepoint_1 = {dv['timepoint_1']}"
+                "detail": f"The coding records \u201c{name}\u201d as measured: "
+                          f"{dv['timepoint_1']}"
                           + (f" ({pt})" if pt else ""),
                 "confidence": "high" if strong >= 0.5 else "medium"}
     if slot == "S8":
@@ -638,16 +668,15 @@ def prefill_for(slot, uv, orig, notes, dv):
         val = "higher_is_better" if str(pol) in ("1", "1.0", "True", "true") \
             else "higher_is_worse"
         return {"value": val,
-                "detail": f"coding tab: the DV \u201c{name}\u201d is coded "
-                          f"dv_polarity = {pol} "
-                          f"({'higher is better' if val == 'higher_is_better' else 'higher is worse'})",
+                "detail": f"The coding records \u201c{name}\u201d as "
+                          f"{'higher is better' if val == 'higher_is_better' else 'higher is worse'}",
                 "confidence": "high" if strong >= 0.5 else "medium"}
     if slot == "S3":
         if not (dv["group1"] or dv["group2"]):
             return None
         return {"value": "",
-                "detail": f"coding tab: the eligible contrast is "
-                          f"\u201c{dv['group1']}\u201d (intervention) vs "
+                "detail": f"The coding compares "
+                          f"\u201c{dv['group1']}\u201d (intervention) with "
                           f"\u201c{dv['group2']}\u201d (comparison)",
                 "confidence": "medium"}
     return None
@@ -700,15 +729,13 @@ def harmonizer_guess(slot, uv, orig, notes, domain=""):
         try:
             v = _HT.domain_of(uv)
             if v:
-                out = {"value": v, "detail": f"decoded from the uniform name "
-                                              f"({uv}) by harmonizer_template.domain_of"}
+                out = {"value": v, "detail": "read from the column name"}
         except Exception:  # noqa: BLE001
             pass
     elif slot in ("S6", "S6cell") and _CT is not None:
         try:
             v = _CT.dv_veracity(uv, None, notes or "")
             if v:
-                via = "contract.dv_veracity"
                 if _HT is not None:
                     try:
                         t = _HT.veracity_of(uv)
@@ -716,26 +743,21 @@ def harmonizer_guess(slot, uv, orig, notes, domain=""):
                             v = f"{v} (template decodes {t})"
                     except Exception:  # noqa: BLE001
                         pass
-                out = {"value": v, "detail": f"decoded from the uniform name "
-                                              f"({uv}) by {via}"}
+                out = {"value": v, "detail": "read from the column name"}
         except Exception:  # noqa: BLE001
             pass
     elif slot == "S7" and _HT is not None:
         try:
             v = _HT.timepoint_of(uv)
             if v:
-                out = {"value": v, "detail": "decoded from the uniform name by "
-                                              "harmonizer_template.timepoint_of "
-                                              "(a blank timepoint is the immediate "
-                                              "posttest by convention)"}
+                out = {"value": v, "detail": "read from the column name"}
         except Exception:  # noqa: BLE001
             pass
     elif slot == "S8" and _DVP is not None:
         try:
             v = _DVP.expected_polarity(domain or "", uv, uv, notes or "", orig or "")
             if v:
-                out = {"value": v, "detail": "expected from the domain/veracity by "
-                                              "dv_polarity.expected_polarity"}
+                out = {"value": v, "detail": "usual for this kind of outcome"}
         except Exception:  # noqa: BLE001
             pass
     return out
@@ -802,22 +824,26 @@ def pools_for(rec, open_rows):
         for r in rows:
             if r["slot"] in slots:
                 q = SLOT_QUESTIONS[r["slot"]]
-                label = r["target"] if r["scope"] == "variable" else q["short"]
-                out.append(f"{q['short']}: {label}")
+                out.append(f"{q['short']}: {r['target']}" if r["scope"] == "variable"
+                           else q["short"])
         return out[:6]
 
     blocks_sdt = int((rec or {}).get("blocks_sdt") or 0) if rec is not None else 1
+    # coverage products built before 2026-12 miss these two blockers
+    if any(r["slot"] in ("S3", "S6cell") for r in open_rows):
+        blocks_sdt = 1
     blocks_did = int((rec or {}).get("blocks_did") or 0) if rec is not None else 1
     blocks_excl = int((rec or {}).get("blocks_exclusions_on") or 0) if rec is not None else 0
     s9 = _s((rec or {}).get("S9")) if rec is not None else ""
     return {
         "sdt": {
             "joins": bool(rec is not None and not blocks_sdt),
-            "label": "Joins the signal-detection pool",
+            "label": "Joins the signal detection pool",
             "define": "The intervention-vs-control effect on discrimination: "
                       "d' = z(hit rate) - z(false-alarm rate), pooled across studies.",
             "missing": [] if (rec is None or not blocks_sdt) else
                         _short_miss(open_rows, ("S3", "S4", "S6", "S6cell")),
+            "slots": ["S3", "S4", "S6", "S6cell"],
         },
         "did": {
             "joins": bool(rec is not None and not blocks_did),
@@ -826,15 +852,16 @@ def pools_for(rec, open_rows):
                       "pooled across studies that measured the outcome twice.",
             "missing": [] if (rec is None or not blocks_did) else
                         _short_miss(open_rows, ("S1", "S2", "S4")),
+            "slots": ["S1", "S2", "S4"],
         },
         "excl": {
             "joins": s9 in ("filled", "confirmed", "na"),
             "state": ("applied" if s9 in ("filled", "confirmed")
                       else "none" if s9 == "na" else "rules-missing"),
             "label": "Author exclusions apply",
-            "define": "The authors' own attention/comprehension checks over the "
-                      "flag_* columns decide which rows each outcome keeps.",
-            "missing": ["S9: exclusions.csv"] if blocks_excl else [],
+            "define": "The authors' own attention and comprehension checks decide "
+                      "which rows each outcome keeps.",
+            "missing": ["the drop rules are not written down yet"] if blocks_excl else [],
         },
     }
 
@@ -855,7 +882,7 @@ def _sub_for(slot, gap, side_row):
         orig = (side_row or {}).get("original_variable", "")
         what = orig[:90] if orig else ""
         if what and what != uv:
-            return f"outcome column {uv} (raw: {what})"
+            return f"outcome column {uv} (originally: {what})"
         return f"outcome column {uv}"
     return ""
 
@@ -928,16 +955,21 @@ def build_gapwalk(key, derived):
     checklist = []
     if rec is not None:
         for slot in SLOT_ORDER:
+            if slot == "S6cell":      # part of "true vs false": ten entries
+                continue
             q = SLOT_QUESTIONS[slot]
-            try:
-                miss = int(float(rec.get(slot + "_missing") or 0))
-            except (TypeError, ValueError):
-                miss = 0
-            st = _s(rec.get(slot))
-            checklist.append({"code": slot, "question": q["question"],
-                              "short": q["short"], "hint": q["hint"],
-                              "status": st or "?", "open": miss,
-                              "state": _rollup_label(st)})
+            includes = ["S6", "S6cell"] if slot == "S6" else [slot]
+            states = [_s(rec.get(c)) for c in includes]
+            n_open = sum(1 for g in open_rows if g["slot"] in includes)
+            if n_open:
+                st = "open"
+            elif all(x == "na" for x in states):
+                st = "na"
+            else:
+                st = "filled"
+            checklist.append({"code": slot, "includes": includes,
+                              "question": q["question"], "short": q["short"],
+                              "hint": q["hint"], "status": st, "open": n_open})
 
     notes = ""
     notes_path = os.path.join(S.EXTRACTION or "", key + ".md")
@@ -1046,24 +1078,15 @@ def _card(key, gap, side_by_uv, profile, dvs, wide_cols, open_rows):
             g["target"] for g in open_rows
             if g["slot"] == "S6" and g["status"] in ("missing", "ambiguous")
         ][:40]
-        answer["na_label"] = "Confirm: this study truly has no true/false split"
-        answer["na_hint"] = ("Confirming the absence records an N/A verdict for "
-                             "every unlabelled composite outcome and removes the "
-                             "study from this queue.")
+        answer["na_label"] = "This study has no true/false split"
+        answer["na_hint"] = ("Records \"not applicable\" for every unlabelled outcome and "
+                             "for the pair. The study then stays out of the "
+                             "signal detection pool.")
     elif kind == "roles":
-        # observed condition values for the role map.  The pipeline splits
-        # arms on `condition` (falling back to condition_raw), so the role
-        # map is over those codes.
-        obs = []
-        cm = _load_conditions(key)
-        if cm:
-            obs = cm
-        else:
-            obs = [{"code": t["value"], "arm": "", "role": ""}
-                   for t in (_column_top(profile, "condition") or [])] or \
-                [{"code": t["value"], "arm": "", "role": ""}
-                 for t in (_column_top(profile, "condition_raw") or [])]
-        answer["observed"] = obs[:24]
+        column, values = condition_values(key, wide_cols)
+        answer["column"] = column
+        answer["observed"] = arm_suggestions(key, values, dvs)
+        answer["n_values"] = len(values)
     elif kind == "exclusions":
         flags = [c for c in wide_cols if str(c).startswith("flag_")]
         answer["flags"] = [{"name": c,
@@ -1121,6 +1144,83 @@ def _column_top(profile, name):
     return None
 
 
+_VALUES_CACHE = OrderedDict()      # path -> (mtime, column, [(value, n)])
+_MAX_ARMS = 40
+
+
+def condition_values(key, wide_cols):
+    """``(column, [(value, n rows)])`` over the WHOLE harmonized table.
+
+    The analysis splits arms on ``condition``, falling back to
+    ``condition_raw``, so those are the values that need a role.
+    """
+    column = "condition" if "condition" in wide_cols else (
+        "condition_raw" if "condition_raw" in wide_cols else "")
+    if not column:
+        return "", []
+    path = S.ensure_local(CSVIO.resolve(
+        os.path.join(S.DATASETS or "", key, f"{key} - harmonized.csv")))
+    try:
+        mt = os.path.getmtime(path)
+        hit = _VALUES_CACHE.get(path)
+        if hit is not None and hit[0] == mt:
+            return hit[1], hit[2]
+        import pandas as pd
+        s = pd.read_csv(path, usecols=[column], encoding="utf-8-sig", dtype=str)[column]
+    except (OSError, ValueError):
+        return column, []
+    counts = s.dropna().str.strip()
+    counts = counts[counts != ""].value_counts(sort=False)
+    values = sorted(((str(v), int(n)) for v, n in counts.items()), key=lambda t: t[0].lower())
+    if len(_VALUES_CACHE) >= 24:
+        _VALUES_CACHE.popitem(last=False)
+    _VALUES_CACHE[path] = (mt, column, values)
+    return column, values
+
+
+def arm_suggestions(key, values, dvs):
+    """One row per group value: the recorded role, else the coding's answer.
+
+    ``role`` is what the study's arm file already says; ``suggest`` is only
+    filled when the value is literally a group label of a coded primary
+    contrast.  ``guess`` is what the analysis assumes today without a role map.
+    """
+    import variable_assignments as va
+    def bare(label):
+        """A coded group label without its remarks: "Control group (n = 40)"."""
+        code = va.norm_condition_code(re.sub(r"\([^)]*\)", " ", str(label or "")))
+        return re.sub(r"_(group|condition|arm)$", "", code)
+
+    recorded = {va.norm_condition_code(c["code"]): c for c in _load_conditions(key)}
+    active = any(f.get("control_group_type") == 3 for f in coding_facts(key)[0])
+    coded = {}
+    for dv in dvs:
+        if dv.get("eligible") not in (1, "1", True):
+            continue
+        for label, role in ((dv.get("group1"), "intervention"),
+                            (dv.get("group2"), "active_control" if active else "control")):
+            code = bare(label)
+            if code:
+                coded.setdefault(code, set()).add(role)
+    try:
+        from suite_common import classify_condition
+    except Exception:  # noqa: BLE001
+        classify_condition = None
+    out = []
+    for value, n in values[:_MAX_ARMS]:
+        code = va.norm_condition_code(value)
+        have = recorded.get(code, {})
+        roles = coded.get(bare(value), set())
+        guess = ""
+        if classify_condition is not None and not recorded:
+            guess = classify_condition(value)[0]
+        out.append({"code": value, "n": n, "label": have.get("label", ""),
+                    "role": have.get("role", "").lower(),
+                    "suggest": next(iter(roles)) if len(roles) == 1 else "",
+                    "guess": guess if guess in ("control", "intervention") else ""})
+    return out
+
+
 def _load_conditions(key):
     """``<Key> - conditions.csv`` rows as {code, arm, role} dicts."""
     folder = os.path.join(S.DATASETS or "", key)
@@ -1132,7 +1232,7 @@ def _load_conditions(key):
     try:
         with open(path, encoding="utf-8-sig", newline="") as fh:
             for row in csv.DictReader(fh):
-                code = (row.get("code") or "").strip()
+                code = (row.get("code") or row.get("condition") or "").strip()
                 if not code:
                     continue
                 out.append({"code": code, "arm": (row.get("arm") or "").strip(),
@@ -1144,34 +1244,21 @@ def _load_conditions(key):
 
 
 def _writes_sentence(slot, kind, uv):
+    """What Save does with this answer, in words (shown behind the ⓘ)."""
     if kind == "select":
-        field = SLOT_FIELD.get(slot, "")
-        return (f"writes {field} for this variable into the harmonized sidecar, "
-                f"as a confirmed row in the study's variable_assignments.csv")
+        return "Saving labels this column in the study's harmonized data."
     if kind == "column":
-        if slot == "S1":
-            return ("maps the picked raw column to the uniform name pid (role id) "
-                    "in the study's variable_assignments.csv; the harmonized wide "
-                    "gains the participant key on the next harmonizer run")
-        if slot == "S2":
-            return ("maps the picked raw column to the uniform name condition "
-                    "(role condition) in the study's variable_assignments.csv")
-        return ("maps the picked raw column to a cov_* uniform name (role "
-                "covariate) in the study's variable_assignments.csv")
+        return ("Saving records which column it is. If the harmonized table does not "
+                "carry it yet, the question closes after the study is harmonized again.")
     if kind == "pair":
-        return ("labels the two picked columns' veracity (true / false) as two "
-                "confirmed assignment rows - the pair is what the "
-                "signal-detection pool needs")
+        return "Saving labels the two columns as the true side and the false side."
     if kind == "roles":
-        return ("records the role map as a confirmed decision row keyed on the "
-                "study's condition column (item_scope S3); the conditions.csv "
-                "role map itself is applied by the harmonizer owner")
+        return ("Saving writes the roles into the study's arm file, which the "
+                "analysis reads to split intervention from control.")
     if kind == "exclusions":
-        return ("records the drop rules as confirmed decision rows keyed on each "
-                "flag_* column (item_scope S9); the exclusions.csv rules file "
-                "itself is applied by the harmonizer owner")
+        return ("Saving records your rules as a note for whoever maintains the study's "
+                "harmonizer. The question stays open until the rules are in place.")
     if kind == "rename":
-        return ("renames the uniform variable (a confirmed assignment row) or "
-                "leaves a note in the study's variable_assignments.csv")
-    return ("records the decision as a confirmed row in the study's "
-            "variable_assignments.csv")
+        return ("Saving renames the column, or records your note for whoever maintains "
+                "the study's harmonizer.")
+    return "Saving records your note for whoever maintains the study's harmonizer."

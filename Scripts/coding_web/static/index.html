@@ -563,11 +563,21 @@
     <div class="cv-head">
       <div class="an-title">
         <h1>Harmonization</h1>
-        <p>Label what each study's dataset still misses — one plain question at a time,
-          with the paper, the coding and the raw data beside you. The list is ordered by
-          the coverage pipeline's poolability-weighted missingness score: studies with the
-          <b>fewest open gaps</b> (the most pools already unblocked) come first, studies
-          missing everything last, finished studies at the end.</p>
+        <p>Label what each study's dataset still misses, one question at a time.</p>
+        <details class="cv-info">
+          <summary aria-label="How this tab works">ⓘ</summary>
+          <div>
+            <p><b>Ten essential slots</b> per study: participant ID, group column, intervention vs
+              control, outcome columns, what each measures, true vs false (including the pair used
+              for discernment), when measured, direction, rows to drop, and where each variable
+              came from.</p>
+            <p><b>True/false open</b> means at least one open question about true versus false
+              stories. A study is counted once, however many of its columns are open.</p>
+            <p><b>Colours:</b> amber is open, blue is suggested, green is done, grey does not apply.</p>
+            <p><b>Order:</b> fewest open questions first; finished studies at the end.</p>
+            <p>Nothing is written until you press Save, and a save can be undone.</p>
+          </div>
+        </details>
       </div>
     </div>
     <div class="cv-readiness" id="cv-funnel"></div>
@@ -582,7 +592,6 @@
     </div>
     <div class="cv-assign-host" id="cv-assign-host" hidden></div>
     <div class="cv-tablewrap"><div id="cv-table"></div></div>
-    <p class="an-note" id="cv-note"></p>
   </div>
 </main>
 

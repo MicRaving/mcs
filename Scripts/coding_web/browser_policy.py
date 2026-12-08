@@ -138,6 +138,7 @@ CLASSIFICATION: dict[str, str] = {
     "harmonizer.api_assignments": ALLOW,
     "harmonizer.api_assignments_apply": ALLOW,
     "harmonizer.api_assignments_save": ALLOW,
+    "harmonizer.api_assignments_undo": ALLOW,
     "harmonizer.api_harmonizer": ALLOW,
     "harmonizer.api_harmonizer_decode": ALLOW,
     "harmonizer.api_harmonizer_index": ALLOW,
