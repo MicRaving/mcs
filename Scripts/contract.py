@@ -373,6 +373,28 @@ def is_delayed_posttest(dv):
                             for s in named)
 
 
+_BASELINE_NAME = re.compile(
+    r"^(?:pre|pre[\s_-]?test|pre[\s_-]?intervention|pre[\s_-]?treatment|baseline|t0)"
+    r"(?:[\s_-]*(?:w|wave)?\d+)?(?:\s*\(.*\))?$", re.I)
+
+
+def pretest_only_kind(dv):
+    """What a row means whose every named timepoint reads as "pre".
+
+    ``"baseline"``: a pretest, never an outcome.  ``"step"``: measured before a
+    later step of the study ("pre_verification", "pre_training"), so after the
+    contrasted intervention - a posttest.  ``""``: the row names another
+    measurement too, or none.
+    """
+    named = [str(dv.get(k)).strip() for k in ("timepoint_1", "timepoint_2")
+             if str(dv.get(k) or "").strip().lower()
+             not in ("", "none", "nan", "cross_sectional", "cross-sectional")]
+    if not named or not all(classify_timepoint(s, dv=dv) == "pre" and not says_post(s.lower())
+                            for s in named):
+        return ""
+    return "baseline" if any(_BASELINE_NAME.match(s) for s in named) else "step"
+
+
 def _wave_bucket(dv, label):
     """Resolve a ``wave*`` label for the study that emitted it (posttest_type)."""
     pt = dv.get("posttest_type") if isinstance(dv, dict) else None

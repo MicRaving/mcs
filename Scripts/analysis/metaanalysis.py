@@ -123,6 +123,14 @@ def dv_timing(dv):
     post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
     follow = (c1 == "followup" or c2 == "followup" or CT.says_followup(label)
               or CT.is_delayed_posttest(dv))
+    # An empty second field reads as an assumed posttest, so a pretest-only row
+    # would look like a pre->post contrast.  "pre_verification" is measured after
+    # the intervention (a posttest); a real pretest is never an outcome.
+    kind = CT.pretest_only_kind(dv)
+    if kind == "baseline":
+        return True, False, False, False
+    if kind == "step" and str(dv.get("posttest_type")) in ("1", "4"):
+        pre, post = False, True
     spans = bool(pre and post)
     return bool(pre), bool(post), bool(follow), spans
 

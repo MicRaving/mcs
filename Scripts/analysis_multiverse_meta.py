@@ -159,7 +159,9 @@ def timing(dv):
     only the term "follow-up" itself counts there ("followers" does not).
     """
     pre = post = follow = delayed = False
-    named = []                    # (bucket, text) of the filled timepoint fields
+    kind = CT.pretest_only_kind(dv)
+    if kind == "baseline":
+        return False, False, False
     for slot in ("timepoint_1", "timepoint_2"):
         raw = dv.get(slot)
         text = str(raw).strip().lower() if raw is not None else ""
@@ -167,16 +169,13 @@ def timing(dv):
         if text in ("", "none", "nan", "cross_sectional", "cross-sectional"):
             continue
         bucket = SC.classify_timepoint(raw, dv=dv)
-        named.append((bucket, text))
         post = post or bucket == "post" or CT.says_post(text)
         follow = follow or bucket == "followup"
         # a coded change starts at an earlier measurement
         pre = pre or bucket in ("pre", "change") or CT.says_pre(text)
         delayed = delayed or (bucket == "other" and bool(DELAY_RE.search(text)))
-    # A row that names only the pretest is a baseline, whatever its posttest_type
-    # says: it is never an outcome.
-    if named and all(b == "pre" and not CT.says_post(t) for b, t in named):
-        return False, False, False
+    if kind == "step":            # "pre_verification": before a later step, not a pretest
+        pre = False
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
     follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))

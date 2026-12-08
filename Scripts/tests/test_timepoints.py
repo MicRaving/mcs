@@ -70,6 +70,10 @@ def question(dv):
     ("pre", None, 1, "", NONE),
     ("baseline", None, 4, "", NONE),
     ("pre", "pretest", 1, "", NONE),
+    ("baseline_W1", None, 1, "", NONE),
+    # measured before a later step, after the contrasted intervention
+    ("pre_verification", None, 1, "", POST),
+    ("pre_training", None, 1, "", POST),
     # nothing to assign
     ("baseline_W1", None, 2, "", NONE),
     ("change_T2_minus_T1", None, 2, "", NONE),
@@ -93,6 +97,11 @@ def test_the_workbook_router_agrees_about_followers():
     assert MA.dv_bucket(dv) == "posttest"
     dv["comparison_label"] = "effect at follow up"
     assert MA.dv_bucket(dv) == "followup"
+
+
+def test_the_workbook_router_reads_before_a_later_step_as_a_posttest():
+    assert MA.dv_bucket({"timepoint_1": "pre_verification", "posttest_type": 1}) == "posttest"
+    assert MA.dv_bucket({"timepoint_1": "pre", "posttest_type": 1}) == "pre"
 
 
 def test_the_workbook_router_follows_the_delayed_coding():
