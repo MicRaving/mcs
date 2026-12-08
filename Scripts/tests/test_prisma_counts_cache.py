@@ -63,7 +63,7 @@ def project(tmp_path, monkeypatch):
     refresh_keys()
     calls = []
 
-    def fake_flow(master=None):
+    def fake_flow(master=None, root=None):
         calls.append(1)
         return json.loads(json.dumps(FLOW))       # the counter's own fresh dict
 

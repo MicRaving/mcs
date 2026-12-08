@@ -24,7 +24,8 @@ def prisma_png(counts, path):
     """Draw the PRISMA 2020 flow diagram (two-column layout, black and white).
 
     Left track: database/register searches.  Right track: records identified via
-    other sources go straight to full-text screening.  Full-text exclusion
+    other sources, with their own duplicate and title/abstract exclusions when
+    there are any.  Full-text exclusion
     reasons are the named review criteria (criteria with n = 0 are omitted).
     The flow's excluded branch ("reports not included", PRISMA convention) is
     the coded-but-excluded-at-full-text box: coded papers carrying a
@@ -146,12 +147,23 @@ def prisma_png(counts, path):
     oft_i = panel_lines(opw, group_items(oth))
     # PRISMA 2020: duplicate RECORDS removed before screening (the count is
     # canonical, across both tracks).
+    # duplicates and title/abstract exclusions are shown per track, so each
+    # column's boxes add up
     dup_i = panel_lines(pw, [("Duplicate records removed",
-                              counts.get("duplicates", 0))])
+                              db.get("records", 0) - db.get("identified", 0))])
+    odup_i = panel_lines(opw, [("Duplicate records removed",
+                                oth.get("records", 0) - oth.get("identified", 0))])
+    oar_i = panel_lines(opw, list((oth.get("abstract_reasons") or {}).items()))
+    other_screened = bool(oth.get("abstract_excluded"))
+
+    src_lines = []
+    for k, v in (oth.get("sources") or {}).items():
+        src_lines += wrap(f"{k} (n = {v:,})", f_small, ow - 24)
+    src_h = 16 + (f_box.size + 6) + len(src_lines) * (f_small.size + 6)
 
     y_id = 118
-    y_scr = 286
-    y_assess = y_scr + max(bh, panel_h(ar_i)) + 36
+    y_scr = max(286, y_id + src_h + 30)
+    y_assess = y_scr + max(bh, panel_h(ar_i), panel_h(oar_i) if other_screened else 0) + 36
     y_inc = y_assess + max(bh, panel_h(ft_i), panel_h(oft_i)) + 36
 
     # ---- left track ----
@@ -166,14 +178,10 @@ def prisma_png(counts, path):
     arrow(lx + bw, y_id + bh // 2, px, y_id + bh // 2)
     draw_panel(px, y_scr, pw, "Records excluded", ar_i)
     arrow(lx + bw, y_scr + bh // 2, px, y_scr + bh // 2)
-    draw_panel(px, y_assess, pw, "Records excluded", ft_i)
+    draw_panel(px, y_assess, pw, "Reports excluded", ft_i)
     arrow(lx + bw, y_assess + bh // 2, px, y_assess + bh // 2)
 
-    # ---- right track (sources straight to full text) ----
-    src_lines = []
-    for k, v in (oth.get("sources") or {}).items():
-        src_lines += wrap(f"{k} (n = {v:,})", f_small, ow - 24)
-    src_h = 16 + (f_box.size + 6) + len(src_lines) * (f_small.size + 6)
+    # ---- right track ----
     d.rectangle([ox, y_id, ox + ow, y_id + src_h], outline="black", width=2, fill="white")
     cy = y_id + 10
     head = "Records identified from"
@@ -184,9 +192,19 @@ def prisma_png(counts, path):
         tw = d.textlength(ln, font=f_small)
         d.text((ox + (ow - tw) / 2, cy), ln, font=f_small, fill="black")
         cy += f_small.size + 6
-    arrow(ocx, y_id + src_h, ocx, y_assess)
+    if odup_i:
+        draw_panel(opx, y_id, opw, "Records removed before screening", odup_i)
+        arrow(ox + ow, y_id + 40, opx, y_id + 40)
+    if other_screened:
+        arrow(ocx, y_id + src_h, ocx, y_scr)
+        box(ox, y_scr, ow, bh, f"Records screened\n(n = {oth.get('identified', 0):,})")
+        draw_panel(opx, y_scr, opw, "Records excluded", oar_i)
+        arrow(ox + ow, y_scr + bh // 2, opx, y_scr + bh // 2)
+        arrow(ocx, y_scr + bh, ocx, y_assess)
+    else:
+        arrow(ocx, y_id + src_h, ocx, y_assess)
     box(ox, y_assess, ow, bh, f"Reports assessed for eligibility\n(n = {oth.get('assessed', 0):,})")
-    draw_panel(opx, y_assess, opw, "Records excluded", oft_i)
+    draw_panel(opx, y_assess, opw, "Reports excluded", oft_i)
     arrow(ox + ow, y_assess + bh // 2, opx, y_assess + bh // 2)
 
     # ---- included (receives both tracks) ----
@@ -213,9 +231,14 @@ def prisma_png(counts, path):
                        f"(n = {coded_excl:,})"]
         body_txt = " · ".join(f"{k} (n = {v:,})" for k, v in excl_items)
         body_lines = wrap(body_txt, f_small, pw - 30) if body_txt else []
-        foot_lines = wrap("(a paper can fail several criteria; "
-                          "the breakdown counts papers per criterion)",
-                          f_small, pw - 30)
+        foot = ("(a paper can fail several criteria; "
+                "the breakdown counts papers per criterion)")
+        overlap = int((counts.get("coded_excluded_detail") or {})
+                      .get("in_master_excluded_reports", 0) or 0)
+        if overlap:
+            foot += (f" {overlap:,} of these papers are among the reports excluded "
+                     "above.")
+        foot_lines = wrap(foot, f_small, pw - 30)
         h_exc = (14 + len(title_lines) * (f_box.size + 6)
                  + (len(body_lines) + len(foot_lines)) * (f_small.size + 6) + 12)
         d.rectangle([px, y_inc, px + pw, y_inc + h_exc],

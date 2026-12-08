@@ -218,7 +218,7 @@ def report_stages(df: pd.DataFrame, roots=None) -> dict:
 # --------------------------------------------------------------------------- #
 # extraction reconciliation
 # --------------------------------------------------------------------------- #
-def coded_papers() -> dict:
+def coded_papers(extraction: str | None = None) -> dict:
     """One record per coded paper in Extraction/ (collapsing Exp suffixes).
 
     Each entry carries the paper's title/DOI (for master matching) and
@@ -229,7 +229,7 @@ def coded_papers() -> dict:
     inclusion criterion, or the route recorded none).
     """
     papers = {}
-    for path in sorted(glob.glob(os.path.join(EXTRACTION, "*.json"))):
+    for path in sorted(glob.glob(os.path.join(extraction or EXTRACTION, "*.json"))):
         key = os.path.splitext(os.path.basename(path))[0]
         try:
             with open(path, encoding="utf-8") as fh:
@@ -278,7 +278,7 @@ CODED_EXCLUSION_SHORT = {
 }
 
 
-def agreed_fulltext_exclusions() -> dict:
+def agreed_fulltext_exclusions(path: str | None = None) -> dict:
     """{study_key: criterion} from ``Screening/fulltext_agreed.json``.
 
     That file is the screening layer's canonical record of the full-text
@@ -289,10 +289,11 @@ def agreed_fulltext_exclusions() -> dict:
     an error.  The criterion is the entry's majority criterion code (C1..C4,
     or one of the screening tab's own codes such as ``duplicate``).
     """
-    if not os.path.isfile(AGREED_FULLTEXT):
+    path = path or AGREED_FULLTEXT
+    if not os.path.isfile(path):
         return {}
     try:
-        with open(AGREED_FULLTEXT, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError):
         return {}
@@ -307,7 +308,8 @@ def agreed_fulltext_exclusions() -> dict:
     return out
 
 
-def coded_fulltext_excluded(papers: dict | None = None) -> dict:
+def coded_fulltext_excluded(papers: dict | None = None,
+                            agreed_path: str | None = None) -> dict:
     """Coded papers carrying a full-text exclusion - ONE helper for the box.
 
     The figure behind the PRISMA box "Coded but excluded at full text" is the
@@ -331,7 +333,7 @@ def coded_fulltext_excluded(papers: dict | None = None) -> dict:
     per-source counts for the reconciliation note.
     """
     papers = coded_papers() if papers is None else papers
-    agreed = agreed_fulltext_exclusions()
+    agreed = agreed_fulltext_exclusions(agreed_path)
     by_key: dict[str, set] = {}
     from_field = set()
     from_agreed = set()
@@ -369,7 +371,7 @@ def coded_fulltext_excluded(papers: dict | None = None) -> dict:
         "papers_with_several_criteria": multi,
         "from_extraction_field": len(from_field),
         "from_agreed_file": len(from_agreed),
-        "agreed_file_present": os.path.isfile(AGREED_FULLTEXT),
+        "agreed_file_present": os.path.isfile(agreed_path or AGREED_FULLTEXT),
         "agreed_keys_uncoded": len(set(agreed) - set(papers)),
     }
 
@@ -430,9 +432,10 @@ def _match_master(df: pd.DataFrame, idx: dict, doi: str, title: str):
 # --------------------------------------------------------------------------- #
 # the flow
 # --------------------------------------------------------------------------- #
-def prisma_flow(df: pd.DataFrame | None = None) -> dict:
+def prisma_flow(df: pd.DataFrame | None = None, root: str | None = None) -> dict:
+    """The flow of one project; ``root`` defaults to the folder the code sits in."""
     if df is None:
-        df = load_master()
+        df = load_master(os.path.join(root, "master_dataset.xlsx")) if root else load_master()
 
     roots = report_ids(df)
     stages = report_stages(df, roots)
@@ -464,7 +467,7 @@ def prisma_flow(df: pd.DataFrame | None = None) -> dict:
     included_rows = int((df["Effective_Verdict"].str.strip() == "Include").sum())
 
     # reconciliation against the coded corpus
-    papers = coded_papers()
+    papers = coded_papers(os.path.join(root, "Extraction") if root else None)
     match_idx = _build_match_index(df)
     coded_reached_roots = set()
     paper_roots: dict = {}
@@ -491,7 +494,8 @@ def prisma_flow(df: pd.DataFrame | None = None) -> dict:
     # criterion field and the agreed screening file when present).  The
     # master workbook's excluded reports are counted above and are kept here
     # only as the reconciliation figures.
-    coded_ft = coded_fulltext_excluded(papers)
+    coded_ft = coded_fulltext_excluded(
+        papers, os.path.join(root, "Screening", "fulltext_agreed.json") if root else None)
     ft_keys = coded_ft["keys"]
     coded_ft_in_excluded_reports = sum(
         1 for k in ft_keys

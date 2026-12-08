@@ -175,8 +175,9 @@ def test_the_persistence_report_pools_only_follow_up_rows(project):
     rows = _spec_rows("persistence_all", shift=-0.2)
     want = SC.dl_random([r["effect"] for r in rows], [r["var"] for r in rows])["est"]
     table = _table(_context(spec="persistence_all"), "Pooled Effect")
-    assert table["rows"][0]["Estimate"] == f"{want:.2f}"
-    assert table["rows"][0]["k"] == len(rows)
+    by_model = {r["Model"]: r for r in table["rows"]}
+    assert by_model["DerSimonian-Laird"]["Estimate"] == f"{want:.2f}"
+    assert by_model["DerSimonian-Laird"]["k"] == len(rows)
 
 
 def test_the_sdt_table_of_the_open_project_is_read(project):
@@ -187,3 +188,65 @@ def test_the_sdt_table_of_the_open_project_is_read(project):
     assert len(RA._apa_rows("sdt", "post_all", "on", include_fully_within=False)) == len(
         _spec_rows("post_all"))
 
+
+
+def test_pooled_rows_name_the_estimators_and_carry_their_numbers(project):
+    rows = _spec_rows("post_all")
+    y, v = [r["effect"] for r in rows], [r["var"] for r in rows]
+    dep = SC.pool_dependence(y, v, [r["cluster_id"] for r in rows],
+                             [r["study_key"] for r in rows])
+    ctx = _context()
+    table = _table(ctx, "Pooled Effect")
+    names = [r["Model"] for r in table["rows"]]
+    assert names[0] == "Multilevel (REML)"
+    assert names[1] == f"RVE, correlated effects, CR2 (df = {dep['rve_df']:.1f})"
+    assert table["rows"][0]["Estimate"] == f"{dep['three_est']:.2f}"
+    assert table["rows"][0]["SE"] == f"{dep['three_se']:.3f}"
+    assert "experiment \u00d7 control-arm units (G = 6)" in table["note"]
+    synthesis = " ".join(_section(ctx, "Synthesis of effects")["paragraphs"])
+    q = SC.dl_random(y, v)["q"]
+    assert f"Q({len(rows) - 1}) = {q:.2f}" in synthesis
+    assert "k = 11 contrasts from 6 experiments in 4 studies" in synthesis
+
+
+def test_the_clustering_text_follows_the_robust_estimator():
+    dep = {"rve_n_clusters": 4, "n_studies": 4}
+    assert RA._cluster_text("meta", dep) == "studies (G = 4)"
+    dep["rve_n_clusters"] = 6
+    assert "control-arm" in RA._cluster_text("meta", dep)
+
+
+def test_p_values_and_bounded_statistics():
+    assert RA._p_text(0.0004) == "p < .001"
+    assert RA._p_text(0.012) == "p = .012"
+    assert RA._ap_bounded(0.6954, 3) == ".695"
+    assert RA._ap_bounded(-0.25) == "\u2212.25"
+    assert RA._ap_num(-0.001) == "0.00"
+
+
+def test_the_publication_bias_text_states_every_p_with_its_operator(project):
+    _store(project, _bias_row(*_live_dl()))
+    ctx = _context(analyses=["pooled_freq", "bias"])
+    sec = [s for s in ctx["results"] if s["heading"] == "Publication bias"][0]
+    text = sec["paragraphs"][0]
+    assert "t(9) = 3.00, p = .012" in text
+    assert "k\u2080 = 2 effects above the pooled estimate" in text
+    assert "90.0% had p < .025" in text
+
+
+def test_methods_only_describe_what_is_reported(project):
+    headings = [s["heading"] for s in _context(analyses=["pooled_freq"])["methods"]]
+    assert "Publication bias" not in headings
+    assert "Inter-rater reliability" not in headings
+    assert "Variance components" not in headings
+    refs = " ".join(_context(analyses=["pooled_freq"])["references"])
+    assert "Tipton, E. (2015)" in refs and "Egger" not in refs
+
+
+def test_the_chosen_priors_reach_the_bayesian_estimate(project):
+    wide = _context(analyses=["pooled_bayes"], priors={"mu_sd": 10, "tau_sd": 0.5})
+    tight = _context(analyses=["pooled_bayes"], priors={"mu_sd": 1.0, "tau_sd": 0.5})
+    est = [_table(c, "Bayesian Random")["rows"][0]["Estimate"] for c in (wide, tight)]
+    note = _table(tight, "Bayesian Random")["note"]
+    assert "N(0, 1\u00b2)" in note, note
+    assert len(est) == 2

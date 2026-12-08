@@ -9,9 +9,10 @@ import json
 import math
 import os
 import re
-from agreement_lib import _LABEL_MAX_LEVELS, _agreement_index, _field_case_map, gwet_ac
-from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_domain, _apa_metric, _apa_spec, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
-from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance
+import statistics
+from agreement_lib import _agreement_index, reliability_rows
+from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_metric, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
+from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance, _chi2_sf, dl_random as _dl_full
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
 
@@ -60,7 +61,10 @@ def _ap_num(v, d=2):
         return "–"
     if not math.isfinite(f):
         return "–"
-    return f"{f:.{d}f}"
+    text = f"{f:.{d}f}"
+    if text.startswith("-"):
+        text = text[1:] if float(text) == 0 else "\u2212" + text[1:]
+    return text
 
 def _ap_p(v):
     try:
@@ -83,7 +87,7 @@ _APA_PRISMA_CACHE = {"mtime": None, "data": None}
 # code (the master's mtime alone cannot see a code change).  Reloading the
 # code still needs an app restart; this only guarantees the fresh code
 # re-counts instead of returning the stale shape.
-_PRISMA_COUNTS_VERSION = 3
+_PRISMA_COUNTS_VERSION = 4
 
 # The counts are a pure function of the master workbook, the full-text agreed
 # file and the coded corpus, and they cost ~100 s + a 340 MB pandas peak on the
@@ -129,24 +133,13 @@ def _file_stamp(path):
 
 
 def _prisma_inputs():
-    """The files the PRISMA count is derived from.
-
-    The canonical counter (``prisma_report``) resolves its paths at import
-    time, and the track split reads ``S.ROOT``'s master explicitly; both are
-    inputs, so both are stamped.  Mirrors make them different files.
-    """
-    report_master = getattr(_PR_REPORT, "MASTER", None) if "_PR_REPORT" in globals() else None
-    report_agreed = (getattr(_PR_REPORT, "AGREED_FULLTEXT", None)
-                     if "_PR_REPORT" in globals() else None)
-    report_extraction = (getattr(_PR_REPORT, "EXTRACTION", None)
-                         if "_PR_REPORT" in globals() else None)
+    """The files the PRISMA count is derived from: those of the OPEN project."""
     return {
         "root": S.ROOT,
-        "masters": [report_master, os.path.join(S.ROOT, "master_dataset.xlsx")],
-        "agreed": [report_agreed,
-                   os.path.join(S.SCREENING or os.path.join(S.ROOT, "Screening"),
+        "masters": [os.path.join(S.ROOT, "master_dataset.xlsx")],
+        "agreed": [os.path.join(S.SCREENING or os.path.join(S.ROOT, "Screening"),
                                 "fulltext_agreed.json")],
-        "extraction": [report_extraction, S.EXTRACTION],
+        "extraction": [S.EXTRACTION],
     }
 
 
@@ -310,7 +303,7 @@ def _prisma_counts():
         except Exception:  # noqa: BLE001 - fall back to the counter's own path
             master_df = None
     try:
-        flow = _PRISMA.flow(master_df) if master_df is not None else _PRISMA.flow()
+        flow = _PRISMA.flow(master_df, root=S.ROOT)
     except Exception:
         return None
     if not flow:
@@ -469,6 +462,10 @@ def _prisma_counts():
             "identified": other["identified"],
             "sources": dict(other["sources"].most_common())
                        if other["records"] else {},
+            "abstract_excluded": other["abstract_excluded"],
+            "abstract_reasons": {_APA_CRIT[c]: other["abstract_reasons"].get(_APA_CRIT[c], 0)
+                                 for c in ("C1", "C2", "C3", "C4")
+                                 if other["abstract_reasons"].get(_APA_CRIT[c])},
             "sought": max(0, other["identified"] - other["abstract_excluded"]),
             "assessed": other["include"] + other["exclude"],
             "excluded_groups": other_groups, "excluded_total": other_excl,
@@ -518,17 +515,14 @@ def _prisma_figure():
     except Exception:
         return None
 
-def _excl_types_txt(counts, top=8):
-    """The actual full-text exclusion reasons (canonical, most frequent first)."""
+def _excl_types_txt(counts):
+    """Every full-text exclusion reason (canonical, most frequent first)."""
     r = counts.get("fulltext_reasons") or {}
     if not r:
         return "the named review criteria"
-    items = list(r.items())[:top]
-    txt = "; ".join(f"{k} (n = {v:,})" for k, v in items)
-    extra = len(r) - len(items)
-    if extra > 0:
-        txt += f"; {extra} further reason(s)"
-    return txt
+    # a report that failed several criteria carries them ";"-joined: keep those
+    # apart from the list separator
+    return "; ".join(f"{k.replace('; ', ' and ')}: {v:,}" for k, v in r.items())
 
 
 def _coded_excl_txt(counts):
@@ -571,7 +565,7 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
                        "note": f"Analysed N was reported for {len(ns):,} of {len(records):,} experiments."})
     if "age" in keys:
         c = dist("Age_Group")
-        tables.append({"title": "Age group",
+        tables.append({"title": "Age Group",
                        "columns": ["Age group", "Experiments"],
                        "rows": [{"Age group": k, "Experiments": v} for k, v in c.most_common()]})
     if "setting" in keys:
@@ -586,7 +580,7 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
                        "rows": [{"Design": k, "Experiments": v} for k, v in c.most_common()]})
     if "control" in keys:
         c = dist("control_group_type")
-        tables.append({"title": "Control group type",
+        tables.append({"title": "Control Group Type",
                        "columns": ["Control type", "Experiments"],
                        "rows": [{"Control type": k, "Experiments": v} for k, v in c.most_common()]})
     if "intervention" in keys:
@@ -595,13 +589,13 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
             for v in set(_values(r.get("Intervention_Type"))):
                 if v not in (None, ""):
                     c[_human_mod_label(v)] += 1
-        tables.append({"title": "Intervention type (multi-label membership)",
+        tables.append({"title": "Intervention Type",
                        "columns": ["Intervention type", "Experiments"],
                        "rows": [{"Intervention type": k, "Experiments": v}
                                 for k, v in c.most_common()]})
     if "domains" in keys:
         # the contrasts that are pooled, not every coded outcome of their studies
-        c = collections.Counter(_apa_domain(r.get("dv_domain")) or "Not coded"
+        c = collections.Counter(_level_label("dv_domain", r.get("dv_domain") or "") or "Not coded"
                                 for r in pooled_rows)
         tables.append({"title": "Outcome Domains of the Pooled Contrasts",
                        "columns": ["Outcome domain", "Contrasts"],
@@ -616,15 +610,16 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
                 pass
         if ys:
             ys.sort()
-            med = ys[len(ys) // 2]
-            tables.append({"title": "Publication year",
+            med = statistics.median(ys)
+            med = int(med) if med == int(med) else med
+            tables.append({"title": "Publication Year",
                            "columns": ["Statistic", "Value"],
                            "rows": [{"Statistic": "Median", "Value": med},
                                     {"Statistic": "Range", "Value": f"{ys[0]}–{ys[-1]}"},
-                                    {"Statistic": "k (with year)", "Value": len(ys)}]})
+                                    {"Statistic": "Experiments with a year", "Value": len(ys)}]})
     if "wereid" in keys:
         c = dist("WEIRD_Western")
-        tables.append({"title": "Western sample",
+        tables.append({"title": "Western Samples",
                        "columns": ["WEIRD (Western)", "Experiments"],
                        "rows": [{"WEIRD (Western)": k, "Experiments": v} for k, v in c.most_common()]})
     return tables
@@ -721,6 +716,7 @@ def _apa_freq_models(rows, layer):
         "dl": dl,
         "dep": dep,
         "two": {"est": (two["est"] if two else math.nan),
+                "se": (two["se"] if two else math.nan),
                 "lo": (two["lo"] if two else math.nan),
                 "hi": (two["hi"] if two else math.nan)},
         "cluster": {"est": clus_est, "se": clus_se,
@@ -769,7 +765,8 @@ def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
             out_rows.append({"Term": term, "k": k_by_term.get(term),
                              "Post. mean": _ap_num(t["estimate"]),
                              "95% CrI": _ap_ci(t["lo"], t["hi"]),
-                             "BF₁₀": t["bf10"], "p": _ap_p(t["p"])})
+                             "BF₁₀": _bf_text(t["bf10"]),
+                             "P(β > 0)": _ap_bounded(t.get("prob_gt0"), 3)})
     else:
         fit = fit_re
         if not fit:
@@ -807,26 +804,26 @@ def _model_note(fit):
     first-value substitution for multi-valued cells, and the explicit "Other"
     bucket for rare levels.
     """
-    note = (f"Between-study τ² = {_ap_num(fit.get('tau_between'), 3)}; "
+    note = (f"k = contrasts at that level (intercept: reference level). Method-of-moments "
+            f"between-study τ² before the moderator = {_ap_num(fit.get('tau_between'), 3)}, "
             f"within-study τ² = {_ap_num(fit.get('tau_within'), 3)}")
     if fit.get("r2_tau") is not None:
-        note += f"; R² among τ = {_ap_num(fit['r2_tau'], 2)}"
+        note += (f"; R² (proportional reduction of the between-study variance) = "
+                 f"{_ap_bounded(max(0.0, fit['r2_tau']), 2)}")
     if fit.get("centered_at") is not None:
         note += (f"; the continuous moderator was mean-centered "
                  f"(center = {_ap_num(fit['centered_at'], 3)})")
     ref = fit.get("reference_level") or fit.get("reference_levels")
     if ref:
         if isinstance(ref, dict):
-            ref = ", ".join(f"{k} = {v}" for k, v in ref.items())
-            note += f"; reference level = most common ({ref})"
-        else:
-            note += f"; reference level = most common ({ref})"
+            ref = ", ".join(f"{k}: {v}" for k, v in ref.items())
+        note += f"; reference level (most common): {ref}"
     for sub in (fit.get("substitutions") or []):
-        note += (f"; {sub.get('n_studies', 0)} study(ies) with a multi-valued cell "
-                 "were assigned their first value")
+        note += (f"; {sub.get('n_studies', 0)} studies with several codes were assigned "
+                 "their first code")
     ob = fit.get("other_bucket") or fit.get("other_buckets")
     if ob:
-        note += "; rare levels are pooled into an explicit Other bucket"
+        note += "; rare levels are pooled into an explicit Other category"
     return note + "."
 
 def _apa_moderator_rows(moderator, kind, rows):
@@ -894,7 +891,7 @@ def _apa_moderator(moderator, label, kind, rows, model, priors):
         fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
         if not fit:
             return None, data
-        fit["title"] = f"Two-level meta-regression: {label}"
+        fit["title"] = f"Meta-Regression on {label}"
         fit["centered_at"] = mu
         if multi_studies:
             fit["substitutions"] = [{
@@ -929,7 +926,7 @@ def _apa_moderator(moderator, label, kind, rows, model, priors):
     fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
     if not fit:
         return None, data
-    fit["title"] = f"Two-level meta-regression: {label}"
+    fit["title"] = f"Meta-Regression on {label}"
     fit["reference_level"] = _level_label(moderator, ref)
     if multi_studies:
         fit["substitutions"] = [{
@@ -939,7 +936,7 @@ def _apa_moderator(moderator, label, kind, rows, model, priors):
         fit["other_bucket"] = f"Other ({len(rest)} levels)"
     return fit, data
 
-def _apa_combined_moderators(names, interactions, rows, model, priors):
+def _apa_combined_moderators(names, interactions, rows, model, priors, kind_of=None):
     """One combined model with all selected moderators and their interactions.
 
     Values are resolved as in the single-moderator models (contrast-level fields
@@ -948,7 +945,7 @@ def _apa_combined_moderators(names, interactions, rows, model, priors):
     merged = {}
     multi_studies = set()
     for n in names:
-        kept, multi = _apa_moderator_rows(n, "categorical", rows)
+        kept, multi = _apa_moderator_rows(n, (kind_of or {}).get(n, "categorical"), rows)
         multi_studies |= multi
         values = {r["contrast_key"]: r[n] for r in kept}
         for key, value in values.items():
@@ -965,6 +962,12 @@ def _apa_combined_moderators(names, interactions, rows, model, priors):
     for n in names:
         counts = collections.Counter(vv[n] for _, vv in data)
         if len(counts) < 2:
+            continue
+        if (kind_of or {}).get(n) == "continuous":
+            xs = [float(vv[n]) for _, vv in data]
+            mean = sum(xs) / len(xs)
+            term = f"{labels.get(n, n)} (centered)"
+            base_cols.append((n, term, [x - mean for x in xs]))
             continue
         ranked = [lv for lv, _ in counts.most_common()]
         ref_of[n] = ranked[0]                  # reference = most common
@@ -987,7 +990,8 @@ def _apa_combined_moderators(names, interactions, rows, model, priors):
         return None
     terms = ["Intercept"] + [t for _, t, _ in base_cols]
     cols = [[1.0] * len(data)] + [vec for _, _, vec in base_cols]
-    k_by_term = {t: int(sum(vec)) for _, t, vec in base_cols}
+    k_by_term = {t: (len(data) if (kind_of or {}).get(n) == "continuous" else int(sum(vec)))
+                 for n, t, vec in base_cols}
     k_by_term["Intercept"] = (sum(1 for _, vv in data
                                   if all(vv[n] == ref_of[n] for n in ref_of))
                               if ref_of else len(data))
@@ -1016,7 +1020,7 @@ def _apa_combined_moderators(names, interactions, rows, model, priors):
     fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
     if not fit:
         return None
-    fit["title"] = "Combined moderator model (all selected moderators)"
+    fit["title"] = "Combined Meta-Regression on All Selected Moderators"
     fit["dropped_terms"] = dropped
     fit["n_terms"] = len(terms)
     fit["reference_levels"] = {n: _level_label(n, ref_of[n]) for n in ref_of}
@@ -1035,6 +1039,7 @@ def _apa_moderator_descriptives(names, studies):
     tables = []
     for n in names:
         c = collections.Counter()
+        # one study counts once under each code it carries
         for key, m in mods.items():
             if key not in studies:
                 continue
@@ -1044,12 +1049,13 @@ def _apa_moderator_descriptives(names, studies):
         if not c:
             continue
         lab = labels.get(n, n)
-        tables.append({"title": f"Moderator distribution: {lab}",
+        tables.append({"title": f"Studies by {lab}",
                        "columns": [lab, "Studies"],
                        "rows": [{lab: k, "Studies": v} for k, v in c.most_common()]})
     return tables
 
 def _apa_reliability():
+    """Gwet's AC per coding label, from the Agreement tab's own implementation."""
     try:
         data = _agreement_index()
     except Exception:
@@ -1065,27 +1071,12 @@ def _apa_reliability():
             note += (" Not available offline: " + ", ".join(os.path.basename(p) for p in missing[:5])
                      + (f" and {len(missing) - 5} more" if len(missing) > 5 else "") + ".")
         return {"available": False, "note": note, "not_available_offline": missing}
-    per, wsum, acc = [], 0.0, 0.0
-    for f in data["fields"]:
-        cmap = _field_case_map(data["raters"], f["name"])
-        case_ratings, observed = [], set()
-        for key, cases in cmap.items():
-            for case, vals in cases.items():
-                observed.update(vals.values())
-                case_ratings.append(list(vals.values()))
-        n_multi = sum(1 for v in case_ratings if len(v) >= 2)
-        if not n_multi:
-            continue
-        cats = sorted(observed) if f["multi"] else list(f["levels"]) + sorted(
-            v for v in observed if v not in f["levels"])
-        res = gwet_ac(case_ratings, cats) if 2 <= len(cats) < _LABEL_MAX_LEVELS else None
-        if res and res["coeff"] is not None:
-            per.append({"Field": f["label"], "AC1": res["coeff"], "k (items)": res["n2"]})
-            acc += res["coeff"] * res["n2"]
-            wsum += res["n2"]
-    overall = (acc / wsum) if wsum else None
-    return {"available": bool(per), "overall_ac1": overall,
-            "n_fields": len(per), "n_items": wsum, "rows": per,
+    scored, overall, _summary = reliability_rows(data)
+    per = [{"label": r["label"], "ac1": r["ac1"], "ac2": r["ac2"], "items": r["n_multi"]}
+           for r in scored if r["ac1"] is not None]
+    return {"available": bool(per), "overall_ac1": overall["ac1"], "n_fields": len(per),
+            "rows": sorted(per, key=lambda r: -r["ac1"]),
+            "raters": data.get("rater_summary") or [],
             "not_available_offline": missing}
 
 def _stored_tables_match(layer, spec, exclusions, rows):
@@ -1107,6 +1098,144 @@ def _stored_tables_match(layer, spec, exclusions, rows):
     return (k == len(rows) and abs(live["est"] - est) < 1e-6), k
 
 
+def _p_text(v):
+    """``p < .001`` / ``p = .012`` (``p`` alone is italicised by the writer)."""
+    p = _ap_p(v)
+    if p == "–":
+        return "p = –"
+    return f"p {p}" if p.startswith("<") else f"p = {p}"
+
+
+def _ap_bounded(v, d=2):
+    """A statistic that cannot exceed 1 in absolute value: no leading zero."""
+    text = _ap_num(v, d)
+    return text.replace("0.", ".", 1) if text.lstrip("−").startswith("0.") else text
+
+
+def _n(v):
+    """An integer count with thousands separators."""
+    try:
+        return f"{int(float(v)):,}"
+    except (TypeError, ValueError):
+        return "–"
+
+
+def _z_p(est, se):
+    try:
+        return math.erfc(abs(float(est) / float(se)) / math.sqrt(2.0))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return math.nan
+
+
+def _cluster_text(layer, dep):
+    """What the robust variance estimator clusters on, read from its own result."""
+    g, studies = dep.get("rve_n_clusters"), dep.get("n_studies")
+    if g and studies and int(g) == int(studies):
+        return f"studies (G = {_n(g)})"
+    unit = ("study × dataset units" if layer == "sdt"
+            else "experiment × control-arm units")
+    return f"{unit} (G = {_n(g)})"
+
+
+# what each base specification measures, and what it never mixes in
+_SPEC_TIMING = {
+    "post": "Only effects measured at the immediate posttest were pooled. Follow-up "
+            "measurements are a separate question and are not pooled with them.",
+    "persistence": "Only follow-up (delayed) measurements were pooled, as the question of "
+                   "persistence. They are not pooled with the immediate posttest.",
+    "did": "Effects are pretest-corrected differences in differences: the pre-to-post change "
+           "of the intervention arm minus that of the control arm, divided by the pooled "
+           "pretest standard deviation (Morris, 2008). The sampling variance assumes a "
+           "pre–post correlation of r = .5. Where only a reported pre-to-post contrast "
+           "was available, it was used. Values with |d| > 3 were excluded as implausible.",
+}
+_SPEC_MIXED = ("This specification combines two measurement types (the preferred one where a "
+               "contrast has it, the immediate posttest otherwise). It is a sensitivity "
+               "analysis and does not answer the immediate, persistence or pretest-corrected "
+               "question on its own.")
+
+
+def _timing_text(spec):
+    base = spec.rsplit("_", 1)[0]
+    text = _SPEC_TIMING.get(base, _SPEC_MIXED)
+    if spec.endswith("_cred"):
+        text += (" The outcomes were restricted to credibility judgements, with sharing "
+                 "intentions used where a study reports no credibility outcome.")
+    return text
+
+
+_REFERENCES = {
+    "assink": "Assink, M., & Wibbelink, C. J. M. (2016). Fitting three-level meta-analytic "
+              "models in R: A step-by-step tutorial. The Quantitative Methods for Psychology, "
+              "12(3), 154–174. https://doi.org/10.20982/tqmp.12.3.p154",
+    "cheung": "Cheung, M. W.-L. (2014). Modeling dependent effect sizes with three-level "
+              "meta-analyses: A structural equation modeling approach. Psychological Methods, "
+              "19(2), 211–229. https://doi.org/10.1037/a0032968",
+    "dl": "DerSimonian, R., & Laird, N. (1986). Meta-analysis in clinical trials. Controlled "
+          "Clinical Trials, 7(3), 177–188. https://doi.org/10.1016/0197-2456(86)90046-2",
+    "duval": "Duval, S., & Tweedie, R. (2000). Trim and fill: A simple funnel-plot-based method "
+             "of testing and adjusting for publication bias in meta-analysis. Biometrics, 56(2), "
+             "455–463. https://doi.org/10.1111/j.0006-341X.2000.00455.x",
+    "egger": "Egger, M., Davey Smith, G., Schneider, M., & Minder, C. (1997). Bias in "
+             "meta-analysis detected by a simple, graphical test. BMJ, 315(7109), 629–634. "
+             "https://doi.org/10.1136/bmj.315.7109.629",
+    "gwet": "Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the "
+            "presence of high agreement. British Journal of Mathematical and Statistical "
+            "Psychology, 61(1), 29–48. https://doi.org/10.1348/000711006X126600",
+    "hautus": "Hautus, M. J. (1995). Corrections for extreme proportions and their biasing "
+              "effects on estimated values of d′. Behavior Research Methods, Instruments, & "
+              "Computers, 27(1), 46–51. https://doi.org/10.3758/BF03203619",
+    "hedges": "Hedges, L. V. (1981). Distribution theory for Glass's estimator of effect size "
+              "and related estimators. Journal of Educational Statistics, 6(2), 107–128. "
+              "https://doi.org/10.3102/10769986006002107",
+    "rve": "Hedges, L. V., Tipton, E., & Johnson, M. C. (2010). Robust variance estimation in "
+           "meta-regression with dependent effect size estimates. Research Synthesis Methods, "
+           "1(1), 39–65. https://doi.org/10.1002/jrsm.5",
+    "higgins": "Higgins, J. P. T., & Thompson, S. G. (2002). Quantifying heterogeneity in a "
+               "meta-analysis. Statistics in Medicine, 21(11), 1539–1558. "
+               "https://doi.org/10.1002/sim.1186",
+    "konst": "Konstantopoulos, S. (2011). Fixed effects and variance components estimation in "
+             "three-level meta-analysis. Research Synthesis Methods, 2(1), 61–76. "
+             "https://doi.org/10.1002/jrsm.35",
+    "morris": "Morris, S. B. (2008). Estimating effect sizes from pretest-posttest-control group "
+              "designs. Organizational Research Methods, 11(2), 364–386. "
+              "https://doi.org/10.1177/1094428106291059",
+    "prisma": "Page, M. J., McKenzie, J. E., Bossuyt, P. M., Boutron, I., Hoffmann, T. C., "
+              "Mulrow, C. D., Shamseer, L., Tetzlaff, J. M., Akl, E. A., Brennan, S. E., Chou, R., "
+              "Glanville, J., Grimshaw, J. M., Hróbjartsson, A., Lalu, M. M., Li, T., Loder, "
+              "E. W., Mayo-Wilson, E., McDonald, S., . . . Moher, D. (2021). The PRISMA 2020 "
+              "statement: An updated guideline for reporting systematic reviews. BMJ, 372, "
+              "Article n71. https://doi.org/10.1136/bmj.n71",
+    "pcurve": "Simonsohn, U., Nelson, L. D., & Simmons, J. P. (2014). P-curve: A key to the "
+              "file-drawer. Journal of Experimental Psychology: General, 143(2), 534–547. "
+              "https://doi.org/10.1037/a0033242",
+    "stanley": "Stanley, T. D., & Doucouliagos, H. (2014). Meta-regression approximations to "
+               "reduce publication selection bias. Research Synthesis Methods, 5(1), 60–78. "
+               "https://doi.org/10.1002/jrsm.1095",
+    "tipton": "Tipton, E. (2015). Small sample adjustments for robust variance estimation with "
+              "meta-regression. Psychological Methods, 20(3), 375–393. "
+              "https://doi.org/10.1037/met0000011",
+    "wagen": "Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian "
+             "hypothesis testing for psychologists: A tutorial on the Savage-Dickey method. "
+             "Cognitive Psychology, 60(3), 158–189. "
+             "https://doi.org/10.1016/j.cogpsych.2009.12.001",
+}
+
+
+def _bf_text(x):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return "–"
+    if math.isnan(x):
+        return "–"
+    if x > 1000:
+        return "> 1,000"
+    if x < 0.001:
+        return "< 0.001"
+    return f"{x:.3f}"
+
+
 def _apa_context(payload):
     layer = (payload.get("layer") or "meta").strip()
     spec = (payload.get("spec") or "").strip()
@@ -1124,11 +1253,13 @@ def _apa_context(payload):
                        ).strip().lower() in ("1", "true", "yes", "on")
     moderator_names = payload.get("moderators") or []
     apa_interactions = [tuple(x) for x in (payload.get("interactions") or []) if len(x) == 2]
+    refs = {"prisma"}
 
     counts = _prisma_counts() or {}
     layer_label = _APA_LAYER.get(layer, layer)
     spec_label = _APA_SPEC.get(spec, spec)
     excl_label = "author exclusions applied" if exclusions == "on" else "author exclusions ignored"
+    unit = _unit_name(layer)
 
     # Analysis set (audit M6): the descriptive tables describe the same studies /
     # experiments that contribute to the pool, and every model is fitted on the
@@ -1140,6 +1271,10 @@ def _apa_context(payload):
                          "recompute the analysis tables)")
     rows = [dict(r, contrast_key=i) for i, r in enumerate(rows)]
     _pool_studies = {r["study_key"] for r in rows}
+    n_exp = len({(r["study_key"], r.get("experiment_id")) for r in rows})
+    size_txt = (f"k = {len(rows):,} contrasts from {n_exp:,} "
+                f"{'datasets' if layer == 'sdt' else 'experiments'} in {len(_pool_studies):,} "
+                "studies")
     records_all = _apa_records()
     if layer == "meta":
         _exp_ids = {(r["study_key"], str(r.get("experiment_id") or "")) for r in rows}
@@ -1151,227 +1286,342 @@ def _apa_context(payload):
                     if r.get("_key") in _pool_studies and r.get("_key") not in _matched]
     else:
         records = [r for r in records_all if r.get("_key") in _pool_studies]
-    analyses_set_note = (f"Study characteristics describe the analysis set for "
-                         f"'{spec_label}' ({excl_label}); "
-                         f"{len({r.get('_key') for r in records})} studies. "
-                         f"These are the studies that contribute at least one poolable "
-                         f"eligible contrast to the pooled analysis — a subset of the "
-                         f"{counts.get('included', 0):,} screening-included studies reported "
-                         f"by the PRISMA flow (the coded corpus of "
-                         f"{counts.get('coded', 0):,} papers is larger still, because "
-                         f"studies excluded at full text are fully coded too).")
+
+    base = _apa_rows(layer, spec, exclusions, include_fully_within=fully_within)
+    stored_ok, _stored_k = _stored_tables_match(layer, spec, exclusions, base)
+    use_stored = stored_ok and not flt[0] and scope != "restricted"
+    domain_ok = stored_ok and not flt[0]
+
+    restriction = []
+    if scope == "restricted":
+        restriction.append("susceptibility outcomes only (credibility, sharing intention and "
+                           "technique recognition)")
+    if flt[0]:
+        names = {m["name"]: m.get("label", m["name"]) for m in _moderator_catalog()["moderators"]}
+        restriction.append(f"the subgroup {names.get(flt[0], flt[0])}: "
+                           f"{_level_label(flt[0], flt[1])}")
+    restriction_txt = (" The report is restricted to " + " and ".join(restriction) + "."
+                       if restriction else "")
+
+    freq = _apa_freq_models(rows, layer)
+    dep = freq["dep"]
+    cluster_txt = _cluster_text(layer, dep)
+    want_freq = "pooled_freq" in analyses or "heterogeneity" in analyses
+    want_bayes = "pooled_bayes" in analyses or model == "bayes"
+    mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(priors)
 
     # ---------------- Method ----------------
     methods = []
-    methods.append({"heading": "Search strategy", "paragraphs": [
-        f"Records were identified by a database search and deduplicated; "
-        f"the search yielded {counts.get('total', 0):,} records. No language or date "
-        f"restriction was applied beyond the eligibility criteria below."]})
-    methods.append({"heading": "Eligibility criteria", "paragraphs": [
-        "Records were eligible when the title/abstract indicated that (C1) the study tested an "
-        "intervention aimed at reducing susceptibility to misinformation; (C2) the study included "
-        "a control, placebo, or comparison group; (C3) the paper was written in English; and "
-        "(C4) the study was a primary quantitative experimental or quasi-experimental study. "
-        "Records failing any criterion were excluded; uncertain records were retained."]})
-    methods.append({"heading": "Selection process", "paragraphs": [
-        f"Records from database and register searches were screened on title/abstract against "
-        f"C1–C4 ({counts.get('abstract_excluded', 0):,} excluded); records identified via other "
-        f"sources (meta-analyses and reviews) went straight to full-text screening. "
-        f"{counts.get('fulltext_assessed', 0):,} reports were assessed for eligibility, of which "
-        f"{counts.get('fulltext_excluded', 0):,} were excluded under the review criteria "
-        f"({_excl_types_txt(counts)}). "
-        f"{counts.get('included', 0):,} studies were included in the review. "
-        f"{counts.get('coded', 0):,} papers carry a full coding — studies that failed a "
-        f"criterion are still fully coded (for the coding-reliability routes), so the coded "
-        f"corpus is larger than the included set. Of the coded papers, "
-        f"{counts.get('coded_excluded', 0):,} are excluded at full text and are listed as the "
-        f"flow diagram's excluded branch ({_coded_excl_txt(counts)}; a paper can fail several "
-        f"criteria, so the breakdown counts papers per criterion). That branch is the union of "
-        f"the coding's own exclusion field ({_ft_src(counts, 'from_extraction_field'):,} coded "
-        f"papers) and the agreed screening list ({_ft_src(counts, 'from_agreed_file'):,} coded "
-        f"papers; {'present' if _ft_src(counts, 'agreed_file_present') else 'absent in this checkout'}). The master workbook separately "
-        f"records {counts.get('fulltext_excluded', 0):,} full-text-excluded reports; "
-        f"{_ft_src(counts, 'in_master_excluded_reports'):,} of the marked papers sit on a "
-        f"master report excluded at full text, so the coding marker and the screening verdicts "
-        f"agree there and diverge for the rest (a screening-layer reconciliation, reported here "
-        f"rather than forced). The pooled analyses "
-        f"draw on the studies that contribute at least one poolable eligible contrast (see the "
-        f"study-characteristics note."]})
-    methods.append({"heading": "Data extraction and effect-size computation", "paragraphs": [
-        "Each eligible study was coded for sample, design, intervention type, control type, and "
-        "outcome characteristics. Reported effects were converted to a common standardised metric; "
-        "pretest-corrected difference-in-differences effects were derived where pretest and posttest "
-        "cell statistics were available."]})
-    if model == "bayes":
-        mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(priors)
-        methods.append({"heading": "Statistical analysis", "paragraphs": [
-            f"Random-effects models were fitted for the {layer_label} under the specification "
-            f"'{spec_label}' ({excl_label}). The primary estimate is the posterior mean with a 95% "
-            f"credible interval from a Bayesian normal–normal random-effects model with "
-            f"μ ~ N(0, {mu_sd:g}²) and τ ~ {tau_prior}({tau_sd:g}); Bayes factors were obtained by "
-            f"the Savage–Dickey density ratio. Between- and within-study heterogeneity were estimated "
-            f"with a two-level model (effects nested in studies)."]})
-    else:
-        methods.append({"heading": "Statistical analysis", "paragraphs": [
-            f"Random-effects models were fitted for the {layer_label} under the specification "
-            f"'{spec_label}' ({excl_label}). Dependent contrasts are handled with a multilevel "
-            f"random-effects model (effects within experiments within studies; variance "
-            f"components by REML, generalised least squares) and with robust variance "
-            f"estimation (correlated-effects weights, ρ = .5, CR2 correction with "
-            f"Satterthwaite degrees of freedom) clustered on the experiment × control-arm unit; the "
-            f"DerSimonian–Laird, two-level (effects nested in studies) and fixed-effect "
-            f"study-clustered (CR1) estimates are reported as comparisons. Meta-regression "
-            f"coefficients use the cluster-robust covariance with a t(G−1) reference. "
-            f"Heterogeneity is reported as τ² and I²."]})
-    if "heterogeneity" in analyses:
-        unit = _unit_name(layer)
-        methods.append({"heading": "Variance components", "paragraphs": [
-            "The variance of the effects was decomposed with the multilevel model, which has four "
-            f"levels: sampling error (Level 1), contrasts within one {unit} (Level 2), {unit}s "
-            "within a study (Level 3) and studies (Level 4). The variances of Levels 2\u20134 were "
-            "estimated by restricted maximum likelihood; the sampling variances of Level 1 are "
-            "known from each effect. I\u00b2 was computed per level as that level's variance divided "
-            "by the sum of the three variance components and the typical sampling variance "
-            "(Higgins & Thompson, 2002; Cheung, 2014; Assink & Wibbelink, 2016)."]})
+
+    def method(heading, *paragraphs, **extra):
+        methods.append(dict({"heading": heading, "paragraphs": list(paragraphs)}, **extra))
+
+    tracks = counts.get("tracks") or {}
+    db, oth = tracks.get("database") or {}, tracks.get("other") or {}
+    other_sources = "; ".join(f"{k.lower()}: {v:,}" for k, v in (oth.get("sources") or {}).items())
+    method("Search strategy",
+           f"Database searches yielded {db.get('records', counts.get('total', 0)):,} records and "
+           f"other methods a further {oth.get('records', 0):,}"
+           + (f" ({other_sources})" if other_sources else "")
+           + ". No language or date restriction was applied beyond the eligibility criteria "
+             "below. The review is reported following PRISMA 2020 (Page et al., 2021).")
+    method("Eligibility criteria",
+           "Records were eligible when the title/abstract indicated that (C1) the study tested an "
+           "intervention aimed at reducing susceptibility to misinformation; (C2) the study "
+           "included a control, placebo, or comparison group; (C3) the paper was written in "
+           "English; and (C4) the study was a primary quantitative experimental or "
+           "quasi-experimental study. Records failing any criterion were excluded; uncertain "
+           "records were retained. At full text, reports were additionally excluded when no copy "
+           "could be obtained, no eligible contrast was reported, the report duplicated an "
+           "included study, or the outcome lay outside misinformation susceptibility.")
+    method("Selection process",
+           "After removal of duplicate records, reports were screened on title and abstract "
+           "against C1–C4 and the remaining reports were assessed at full text. Studies that "
+           f"failed a criterion at full text were still coded: {counts.get('coded', 0):,} papers "
+           f"carry a full coding, of which {counts.get('coded_excluded', 0):,} carry a full-text "
+           f"exclusion ({_coded_excl_txt(counts)}; a paper can fail several criteria). "
+           f"{_ft_src(counts, 'in_master_excluded_reports'):,} of these are also excluded at full "
+           "text in the screening list. Excluded studies are not pooled.")
+
     if layer == "sdt":
-        methods.append({"heading": "Signal-detection estimand", "paragraphs": [
-            "The signal-detection layer estimates the intervention effect on discrimination: "
-            "d′ = z(HR) − z(FAR), where HR is the hit rate for true (non-manipulative) stimuli and "
-            "FAR the false-alarm rate for false (manipulative) stimuli; per participant, d′ is "
-            "computed within each arm and the pooled quantity is the intervention-vs-control "
-            "difference d′_intervention − d′_control. Studies or cells without a no-misinformation "
-            "control arm are excluded from the effect (and counted in the run audit). The "
-            "arm-pooled discrimination level is an auxiliary descriptive quantity "
-            "('AUXILIARY arm-pooled discrimination level'), not the intervention effect. Because the "
-            "outcome is a within-person discrimination index, the meta-analytic small-study-effect "
-            "battery is not applicable; the mean endorsement of true stimuli (true score), of false "
-            "stimuli (fake score) and the response bias (criterion c = −0.5[z(HR) + z(FAR)]) are "
-            "reported separately."]})
+        refs.add("hautus")
+        extraction = (
+            "The effects of this analysis were computed from the participant data of studies "
+            "with public datasets, not from reported statistics. Outcomes were rescaled to "
+            "0–1 and oriented so that higher values are more desirable.")
     else:
-        methods.append({"heading": "Publication bias", "paragraphs": [
-            "Small-study effects were assessed with Egger's regression test, PET-PEESE, trim-and-fill "
-            "(Duval & Tweedie L0), and p-curve where enough significant p values were available."]})
+        refs.add("hedges")
+        extraction = (
+            "Each study was coded for sample, design, intervention type, control type and "
+            "outcomes. Only contrasts of a misinformation intervention with a control that "
+            "received no misinformation intervention were eligible. Effects are standardised "
+            "intervention-minus-control differences, oriented so that positive values are more "
+            "desirable: a reported standardised effect was used where available, and otherwise "
+            "it was derived from test statistics or cell means and standard deviations "
+            "(Hedges' g; Hedges, 1981). Where an outcome was reported for true and for false "
+            "items separately and combined, the combined index was pooled (built from the two "
+            "separate effects where possible), never together with its own components.")
+        n_z = sum(1 for r in rows if r.get("metric") == "z")
+        if n_z:
+            extraction += (f" {n_z:,} of the pooled effects are on the Fisher z scale (derived "
+                           "from t or r) and were pooled with the standardised differences "
+                           "without rescaling.")
+    if "_did" in "_" + spec:
+        refs.add("morris")
+    method("Data extraction and effect-size computation", extraction,
+           _timing_text(spec) + restriction_txt)
+
+    paragraphs = [f"The analyses concern the {layer_label} under the specification "
+                  f"'{spec_label}' ({excl_label})."]
+    if want_bayes:
+        refs.add("wagen")
+        paragraphs.append(
+            ("The primary estimate is the posterior mean with a 95% credible interval from a "
+             if model == "bayes" else "In addition, we fitted a ")
+            + "Bayesian normal-normal random-effects model, which treats the contrasts as "
+              f"independent. Priors were μ ~ N(0, {mu_sd:g}²) and τ ~ "
+              f"{tau_prior}({tau_sd:g}); the posterior was evaluated on a grid of τ from 0 "
+              "to 3. Bayes factors were obtained with the Savage-Dickey density ratio "
+              "(Wagenmakers et al., 2010).")
+    if want_freq:
+        refs.update(("cheung", "konst", "rve", "tipton", "dl", "higgins"))
+        paragraphs.append(
+            ("The frequentist models are reported alongside. " if model == "bayes" else
+             "The primary model was ")
+            + ("In the primary frequentist model, " if model == "bayes" else "")
+            + f"a multilevel random-effects model with sampling error, contrasts, {unit}s and "
+              "studies as levels (Cheung, 2014; Konstantopoulos, 2011). Variance components were "
+              "estimated by restricted maximum likelihood and the pooled effect by generalised "
+              "least squares, with a normal-theory 95% CI. Because the assumed dependence "
+              "structure may be wrong, we also used robust variance estimation with "
+              "correlated-effects weights (Hedges et al., 2010; assumed correlation of the "
+              "sampling errors ρ = .5, which enters the τ² estimate), the CR2 "
+              "small-sample correction and Satterthwaite degrees of freedom (Tipton, 2015), "
+              f"clustered on {cluster_txt}.")
+        paragraphs.append(
+            "Three further estimates are given for comparison: DerSimonian-Laird random effects "
+            "over all contrasts (DerSimonian & Laird, 1986), which treats them as independent; a "
+            "two-stage estimate, which averages the contrasts within each study by inverse "
+            "variance and then applies DerSimonian-Laird across studies; and a fixed-effect "
+            "estimate with study-clustered (CR1) standard errors and a normal-theory CI. "
+            "Heterogeneity is described by Cochran's Q over all contrasts (which also assumes "
+            "independence), the variance components and I².")
+    method("Statistical analysis", *paragraphs)
+
+    if "heterogeneity" in analyses:
+        refs.update(("assink", "cheung", "higgins"))
+        method("Variance components",
+               "The variance of the effects was decomposed with the multilevel model, which has "
+               f"four levels: sampling error (Level 1), contrasts within one {unit} (Level 2), "
+               f"{unit}s within a study (Level 3) and studies (Level 4). The variances of Levels "
+               "2–4 were estimated by restricted maximum likelihood; the sampling variances of "
+               "Level 1 are known from each effect. I² was computed per level as that level's "
+               "variance divided by the sum of the three variance components and the typical "
+               "sampling variance (Higgins & Thompson, 2002; Cheung, 2014; Assink & Wibbelink, "
+               "2016).")
+    if layer == "sdt":
+        method("Signal-detection estimand",
+               "The outcome is discrimination, d′ = z(HR) − z(FAR), where HR is the hit "
+               "rate for true items and FAR the false-alarm rate for false items. d′ was "
+               "computed per participant, with the log-linear correction of Hautus (1995), and "
+               "averaged within arm; where participants were not identified it was computed from "
+               "the arm's rates with a delta-method variance. The pooled effect is Δd′, "
+               "the d′ of the intervention arm minus that of the no-misinformation-intervention "
+               "control arm. Studies without such a control arm do not enter it. Because "
+               "Δd′ is computed from the data of studies with public datasets, tests for "
+               "publication bias were not applied to it; the components are reported instead.")
+
+    if moderator_names:
+        method("Moderator analyses",
+               "Each moderator was tested in a two-stage meta-regression: effects and moderator "
+               "codes were first combined within study by inverse variance, and the study "
+               "estimates were then regressed on the moderator "
+               + (f"in a Bayesian random-effects model (priors β ~ N(0, {mu_sd:g}²), "
+                  f"τ ~ {tau_prior}({tau_sd:g}))." if model == "bayes" else
+                  "with weights 1/(v + τ²), where τ² is the method-of-moments "
+                  "between-study variance, cluster-robust (CR1) standard errors and t(G − 1) "
+                  "tests.")
+               + " The most common level is the reference category. A study with several codes "
+                 "for one moderator was assigned its first code.")
+    subgroup_keys = {"domain", "intervention", "data_available", "metric", "r_sensitivity",
+                     "exclusions", "leave_one_out"}
+    if subgroup_keys & set(analyses) and (use_stored or domain_ok):
+        refs.add("dl")
+        method("Subgroup and sensitivity analyses",
+               "Subgroup, sensitivity and leave-one-out analyses are DerSimonian-Laird "
+               "random-effects models (DerSimonian & Laird, 1986) fitted to each subset. They "
+               "treat contrasts as independent, so their intervals are narrower than those of "
+               "the multilevel model; they are descriptive.")
+    if "bias" in analyses and layer != "sdt" and use_stored:
+        refs.update(("egger", "stanley", "duval", "pcurve"))
+        method("Publication bias",
+               "Small-study effects were examined with Egger's regression (Egger et al., 1997), "
+               "a weighted least-squares regression of the effect on its standard error with "
+               "weights 1/v and t(k − 2) tests: the slope tests funnel-plot asymmetry and the "
+               "intercept is the precision-effect test (PET) estimate. The precision-effect "
+               "estimate with standard error (PEESE) regresses on the variance instead and was "
+               "preferred when the PET intercept differed from zero at two-sided p < .05 "
+               "(Stanley & Doucouliagos, 2014). We also applied trim-and-fill (L0 estimator; "
+               "Duval & Tweedie, 2000) and a binomial p-curve test of right skew (Simonsohn et "
+               "al., 2014) to two-sided p values recomputed from each effect and its variance. "
+               "All of these treat contrasts as independent and should be read as indicative.")
+
     # Inter-rater reliability belongs in ONE place: the Method.  The coefficient
     # and its table are reported here and are NOT repeated in the Results.
-    rel_irr = _apa_reliability()
-    _rel_tables = []
-    _irr_para = ("Reliability of the deterministic coding labels was quantified with Gwet's AC1 "
-                 "(nominal) and AC2 (linear weights for ordered labels), which accommodate raters "
-                 "who do not all code the same items.")
     if "reliability" in analyses:
-        if rel_irr.get("available"):
-            _rel_rows = [{"Field": x["Field"], "AC1": _ap_num(x["AC1"], 3),
-                          "k (items)": x["k (items)"]}
-                         for x in sorted(rel_irr["rows"], key=lambda z: -z["AC1"])[:20]]
-            _rel_tables.append({"title": "Gwet's AC1 by deterministic coding label",
-                                "columns": ["Field", "AC1", "k (items)"], "rows": _rel_rows})
-            _irr_para += (f" Across {rel_irr['n_fields']} deterministic labels "
-                          f"({rel_irr['n_items']:,} item cells), the item-weighted mean Gwet's AC1 "
-                          f"was {_ap_num(rel_irr['overall_ac1'], 3)}.")
+        refs.add("gwet")
+        rel = _apa_reliability()
+        text = ("Agreement on the closed coding labels was quantified with Gwet's AC1 "
+                "(Gwet, 2008) and, for ordered labels, AC2 with linear weights; both "
+                "accommodate coders who did not all code the same items.")
+        tables = []
+        if rel.get("available"):
+            text += (" Coders (number of papers coded): "
+                     + ", ".join(f"{r['rater']} ({r['keys']:,})" for r in rel["raters"]) + ". "
+                     f"Across {rel['n_fields']} labels, the mean AC1 weighted by the number of "
+                     f"doubly coded items was {_ap_bounded(rel['overall_ac1'], 3)}.")
+            tables.append({"title": "Agreement by Coding Label",
+                           "columns": ["Label", "AC1", "AC2", "Items"],
+                           "rows": [{"Label": x["label"], "AC1": _ap_bounded(x["ac1"], 3),
+                                     "AC2": "" if x["ac2"] is None else _ap_bounded(x["ac2"], 3),
+                                     "Items": _n(x["items"])} for x in rel["rows"]],
+                           "note": "Items = cases rated by at least two coders (outcome-level "
+                                   "labels: matched outcome pairs)."})
         else:
-            _irr_para += " " + rel_irr.get("note", "Not available.")
-    methods.append({"heading": "Inter-rater reliability", "paragraphs": [_irr_para],
-                    "tables": _rel_tables})
-    methods.append({"heading": "Software", "paragraphs": [
-        "Screening, coding, the analysis suite, the reliability computation, the PRISMA diagram and "
-        "this report were produced by the Coding Studio application and its Python analysis scripts; "
-        "the APA 7 document was assembled automatically from those outputs."]})
+            text += " " + rel.get("note", "Not available.")
+        method("Inter-rater reliability", text, tables=tables)
+    method("Software",
+           "Screening, coding, the analyses, the reliability computation, the PRISMA diagram and "
+           "this report were produced with the Coding Studio application and its Python analysis "
+           "scripts.")
 
     # ---------------- Results ----------------
     results = []
     fig = _prisma_figure()
-    src = counts.get("sources") or {}
-    src_txt = ", ".join(f"{n:,} from {k.lower()}" for k, n in src.items())
-    sel_txt = (f"{counts.get('total', 0):,} records were identified ({src_txt or 'no sources recorded'}). "
-               f"{counts.get('duplicates', 0):,} duplicate records were removed before screening, "
-               f"leaving {counts.get('screened', 0):,} reports; "
-               f"{counts.get('abstract_excluded', 0):,} reports were excluded during "
-               f"title/abstract screening; records identified via other sources went straight to "
-               f"full-text screening. {counts.get('fulltext_assessed', 0):,} reports were assessed for "
-               f"eligibility; {counts.get('fulltext_excluded', 0):,} were excluded for the named "
-               f"criteria ({_excl_types_txt(counts)}), and {counts.get('included', 0):,} studies were "
-               f"included in the review ({counts.get('coded', 0):,} papers are coded in total — "
-               f"studies excluded at full text are still coded — so the coded corpus is larger "
-               f"than the included set; of the coded papers, {counts.get('coded_excluded', 0):,} "
-               f"are excluded at full text and form the diagram's excluded branch, "
-               f"{_coded_excl_txt(counts)}).")
+    sel_txt = (
+        f"Of {counts.get('total', 0):,} records identified, {counts.get('duplicates', 0):,} "
+        f"duplicates were removed, leaving {counts.get('screened', 0):,} reports. "
+        f"{counts.get('abstract_excluded', 0):,} reports were excluded on title and abstract "
+        f"({db.get('abstract_excluded', 0):,} from database searches, "
+        f"{oth.get('abstract_excluded', 0):,} from other methods). Of the "
+        f"{counts.get('fulltext_assessed', 0):,} reports assessed at full text, "
+        f"{counts.get('fulltext_excluded', 0):,} were excluded ({_excl_types_txt(counts)}), and "
+        f"{counts.get('included', 0):,} studies were included in the review.")
     prisma_sec = {"heading": "Study selection", "paragraphs": [sel_txt], "tables": []}
     if fig:
-        prisma_sec["figures"] = [{"title": "PRISMA 2020 flow diagram", "path": fig}]
+        prisma_sec["figures"] = [{"title": "PRISMA 2020 Flow Diagram", "path": fig}]
     results.append(prisma_sec)
 
     desc_tables = _apa_descriptive_tables(descriptives, records, rows) \
         + _apa_moderator_descriptives(moderator_names, _pool_studies)
-    results.append({"heading": "Study characteristics",
-                    "paragraphs": [analyses_set_note,
-                                   f"The synthesis comprised {len(records):,} experiments from "
-                                   f"{len({r.get('_key') for r in records}):,} studies."],
+    characteristics = (
+        f"The analysis of '{spec_label}' ({excl_label}) comprised {size_txt}. These are the "
+        "studies with at least one poolable eligible contrast for this specification, not all "
+        f"{counts.get('included', 0):,} studies included in the review.")
+    if records:
+        characteristics += (
+            f" The study characteristics below describe {len(records):,} coded experiments of "
+            f"{len({r.get('_key') for r in records}):,} of these studies.")
+        if layer == "sdt":
+            characteristics += (" They cover all coded experiments of those studies, including "
+                                "any that did not contribute data to this analysis.")
+    results.append({"heading": "Study characteristics", "paragraphs": [characteristics],
                     "tables": desc_tables})
 
+    # ---------------- synthesis ----------------
     synth_tables, synth_paras = [], []
-    freq = _apa_freq_models(rows, layer)
-    if freq and ("pooled_freq" in analyses or "heterogeneity" in analyses):
+    if want_bayes:
+        bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
+                         mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        if bp:
+            synth_tables.append({
+                "title": "Bayesian Random-Effects Estimate",
+                "columns": ["k", "Studies", "Estimate", "95% CrI", "τ",
+                            "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
+                "rows": [{"k": _n(len(rows)), "Studies": _n(len(_pool_studies)),
+                          "Estimate": _ap_num(bp["est"]), "95% CrI": _ap_ci(bp["lo"], bp["hi"]),
+                          "τ": _ap_num(bp["tau"], 3),
+                          "BF₁₀ (effect)": _bf_text(bp.get("bf10")),
+                          "BF₀₁ (τ = 0)": _bf_text(bp.get("bf01_tau0"))}],
+                "note": f"Priors: μ ~ N(0, {mu_sd:g}²); τ ~ {tau_prior}({tau_sd:g}). "
+                        "CrI = credible interval. Contrasts are treated as independent."})
+            synth_paras.append(
+                ("The posterior mean of " + ("Δd′" if layer == "sdt" else
+                                             "the pooled standardised effect")
+                 + f" was {_ap_num(bp['est'])}, 95% CrI {_ap_ci(bp['lo'], bp['hi'])}, with "
+                   f"τ = {_ap_num(bp['tau'], 3)} (Bayesian model; {size_txt})."))
+    if want_freq:
         if "pooled_freq" in analyses:
-            dep = freq.get("dep") or {}
+            two, cl = freq["two"], freq["cluster"]
+            dl = freq["dl"]
+            rve_df = dep.get("rve_df")
+            table = []
+
+            def line(name, est, se, lo, hi, p):
+                table.append({"Model": name, "k": freq["k"], "Studies": freq["n_studies"],
+                              "Estimate": _ap_num(est), "SE": _ap_num(se, 3),
+                              "95% CI": _ap_ci(lo, hi), "p": _ap_p(p)})
+
+            line("Multilevel (REML)", dep.get("three_est"), dep.get("three_se"),
+                 dep.get("three_lo"), dep.get("three_hi"),
+                 _z_p(dep.get("three_est"), dep.get("three_se")))
+            try:
+                t = abs(float(dep.get("rve_est")) / float(dep.get("rve_se")))
+                rve_p = 2.0 * _t_sf(t, float(rve_df))
+            except (TypeError, ValueError, ZeroDivisionError):
+                rve_p = math.nan
+            line(f"RVE, correlated effects, CR2 (df = {_ap_num(rve_df, 1)})", dep.get("rve_est"),
+                 dep.get("rve_se"), dep.get("rve_lo"), dep.get("rve_hi"), rve_p)
+            line("DerSimonian-Laird", dl["est"], dl["se"], dl["lo"], dl["hi"],
+                 _z_p(dl["est"], dl["se"]))
+            line("Two-stage (study means, then DerSimonian-Laird)", two["est"], two["se"],
+                 two["lo"], two["hi"], _z_p(two["est"], two["se"]))
+            line("Fixed effect, study-clustered (CR1)", cl["est"], cl["se"], cl["lo"], cl["hi"],
+                 _z_p(cl["est"], cl["se"]))
+            note = ("The multilevel model is the primary estimate. RVE = robust variance "
+                    f"estimation, clustered on {cluster_txt}. DerSimonian-Laird treats all "
+                    "contrasts as independent. SE = standard error; CI = confidence interval.")
+            try:
+                if float(rve_df) < 4:
+                    note += (" With fewer than 4 degrees of freedom the RVE interval is not "
+                             "trustworthy (Tipton, 2015).")
+            except (TypeError, ValueError):
+                pass
+            if not dep.get("three_converged", True):
+                note += " The REML estimation of the multilevel model did not converge."
             synth_tables.append({
                 "title": "Pooled Effect Estimates (Frequentist)",
-                "columns": ["Model", "k", "Studies", "Estimate", "95% CI"],
-                "rows": [
-                    {"Model": "DerSimonian–Laird random effects", "k": freq["k"],
-                     "Studies": freq["n_studies"], "Estimate": _ap_num(freq["dl"]["est"]),
-                     "95% CI": _ap_ci(freq["dl"]["lo"], freq["dl"]["hi"])},
-                    {"Model": "Three-level (effects in experiments in studies)", "k": freq["k"],
-                     "Studies": freq["n_studies"], "Estimate": _ap_num(dep.get("three_est")),
-                     "95% CI": _ap_ci(dep.get("three_lo"), dep.get("three_hi"))},
-                    {"Model": "RVE (cluster-robust, ρ = .5)", "k": freq["k"],
-                     "Studies": freq["n_studies"], "Estimate": _ap_num(dep.get("rve_est")),
-                     "95% CI": _ap_ci(dep.get("rve_lo"), dep.get("rve_hi"))},
-                    {"Model": "Two-level (effects nested in studies)", "k": freq["k"],
-                     "Studies": freq["n_studies"], "Estimate": _ap_num(freq["two"].get("est")),
-                     "95% CI": _ap_ci(freq["two"].get("lo"), freq["two"].get("hi"))},
-                    {"Model": "Fixed effect, study-clustered (CR1)", "k": freq["k"],
-                     "Studies": freq["n_studies"], "Estimate": _ap_num(freq["cluster"]["est"]),
-                     "95% CI": _ap_ci(freq["cluster"]["lo"], freq["cluster"]["hi"])},
-                ],
-                "note": "CR1 = cluster-robust standard errors; the two-level model combines "
-                        "effects within each study before pooling across studies; the "
-                        "dependence-aware three-level/RVE models cluster on the experiment × "
-                        "control-arm unit (same rule as the pipeline)."})
-            if layer == "sdt":
-                _dep = freq.get("dep") or {}
-                _pe, _plo, _phi = _dep.get("three_est"), _dep.get("three_lo"), _dep.get("three_hi")
-                if _pe is None or not math.isfinite(float(_pe)):
-                    _pe, _plo, _phi = freq["dl"]["est"], freq["dl"]["lo"], freq["dl"]["hi"]
+                "columns": ["Model", "k", "Studies", "Estimate", "SE", "95% CI", "p"],
+                "rows": table, "note": note})
+            if math.isfinite(float(dep.get("three_est", math.nan))):
+                lead = (f"The pooled intervention effect on discrimination was "
+                        f"Δd′ = {_ap_num(dep['three_est'])}" if layer == "sdt" else
+                        f"The pooled standardised effect was {_ap_num(dep['three_est'])}")
                 synth_paras.append(
-                    f"The pooled intervention effect on discrimination (three-level model) was "
-                    f"Δd′ = {_ap_num(_pe)} (95% CI {_ap_ci(_plo, _phi)}; k = {freq['k']}, "
-                    f"{freq['n_studies']} studies).")
-            else:
-                # the multilevel estimate is the headline; DL stands beside it
-                _dep = freq.get("dep") or {}
-                _pe = _dep.get("three_est")
-                if _pe is not None and math.isfinite(float(_pe)):
-                    synth_paras.append(
-                        f"The pooled effect (three-level model) was {_ap_num(_pe)} "
-                        f"(95% CI {_ap_ci(_dep.get('three_lo'), _dep.get('three_hi'))}; "
-                        f"k = {freq['k']}, {freq['n_studies']} studies); the single-level "
-                        f"(DerSimonian–Laird) estimate was {_ap_num(freq['dl']['est'])} "
-                        f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}).")
-                else:
-                    synth_paras.append(
-                        f"The pooled random-effects estimate was {_ap_num(freq['dl']['est'])} "
-                        f"(95% CI {_ap_ci(freq['dl']['lo'], freq['dl']['hi'])}; k = {freq['k']}, "
-                        f"{freq['n_studies']} studies).")
+                    f"{lead}, SE = {_ap_num(dep.get('three_se'), 3)}, 95% CI "
+                    f"{_ap_ci(dep.get('three_lo'), dep.get('three_hi'))}, "
+                    f"{_p_text(_z_p(dep['three_est'], dep.get('three_se')))} (multilevel model; "
+                    f"{size_txt}). The robust variance estimate was "
+                    f"{_ap_num(dep.get('rve_est'))}, 95% CI "
+                    f"{_ap_ci(dep.get('rve_lo'), dep.get('rve_hi'))}, and the DerSimonian-Laird "
+                    f"estimate {_ap_num(dl['est'])}, 95% CI {_ap_ci(dl['lo'], dl['hi'])}.")
         if "heterogeneity" in analyses:
             var = freq["variance"]
+            q = _dl_full([r["effect"] for r in rows], [r["var"] for r in rows])["q"]
+            df_q = len(rows) - 1
+            if df_q > 0:
+                synth_paras.append(
+                    f"Heterogeneity was Q({df_q:,}) = {_ap_num(q)}, {_p_text(_chi2_sf(q, df_q))}, "
+                    f"with a total between-effect variance of τ² = "
+                    f"{_ap_num(var['tau2_total'], 3)} and I² = "
+                    f"{_ap_num(var['total_i2'], 1)}% (multilevel model).")
             rows_ = [{"Level": x["level"], "Source of variance": x["label"],
                       "Variance": _ap_num(x["var"], 4) if x["estimated"] else "0 (fixed)",
                       "% of total": _ap_num(x["share"], 1)} for x in var["levels"]]
-            unit = _unit_name(layer)
             note = ("Components of the multilevel random-effects model (restricted maximum "
                     "likelihood). Level 1 is the typical sampling variance (Higgins & Thompson, "
-                    "2002), not an estimated parameter. The percentages of Levels 2\u20134 are the "
-                    f"I\u00b2 of each level and add up to the total I\u00b2 of "
+                    "2002), not an estimated parameter. The percentages of Levels 2–4 are the "
+                    f"I² of each level and add up to the total I² of "
                     f"{_ap_num(var['total_i2'], 1)}% (Cheung, 2014; Assink & Wibbelink, 2016).")
             if var["n_split"]:
                 note += (f" An experiment with several control arms counts as one {unit} per "
@@ -1390,164 +1640,139 @@ def _apa_context(payload):
                 f"{share['effect']}% lay between contrasts within one {unit}, "
                 f"{share['cluster']}% between {unit}s within a study and {share['study']}% "
                 f"between studies.")
-    if freq and "pooled_bayes" in analyses:
-        mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(priors)
-        bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
-                         mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
-        if bp:
-            def _bf(x):
-                try:
-                    x = float(x)
-                except (TypeError, ValueError):
-                    return "–"
-                if not math.isfinite(x) or x > 1000:
-                    return "> 1,000"
-                if x < 0.001:
-                    return "< 0.001"
-                return f"{x:.3f}"
+    # Bayes-appropriate small-study-effect analysis: the frequentist Egger/PET
+    # battery is not a Bayesian procedure, so the report carries the Bayesian
+    # analogue (meta-regression of the effect on its SE).
+    if want_bayes and "bias" in analyses and layer != "sdt" and use_stored:
+        _, bpb = _sel_rows(os.path.join(S.ROOT, "temp", "pb_bayes_pooled.csv"),
+                           layer, spec, exclusions)
+        if bpb and _ap_num(bpb[0].get("bayes_egger_slope")) != "–":
+            b0 = bpb[0]
+            slope_ci = _ap_ci(b0.get("bayes_egger_slope_lo"), b0.get("bayes_egger_slope_hi"))
             synth_tables.append({
-                "title": "Bayesian random-effects estimate",
-                "columns": ["Estimate", "95% CrI", "τ", "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
-                "rows": [{"Estimate": _ap_num(bp["est"]), "95% CrI": _ap_ci(bp["lo"], bp["hi"]),
-                          "τ": _ap_num(bp["tau"], 3), "BF₁₀ (effect)": _bf(bp.get("bf10")),
-                          "BF₀₁ (τ = 0)": _bf(bp.get("bf01_tau0"))}],
-                "note": f"Prior: μ ~ N(0, {bp.get('prior_mu_sd', 10):g}²); "
-                        f"τ ~ {bp.get('tau_prior', 'half-normal')}({bp.get('prior_tau_sd', 0.5):g}); "
-                        f"τ grid truncated at {bp.get('tau_max', 3.0):g} (disclosed)."})
+                "title": "Bayesian Small-Study-Effect Analysis",
+                "columns": ["Term", "Estimate", "95% CrI"],
+                "rows": [
+                    {"Term": "PET (intercept of the regression on SE)",
+                     "Estimate": _ap_num(b0.get("bayes_pet_intercept")),
+                     "95% CrI": _ap_ci(b0.get("bayes_pet_lo"), b0.get("bayes_pet_hi"))},
+                    {"Term": "Egger asymmetry (slope on SE)",
+                     "Estimate": _ap_num(b0.get("bayes_egger_slope")), "95% CrI": slope_ci}],
+                "note": f"Bayesian meta-regression of the effect on its standard error with the "
+                        f"default priors of the analysis pipeline (k = {_n(b0.get('k'))}). "
+                        f"Posterior probability of a positive slope: "
+                        f"{_ap_bounded(b0.get('bayes_egger_slope_p_pos'), 3)}."})
             synth_paras.append(
-                f"Under the Bayesian model the posterior mean was {_ap_num(bp['est'])} "
-                f"(95% CrI {_ap_ci(bp['lo'], bp['hi'])}), τ = {_ap_num(bp['tau'], 3)}.")
-            # Bayes-appropriate small-study-effect analysis: the frequentist
-            # Egger/PET battery is not a Bayesian procedure, so the report carries
-            # the Bayesian analogue (meta-regression of the effect on its SE).
-            if layer != "sdt" and not flt[0] and scope != "restricted" \
-                    and _stored_tables_match(layer, spec, exclusions, rows)[0]:
-                _, bpb = _sel_rows(os.path.join(S.ROOT, "temp", "pb_bayes_pooled.csv"),
-                                   layer, spec, exclusions)
-                if bpb:
-                    b0 = bpb[0]
-                    _gslo = b0.get("bayes_egger_slope_lo")
-                    _gshi = b0.get("bayes_egger_slope_hi")
-                    _ppos = b0.get("bayes_egger_slope_p_pos")
-                    if _ap_num(b0.get("bayes_egger_slope")) not in ("–", None):
-                        synth_tables.append({
-                            "title": "Bayesian small-study-effect analysis",
-                            "columns": ["Term", "Estimate", "95% CrI"],
-                            "rows": [
-                                {"Term": "PET (SE-regression intercept)",
-                                 "Estimate": _ap_num(b0.get("bayes_pet_intercept")),
-                                 "95% CrI": _ap_ci(b0.get("bayes_pet_lo"), b0.get("bayes_pet_hi"))},
-                                {"Term": "Egger asymmetry (slope on SE)",
-                                 "Estimate": _ap_num(b0.get("bayes_egger_slope")),
-                                 "95% CrI": _ap_ci(_gslo, _gshi)},
-                            ],
-                            "note": (f"Bayesian meta-regression of the effect on its standard error "
-                                     f"(k = {b0.get('k')}); posterior P(slope > 0) = "
-                                     f"{_ap_num(_ppos, 3)}. Positive slope = small-study effect.")})
-                        synth_paras.append(
-                            f"A Bayesian meta-regression of the effect on its standard error gave an "
-                            f"intercept (PET) of {_ap_num(b0.get('bayes_pet_intercept'))} and a slope "
-                            f"(Egger asymmetry) of {_ap_num(b0.get('bayes_egger_slope'))} "
-                            f"(95% CrI {_ap_ci(_gslo, _gshi)}).")
+                f"A Bayesian meta-regression of the effect on its standard error gave an "
+                f"intercept (PET) of {_ap_num(b0.get('bayes_pet_intercept'))} and a slope of "
+                f"{_ap_num(b0.get('bayes_egger_slope'))}, 95% CrI {slope_ci}.")
     results.append({"heading": "Synthesis of effects", "paragraphs": synth_paras,
                     "tables": synth_tables})
 
-    rows_all = rows
-    sub_tables = []
+    # ---------------- subgroups, sensitivity, moderators ----------------
+    sub_tables, sub_paras = [], []
+    dl_note = ("DerSimonian-Laird random effects per subset; contrasts are treated as "
+               "independent.")
+
+    def stored(name):
+        return _sel_rows(os.path.join(S.ROOT, "temp", name), layer, spec, exclusions)[1]
+
+    def est_ci(r):
+        return {"Estimate": _ap_num(r.get("est")), "95% CI": _ap_ci(r.get("lo"), r.get("hi"))}
+
     # The pipeline's robustness tables are only quoted when they describe the
     # same rows as this report; otherwise the report says what it left out.
-    base = _apa_rows(layer, spec, exclusions, include_fully_within=fully_within)
-    stored_ok, stored_k = _stored_tables_match(layer, spec, exclusions, base)
-    whole_set = not flt[0] and scope != "restricted"
-    use_stored = stored_ok and whole_set
     _stored_sections = [("domain", "outcome domain"), ("intervention", "intervention type"),
                         ("data_available", "primary-data availability"),
                         ("metric", "effect-size metric"), ("r_sensitivity", "pretest correlation"),
                         ("exclusions", "author exclusions"), ("leave_one_out", "leave-one-out"),
                         ("bias", "publication bias")]
-    domain_ok = stored_ok and not flt[0]
     omitted = [label for key, label in _stored_sections
-               if key in analyses and not use_stored and not (key == "domain" and domain_ok)
-               and not (key == "bias" and layer == "sdt" and use_stored)]
-    omitted_note = ""
-    if omitted:
-        why = ("the report is restricted to a subgroup or to susceptibility outcomes and the "
-               "stored tables cover the whole specification" if stored_ok else
-               "the stored tables do not match the current rows of this specification "
-               "(recompute the analysis, or they are not built for this specification)")
-        omitted_note = (f"The following analyses are not reported because {why}: "
-                        + ", ".join(omitted) + ".")
+               if key in analyses and not use_stored and not (key == "domain" and domain_ok)]
+
     if "domain" in analyses and domain_ok:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_domain.csv"), layer, spec, exclusions)
-        if scope == "restricted":
-            rows = [r for r in rows if r.get("dv_domain") in SUSCEPTIBILITY]
-        if rows:
-            t = [{"Outcome domain": _apa_domain(r.get("dv_domain")), "k": r.get("k"),
-                  "Studies": r.get("n_studies"), "Estimate": _ap_num(r.get("est")),
-                  "95% CI": _ap_ci(r.get("lo"), r.get("hi"))} for r in rows]
-            sub_tables.append({"title": "Pooled effects by outcome domain",
+        t = [dict({"Outcome domain": _level_label("dv_domain", r.get("dv_domain")), "k": _n(r.get("k")),
+                   "Studies": _n(r.get("n_studies"))}, **est_ci(r))
+             for r in stored("pb_domain.csv")
+             if scope != "restricted" or r.get("dv_domain") in SUSCEPTIBILITY]
+        if t:
+            sub_tables.append({"title": "Pooled Effects by Outcome Domain",
                                "columns": ["Outcome domain", "k", "Studies", "Estimate", "95% CI"],
-                               "rows": t})
+                               "rows": t, "note": dl_note})
     if "intervention" in analyses and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_intervention_type.csv"),
-                               layer, spec, exclusions)
-        if rows:
-            t = [{"Intervention type": r.get("intervention_type"), "k": r.get("k"),
-                  "Studies": r.get("n_studies"), "Estimate": _ap_num(r.get("est")),
-                  "95% CI": _ap_ci(r.get("lo"), r.get("hi"))} for r in rows]
-            sub_tables.append({"title": "Pooled effects by intervention type",
-                               "columns": ["Intervention type", "k", "Studies", "Estimate", "95% CI"],
-                               "rows": t})
+        t = [dict({"Intervention type": r.get("intervention_type"), "k": _n(r.get("k")),
+                   "Studies": _n(r.get("n_studies"))}, **est_ci(r))
+             for r in stored("pb_intervention_type.csv")]
+        if t:
+            sub_tables.append({
+                "title": "Pooled Effects by Intervention Type",
+                "columns": ["Intervention type", "k", "Studies", "Estimate", "95% CI"], "rows": t,
+                "note": dl_note + " An experiment with several intervention types counts under "
+                                  "each, so k adds up to more than the total."})
     if "data_available" in analyses and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_moderator.csv"), layer, spec, exclusions)
-        if rows:
-            t = [{"Moderator": r.get("moderator"), "Level": r.get("level_label"), "k": r.get("k"),
-                  "Estimate": _ap_num(r.get("est")), "95% CI": _ap_ci(r.get("lo"), r.get("hi"))}
-                 for r in rows]
-            sub_tables.append({"title": "Pooled effects by primary-data availability",
-                               "columns": ["Moderator", "Level", "k", "Estimate", "95% CI"],
-                               "rows": t})
+        t = [dict({"Level": r.get("level_label"), "k": _n(r.get("k"))},
+                  **dict(est_ci(r), p=_ap_p(r.get("p")) if r.get("p") not in (None, "") else ""))
+             for r in stored("pb_moderator.csv")]
+        if t:
+            sub_tables.append({
+                "title": "Pooled Effects by Primary-Data Availability",
+                "columns": ["Level", "k", "Estimate", "95% CI", "p"], "rows": t,
+                "note": dl_note + " The difference is the slope of a separate meta-regression "
+                                  "with inverse sampling-variance (fixed-effect) weights and "
+                                  "cluster-robust (CR1) standard errors, so it need not equal the "
+                                  "difference of the two pooled values."})
     if "metric" in analyses and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_metric_family.csv"), layer, spec, exclusions)
-        if rows:
-            t = [{"Metric family": _apa_metric(r.get("metric")), "k": r.get("k"), "Estimate": _ap_num(r.get("est")),
-                  "95% CI": _ap_ci(r.get("lo"), r.get("hi"))} for r in rows]
-            sub_tables.append({"title": "Pooled effects by effect-size metric family",
-                               "columns": ["Metric family", "k", "Estimate", "95% CI"], "rows": t})
-    if "r_sensitivity" in analyses and layer == "meta" and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_r_sensitivity.csv"), layer, spec, exclusions)
-        if rows:
-            t = [{"Specification": _apa_spec(r.get("spec")), "r": r.get("r_used"), "k": r.get("k"),
-                  "Estimate": _ap_num(r.get("est")), "95% CI": _ap_ci(r.get("lo"), r.get("hi"))}
-                 for r in rows]
-            sub_tables.append({"title": "Sensitivity to the assumed pretest correlation (r)",
-                               "columns": ["Specification", "r", "k", "Estimate", "95% CI"], "rows": t})
+        t = [dict({"Metric family": _apa_metric(r.get("metric")), "k": _n(r.get("k"))}, **est_ci(r))
+             for r in stored("pb_metric_family.csv")]
+        if t:
+            sub_tables.append({"title": "Pooled Effects by Effect-Size Metric Family",
+                               "columns": ["Metric family", "k", "Estimate", "95% CI"], "rows": t,
+                               "note": dl_note})
+    if "r_sensitivity" in analyses and layer == "meta" and use_stored and spec.startswith("did"):
+        with_r = [r for r in stored("pb_r_sensitivity.csv") if r.get("r_used") not in (None, "")]
+        if len({r.get("r_used") for r in with_r}) > 1:
+            t = [dict({"r": _ap_bounded(r.get("r_used"), 1), "k": _n(r.get("k"))}, **est_ci(r))
+                 for r in with_r]
+            sub_tables.append({"title": "Sensitivity to the Assumed Pretest-Posttest Correlation",
+                               "columns": ["r", "k", "Estimate", "95% CI"], "rows": t,
+                               "note": dl_note + " Only derived differences in differences "
+                                                 "depend on r."})
+        else:
+            sub_paras.append("Sensitivity to the assumed pretest-posttest correlation is not "
+                             "reported: the stored tables hold only one value of r.")
     if "exclusions" in analyses and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_exclusions_onoff.csv"),
-                               layer, spec, exclusions)
-        if rows:
-            t = [{"Specification": _apa_spec(r.get("spec")), "k (applied)": r.get("on_k"),
-                  "Estimate (applied)": _ap_num(r.get("on_est")),
-                  "Estimate (ignored)": _ap_num(r.get("off_est")),
-                  "Change": _ap_num(r.get("delta_off_minus_on"))} for r in rows]
-            sub_tables.append({"title": "Author exclusions: applied vs ignored",
-                               "columns": ["Specification", "k (applied)", "Estimate (applied)",
-                                           "Estimate (ignored)", "Change"], "rows": t})
+        # one stored row compares both settings
+        t = [{"k (applied)": _n(r.get("on_k")), "Estimate (applied)": _ap_num(r.get("on_est")),
+              "k (ignored)": _n(r.get("off_k")), "Estimate (ignored)": _ap_num(r.get("off_est")),
+              "Change": _ap_num(r.get("delta_off_minus_on"))}
+             for r in stored("pb_exclusions_onoff.csv")]
+        if t:
+            sub_tables.append({
+                "title": "Author Exclusions Applied Versus Ignored",
+                "columns": ["k (applied)", "Estimate (applied)", "k (ignored)",
+                            "Estimate (ignored)", "Change"], "rows": t,
+                "note": "DerSimonian-Laird estimates. " + (
+                    "The exclusion rules were re-applied to the participant data."
+                    if layer == "sdt" else
+                    "Ignoring exclusions recomputes an effect from the participant data where "
+                    "the coded contrast could be matched; other contrasts keep the coded value.")})
+
     _cat = _moderator_catalog()
     kind_of = _cat["kinds"]
     label_of = {m["name"]: m.get("label", m["name"]) for m in _cat["moderators"]}
-    mod_para = []
     mod_figures = []
     # Bookkeeping for the export's own verification: which selected moderators
     # produced a subgroup table, which produced a figure, and which were
     # skipped (no fitted model, or no estimated levels to draw).
     mod_audit = {"fitted": [], "figure": [], "skipped_no_fit": {},
                  "skipped_empty_figure": []}
+    cols = (["Term", "k", "Post. mean", "95% CrI", "BF₁₀", "P(β > 0)"]
+            if model == "bayes" else ["Term", "k", "Estimate", "SE", "95% CI", "p"])
     for name in moderator_names:
         label = label_of.get(name, name)
         kind = kind_of.get(name, "categorical")
         try:
-            fit, kept = _apa_moderator(name, label, kind, rows_all, model, priors)
+            fit, kept = _apa_moderator(name, label, kind, rows, model, priors)
         except Exception:
             fit, kept = None, []
         if not fit:
@@ -1555,9 +1780,9 @@ def _apa_context(payload):
                 "too few contrasts carry this moderator" if len(kept) < 6 else
                 "the two-level design could not be fitted "
                 "(fewer studies than moderator levels)")
+            sub_paras.append(f"No model could be fitted for {label}: too few contrasts or "
+                             "studies carry the moderator.")
             continue
-        cols = (["Term", "k", "Post. mean", "95% CrI", "BF₁₀", "p"] if model == "bayes"
-                else ["Term", "k", "Estimate", "SE", "95% CI", "p"])
         sub_tables.append({"title": fit["title"], "columns": cols, "rows": fit["rows"],
                            "note": _model_note(fit)})
         mod_audit["fitted"].append(name)
@@ -1576,84 +1801,84 @@ def _apa_context(payload):
             # name in Results/figures must not be embedded instead
             _p = _figure_path(_fgs[0]["file"]) if _fgs else None
             if _p and os.path.isfile(_p):
-                mod_figures.append({"title": f"Moderator: {label}", "path": _p})
+                mod_figures.append({
+                    "title": f"Effects by {label}", "path": _p,
+                    "note": ("Each point is one contrast; the line is a weighted least-squares "
+                             "fit with inverse sampling-variance weights."
+                             if kind == "continuous" else
+                             ("Posterior means with 95% credible intervals per level, from a "
+                              "separate model for each level." if model == "bayes" else
+                              "DerSimonian-Laird estimates with 95% confidence intervals per "
+                              "level; contrasts are treated as independent.")
+                             + " These are descriptive and differ from the regression "
+                               "coefficients.")})
                 mod_audit["figure"].append(name)
             else:
                 mod_audit["skipped_empty_figure"].append(name)
         except Exception:
             mod_audit["skipped_empty_figure"].append(name)
-    if moderator_names:
-        comb = _apa_combined_moderators(moderator_names, apa_interactions,
-                                        rows_all, model, priors)
+    if len(moderator_names) > 1:
+        comb = _apa_combined_moderators(moderator_names, apa_interactions, rows, model, priors,
+                                        kind_of)
         if comb:
-            cols = (["Term", "k", "Post. mean", "95% CrI", "BF₁₀", "p"] if model == "bayes"
-                    else ["Term", "k", "Estimate", "SE", "95% CI", "p"])
             note = _model_note(comb)
             if comb.get("dropped_terms"):
                 note += " Dropped collinear term(s): " + "; ".join(comb["dropped_terms"]) + "."
             sub_tables.append({"title": comb["title"], "columns": cols, "rows": comb["rows"],
                                "note": note})
-            mod_para.append(f"A combined model including all {len(moderator_names)} selected "
-                            f"moderator(s) was also fitted.")
+            sub_paras.append(f"A combined model with all {len(moderator_names)} selected "
+                             "moderators was also fitted.")
     if "leave_one_out" in analyses and use_stored:
-        loo_cols, loo_rows = _loo_summary(layer, spec, exclusions)
+        _loo_cols, loo_rows = _loo_summary(layer, spec, exclusions)
         if loo_rows:
-            sub_tables.append({"title": "Leave-one-out influence", "columns": loo_cols,
-                               "rows": loo_rows,
-                               "note": "Each row omits one contrast or study and re-pools; "
-                                       "influential cases are flagged where omission moves the "
-                                       "estimate markedly."})
-    if sub_tables:
-        results.append({"heading": "Subgroup and moderator analyses",
-                        "paragraphs": mod_para, "tables": sub_tables})
+            sub_tables.append({
+                "title": "Leave-One-Out Influence",
+                "columns": ["Omitted unit", "Omissions", "Full estimate", "Mean", "Minimum",
+                            "Maximum", "Influential omissions", "Largest changes"],
+                "rows": [{"Omitted unit": r["Unit"], "Omissions": _n(r["k"]),
+                          "Full estimate": r["Full estimate"], "Mean": r["Mean LOO"],
+                          "Minimum": r["Min LOO"], "Maximum": r["Max LOO"],
+                          "Influential omissions": r["Influential studies"],
+                          "Largest changes": r["Most extreme LOO"]} for r in loo_rows],
+                "note": "Each omission leaves out one contrast or one study and re-estimates "
+                        "the DerSimonian-Laird model. An omission is influential when the 95% "
+                        "CI without it excludes the full estimate. Values in parentheses are "
+                        "the change of the estimate."})
+    if sub_tables or sub_paras:
+        results.append({"heading": "Subgroup, sensitivity and moderator analyses",
+                        "paragraphs": sub_paras, "tables": sub_tables})
 
     if "bias" in analyses and layer == "sdt" and use_stored:
         # For the SDT layer the meta publication-bias battery is not meaningful;
         # report the decomposition into true score, fake score and response bias
         # (discrimination is already the pooled effect in the synthesis table).
-        _, comps = _sel_rows(os.path.join(S.ROOT, "temp", "pb_sdt_components.csv"),
-                             layer, spec, exclusions)
+        comps = stored("pb_sdt_components.csv")
         if comps:
-            rows = [{"Component": c.get("component"), "k": c.get("k"),
-                     "n_studies": c.get("n_studies"), "Estimate": _ap_num(c.get("est")),
-                     "95% CI": _ap_ci(c.get("lo"), c.get("hi"))} for c in comps]
-            para = ("Signal-detection components: the estimated mean endorsement of true "
-                    "stimuli (true score), of false stimuli (fake score) and the response bias "
-                    "(criterion c = −0.5[z(HR) + z(FAR)]; positive = conservative, "
-                    "negative = liberal) are reported separately as intervention-vs-control "
-                    "differences. The intervention effect on discrimination (Δd′, "
-                    "d′ = z(HR) − z(FAR)) is given in the synthesis table above; the arm-pooled "
-                    "discrimination level is an auxiliary quantity, not the effect.")
-            results.append({"heading": "SDT components (true score, fake score, response bias)",
-                            "paragraphs": [para],
-                            "tables": [{"title": "True score, fake score and response bias",
-                                        "columns": ["Component", "k", "n_studies", "Estimate", "95% CI"],
-                                        "rows": rows}]})
+            t = [dict({"Component": c.get("component"), "k": _n(c.get("k")),
+                       "Studies": _n(c.get("n_studies"))}, **est_ci(c)) for c in comps]
+            para = ("Table values are intervention-minus-control differences. The true score is "
+                    "the mean outcome on true items and the fake score the mean outcome on false "
+                    "items, both on a 0–1 scale on which higher is correct (for false items: "
+                    "more rejection). The response bias is criterion c = −0.5[z(HR) + "
+                    "z(FAR)]; a positive difference means more conservative responding.")
+            results.append({
+                "heading": "Signal-detection components", "paragraphs": [para],
+                "tables": [{"title": "True Score, Fake Score and Response Bias",
+                            "columns": ["Component", "k", "Studies", "Estimate", "95% CI"],
+                            "rows": t, "note": dl_note}]})
     elif "bias" in analyses and layer != "sdt" and use_stored:
-        cols, rows = _sel_rows(os.path.join(S.ROOT, "temp", "pb_publication_bias.csv"),
-                               layer, spec, exclusions)
-        if rows:
-            r = rows[0]
-            bias = [{"Test": "Egger's asymmetry (slope on SE)", "Value": _ap_num(r.get("egger_slope")),
-                     "Statistic": f"t = {_ap_num(r.get('egger_slope_t'))}",
-                     "p": _ap_p(r.get("egger_slope_p"))},
-                    {"Test": "PET (Egger intercept)", "Value": _ap_num(r.get("egger_intercept")),
-                     "Statistic": f"t = {_ap_num(r.get('egger_t'))}", "p": _ap_p(r.get("egger_p"))},
-                    {"Test": "PEESE", "Value": _ap_num(r.get("peese")),
-                     "Statistic": "", "p": _ap_p(r.get("peese_p"))},
-                    {"Test": "Trim-and-fill (adjusted)", "Value": _ap_num(r.get("tf_adj_est")),
-                     "Statistic": f"k0 = {r.get('tf_k0')}", "p": ""}]
-            results.append({"heading": "Publication bias", "paragraphs": [
-                f"Egger's regression asymmetry test (slope of the effect on its standard error) "
-                f"was {_ap_num(r.get('egger_slope'))} (t = {_ap_num(r.get('egger_slope_t'))}, "
-                f"p {_ap_p(r.get('egger_slope_p'))}); the PET bias-adjusted estimate was "
-                f"{_ap_num(r.get('egger_intercept'))}. Preferred PET-PEESE estimator: "
-                f"{r.get('pet_peese_prefer', '–')} = {_ap_num(r.get('pet_peese_est'))}."],
-                "tables": [{"title": "Publication-bias analyses",
-                            "columns": ["Test", "Value", "Statistic", "p"], "rows": bias}]})
+        bias_rows = stored("pb_publication_bias.csv")
+        if bias_rows:
+            results.append(_bias_section(bias_rows[0]))
 
-    if omitted_note:
-        results.append({"heading": "Analyses not reported", "paragraphs": [omitted_note]})
+    if omitted:
+        why = ("the report is restricted to a subgroup or to susceptibility outcomes and the "
+               "stored tables cover the whole specification" if stored_ok else
+               "the stored tables do not match the current rows of this specification "
+               "(recompute the analysis, or they are not built for this specification)")
+        results.append({"heading": "Analyses not reported", "paragraphs": [
+            f"The following analyses are not reported because {why}: " + ", ".join(omitted)
+            + "."]})
 
     # (Inter-rater reliability is reported once, in the Method above — not here.)
 
@@ -1662,24 +1887,13 @@ def _apa_context(payload):
         forest = [f for f in figs if f.get("ext") == ".png" and f.get("kind") == "forest"
                   and f.get("layer") == layer and f.get("spec") == spec] if use_stored else []
         section = {"heading": "Figures", "paragraphs": [], "tables": [], "figures": []}
-        n_forest = 0
         for f in forest[:1]:
             p = os.path.join(_figures_dir(), f["stem"] + ".png")
             if os.path.isfile(p):
-                section["figures"].append({"title": _human_mod_label(f.get("stem")), "path": p})
-                n_forest += 1
+                section["figures"].append({"title": f"Forest Plot: {spec_label}", "path": p})
         # One figure for EACH moderator that was included (never a DV-type fallback).
         section["figures"] += mod_figures
         if section["figures"]:
-            _bits = []
-            if n_forest:
-                _bits.append("the specification forest")
-            if mod_figures:
-                _bits.append(f"one figure per moderator ({len(mod_figures)})")
-            section["paragraphs"] = [
-                f"Figures for the {_APA_LAYER.get(layer, layer)} layer "
-                f"({_APA_SPEC.get(spec, spec)}) are reproduced below: "
-                + " and ".join(_bits) + "."]
             results.append(section)
 
     generated = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -1689,12 +1903,66 @@ def _apa_context(payload):
         "priors": priors,
         "methods": methods,
         "results": results,
+        "references": sorted((_REFERENCES[k] for k in refs), key=str.lower),
         "_table_no": 1, "_figure_no": 1,
         "prisma": counts,
         "layer": layer, "spec": spec, "exclusions": exclusions, "model": model,
         "_moderator_audit": mod_audit,
     }
     return ctx
+
+
+def _bias_section(r):
+    """The publication-bias paragraph and table of one stored row."""
+    k = int(float(r.get("k") or 0))
+    df = max(0, k - 2)
+    side = str(r.get("tf_side") or "")
+    where = "above" if side.startswith("right") else "below" if side.startswith("left") else ""
+    try:
+        k0 = int(float(r.get("tf_k0")))
+    except (TypeError, ValueError):
+        k0 = None
+    prefer = r.get("pet_peese_prefer") or "–"
+    adjusted = (f"{_ap_num(r.get('pet_peese_est'))}, 95% CI "
+                f"{_ap_ci(r.get('pet_peese_lo'), r.get('pet_peese_hi'))}")
+    text = [
+        f"In Egger's regression the slope of the effect on its standard error was b = "
+        f"{_ap_num(r.get('egger_slope'))}, SE = {_ap_num(r.get('egger_slope_se'))}, "
+        f"t({df:,}) = {_ap_num(r.get('egger_slope_t'))}, {_p_text(r.get('egger_slope_p'))}. The "
+        f"PET intercept was {_ap_num(r.get('egger_intercept'))}, "
+        f"{_p_text(r.get('egger_p'))}, so the {prefer} estimate applies: {adjusted}."]
+    if k0 is not None:
+        text.append(
+            f"Trim-and-fill imputed k₀ = {k0:,} effects"
+            + (f" {where} the pooled estimate" if k0 and where else "")
+            + f", giving an adjusted DerSimonian-Laird estimate of {_ap_num(r.get('tf_adj_est'))}, "
+              f"95% CI {_ap_ci(r.get('tf_adj_lo'), r.get('tf_adj_hi'))}.")
+    if r.get("pcurve_status") == "ok":
+        text.append(
+            f"Of the {_n(r.get('pc_n_sig'))} effects with p < .05, "
+            f"{_ap_num(100 * float(r.get('pc_prop_below_025')), 1)}% had p < .025 (binomial test "
+            f"of right skew, {_p_text(r.get('pc_p_right_skew'))}).")
+    else:
+        text.append("The p-curve was not assessed (too few significant effects).")
+    table = [
+        {"Analysis": "Egger asymmetry (slope on SE)", "Estimate": _ap_num(r.get("egger_slope")),
+         "SE": _ap_num(r.get("egger_slope_se"), 3), "95% CI": "",
+         "Statistic": f"t({df:,}) = {_ap_num(r.get('egger_slope_t'))}",
+         "p": _ap_p(r.get("egger_slope_p"))},
+        {"Analysis": "PET (intercept)", "Estimate": _ap_num(r.get("egger_intercept")),
+         "SE": _ap_num(r.get("egger_se"), 3), "95% CI": "",
+         "Statistic": f"t({df:,}) = {_ap_num(r.get('egger_t'))}", "p": _ap_p(r.get("egger_p"))},
+        {"Analysis": "PEESE (intercept)", "Estimate": _ap_num(r.get("peese")), "SE": "",
+         "95% CI": "", "Statistic": "", "p": _ap_p(r.get("peese_p"))},
+        {"Analysis": "Trim-and-fill (adjusted)", "Estimate": _ap_num(r.get("tf_adj_est")),
+         "SE": "", "95% CI": _ap_ci(r.get("tf_adj_lo"), r.get("tf_adj_hi")),
+         "Statistic": "" if k0 is None else f"k₀ = {k0:,}", "p": ""},
+    ]
+    return {"heading": "Publication bias", "paragraphs": [" ".join(text)], "tables": [{
+        "title": "Publication-Bias Analyses",
+        "columns": ["Analysis", "Estimate", "SE", "95% CI", "Statistic", "p"], "rows": table,
+        "note": f"k = {k:,} contrasts, treated as independent. PET = precision-effect test; "
+                "PEESE = precision-effect estimate with standard error."}]}
 
 @bp.get("/api/analysis/prisma.png")
 def api_analysis_prisma_png():
