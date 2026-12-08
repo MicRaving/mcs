@@ -681,7 +681,6 @@ body.view-analysis #coder-mode { display: none !important; }
 .field-label .req { color: var(--danger); }
 .field-label .name { font: 10.5px/1 var(--mono); color: var(--faint); font-weight: 500; }
 .field-hint { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
-.group-sizes-field .field-label { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
 .field.compact { padding-top: 1px; padding-bottom: 1px; }
 .field.compact .field-label { font-size: 12px; min-height: 28px; }
 .auto-tag {
@@ -691,7 +690,6 @@ body.view-analysis #coder-mode { display: none !important; }
 @container codeform (max-width: 460px) {
   .field { grid-template-columns: minmax(0, 1fr); }
   .field .field-label { min-height: 22px; }
-  .dv-bind .field { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* help: a small "i" after the label; the text floats in a popover */
@@ -731,7 +729,7 @@ body.view-analysis #coder-mode { display: none !important; }
 .field .control > .input { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
 .field .control > .textarea { min-height: 52px; }
 .field .control > .input.num { width: 132px; max-width: 100%; }
-.input.num, .dv-grid-input, .gs-input { text-align: right; font-variant-numeric: tabular-nums; }
+.input.num, .dv-grid-input { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* short option lists: a row of buttons, none pressed while unset */
 .choice-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 30px; }
