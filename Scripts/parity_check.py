@@ -292,8 +292,9 @@ def _check_subgroup():
             continue
         n += 1
         add(f"subgroup/dv_domain/{r.get('label')} k vs pb_domain", r.get("k"), hit.get("k"))
+        # the app's subgroup rows name the DL estimate ``dl_est``; pb_domain pools DL
         add(f"subgroup/dv_domain/{r.get('label')} est vs pb_domain",
-            r.get("est"), hit.get("est"))
+            r.get("dl_est"), hit.get("est"))
     if not n:
         add("subgroup/dv_domain matched rows", 0, 1)
 
@@ -317,7 +318,7 @@ def _check_moderator():
         add(f"moderator/data_available/{r.get('label')} k vs pb_moderator",
             r.get("k"), hit.get("k"))
         add(f"moderator/data_available/{r.get('label')} est vs pb_moderator",
-            r.get("est"), hit.get("est"))
+            r.get("dl_est"), hit.get("est"))
     if not matched:
         add("moderator/data_available matched rows", 0, 1)
 

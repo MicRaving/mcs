@@ -75,7 +75,8 @@ def select(specs, layer, spec, exclusions, primary_r=True):
     ``didpost_*`` specs) -- live in :func:`specs_api.select_spec_rows`.
     """
     return SPECS_API.select_spec_rows(specs, layer=layer, spec=spec,
-                                      exclusions=exclusions)
+                                      exclusions=exclusions,
+                                      include_fully_within=SC.include_fully_within())
 
 
 def select_raw(specs, layer, spec, exclusions):

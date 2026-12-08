@@ -147,6 +147,16 @@ def fw_pair_mask(d, records):
     return d["study_key"].astype(str).isin(fw_study_keys(records))
 
 
+def expected_fw_datasets(fw_studies, datasets_dir):
+    """Fully-within studies with a dataset folder that the SDT build must skip.
+
+    A study excluded at full text never reaches the build, so it is not among the
+    skipped ones either.
+    """
+    return {k for k in fw_studies if os.path.isdir(os.path.join(datasets_dir, k))
+            and not SC.SE.is_fulltext_excluded(k)}
+
+
 def set_switch(on):
     if on:
         os.environ[SC.FULLY_WITHIN_ENV] = "1"
@@ -330,7 +340,11 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     try:
         import publication_bias as PB
         pb0 = len(PB.select(d0, "meta", "did_all", "on"))
-        pb1 = len(PB.select(d1, "meta", "did_all", "on"))
+        set_switch(True)        # the selector reads the switch when it is called
+        try:
+            pb1 = len(PB.select(d1, "meta", "did_all", "on"))
+        finally:
+            set_switch(False)
         check(pb1 > pb0, f"publication-bias DiD pool grows on opt-in ({pb0} -> {pb1})")
     except Exception as exc:  # pragma: no cover
         note(f"publication_bias import failed ({exc})")
@@ -344,8 +358,7 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     s0, skip0 = build_sdt(False, os.path.join(WORK, "default_sdt_specs.csv"))
     check(int(s0["study_key"].astype(str).isin(fw_studies).sum()) == 0,
           "SDT specs (default build): 0 fully-within rows")
-    fw_dataset_studies = {k for k in fw_studies
-                          if os.path.isdir(os.path.join(DS, k))}
+    fw_dataset_studies = expected_fw_datasets(fw_studies, DS)
     check(len(skip0) == len(fw_dataset_studies),
           f"SDT default build skips all {len(fw_dataset_studies)} fully-within datasets "
           f"(skipped {len(skip0)})")
