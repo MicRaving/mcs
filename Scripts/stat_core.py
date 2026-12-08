@@ -1169,8 +1169,23 @@ def _means_to_g(dv):
     return None if np.isnan(g) else (g, v, "means/sd")
 
 
-def meta_effect(dv, change=False):
+def meta_effect(dv, change=False, r=None):
     """Return (yi, vi, metric, how) for one coded DV contrast.
+
+    :func:`_coded_effect`, then on the raw-score scale: an effect the row says is
+    divided by a change-score or model residual SD is converted with the study's
+    ``prepost_r``, else ``r``, else ``contract.DEFAULT_PREPOST_R``.  Effects
+    computed from the arm descriptives already use the raw-score SD.
+    """
+    yi, vi, metric, how = _coded_effect(dv, change)
+    factor = CT.raw_scale_variance_factor(dv, r)
+    if factor is None or how in ("means/sd", "none"):
+        return yi, vi, metric, how
+    return yi * math.sqrt(factor), vi * factor, metric, how
+
+
+def _coded_effect(dv, change=False):
+    """``(yi, vi, metric, how)`` as the coding states it, before any rescaling.
 
     The one route order of both effect builders: a coded standardised effect
     (``yi``/``vi``, ``g_val``, ``d_val``, ``fisher_z``), then the arm
@@ -1213,9 +1228,9 @@ def meta_effect(dv, change=False):
     return np.nan, np.nan, "none", "none"
 
 
-def reported_effect(dv, change=False):
+def reported_effect(dv, change=False, r=None):
     """One coded/reported effect ``(yi, vi, how)``: :func:`meta_effect` without the metric."""
-    yi, vi, _metric, how = meta_effect(dv, change)
+    yi, vi, _metric, how = meta_effect(dv, change, r)
     return yi, vi, how
 
 
@@ -1231,8 +1246,11 @@ def hedges_g(m1, s1, n1, m2, s2, n2):
     return g, v
 
 
-def meta_did(dv, r=0.5):
-    """DiD from a coded DV: (post_IG - pre_IG) - (post_CG - pre_CG)."""
+def meta_did(dv, r=CT.DEFAULT_PREPOST_R):
+    """DiD from a coded DV: (post_IG - pre_IG) - (post_CG - pre_CG).
+
+    ``r`` enters the variance only; a coded ``prepost_r`` replaces it."""
+    r = CT.prepost_r(dv, r)[0]
     def arm(i):
         return (num(dv.get(f"m{i}i_pre")), num(dv.get(f"sd{i}i_pre")),
                 num(dv.get(f"n{i}i_pre")), first_num(dv, f"m{i}i_post", f"m{i}i"),
@@ -1309,7 +1327,7 @@ def meta_did(dv, r=0.5):
     if sp <= 0:
         return None
     # Baseline-imbalance guard (2026-09-27, SB_SHARED_CODE_TRAPS.md #10).
-    # The r=0.5 default is a WITHIN-PERSON pre/post correlation.  When the arms
+    # The default r is a WITHIN-PERSON pre/post correlation.  When the arms
     # are already separated at baseline the change-score route is unreliable, and
     # r=0.5 can make the derived SE far smaller than the authors' own (Wineburg et
     # al. (2022): 0.099 vs the paper's 0.44 -> ~20x the authors' weight).  Above a

@@ -3,7 +3,7 @@
 
 ``select_spec_rows`` applies, together and only here:
 
-* the ``r_used == 0.5`` primary filter for the meta-DiD layer;
+* the primary-``r`` filter for the meta-DiD layer;
 * the ``eligible_primary == 1`` filter when the column is present;
 * exclusions on/off;
 * the fully-within include/exclude switch;
@@ -25,7 +25,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as CT  # noqa: E402
 import suite_common as SC  # noqa: E402
 
-PRIMARY_R = 0.5
+PRIMARY_R = CT.DEFAULT_PREPOST_R
+
+
+def primary_r_mask(r_used):
+    """Rows of a meta-DiD table that belong to its primary ``r``.
+
+    A table holds one assumed ``r`` (rows without one do not depend on it).  A
+    table written before the default changed holds only the older value, which
+    then is its primary one.
+    """
+    ru = pd.to_numeric(r_used, errors="coerce")
+    present = ru.dropna().unique()
+    primary = PRIMARY_R
+    if len(present) == 1:
+        primary = present[0]
+    return ru.isna() | np.isclose(ru, primary)
 
 #: What each specification's ``effect`` IS.  Kept next to the selector so the app
 #: and the reports can label every synthesis row correctly.
@@ -115,8 +130,7 @@ def select_spec_rows(rows, layer=None, spec=None, exclusions="on",
     # meta-DiD r_used primary filter
     lays = set(d["layer"].astype(str)) if "layer" in d.columns else set()
     if (not lays or "meta" in lays) and "r_used" in d.columns:
-        ru = pd.to_numeric(d["r_used"], errors="coerce")
-        d = d[ru.isna() | np.isclose(ru, PRIMARY_R)]
+        d = d[primary_r_mask(d["r_used"])]
     eff = pd.to_numeric(d["effect"], errors="coerce") if "effect" in d.columns else pd.Series(dtype=float)
     var = pd.to_numeric(d["var"], errors="coerce") if "var" in d.columns else pd.Series(dtype=float)
     d = d[np.isfinite(eff) & np.isfinite(var) & (var > 0)]

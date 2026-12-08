@@ -38,6 +38,7 @@ skipped (concurrent sessions).
 Run:  python Scripts/analysis_multiverse_meta.py
 """
 import fnmatch
+import contextlib
 import glob
 import json
 import math
@@ -94,6 +95,11 @@ STD_DROPPED = []
 DUPLICATE_ROWS = {}
 #: eligible rows of the last load whose value is an unadjusted conversion of an adjusted F
 ADJUSTED_F = []
+#: eligible rows of the last load converted to the raw-score SD, rows whose coding
+#: says the paper does not name the SD, and reported changes with the field empty
+CONVERTED = []
+STANDARDISER_UNKNOWN = []
+STANDARDISER_NOT_STATED = []
 # Eligible contrasts that ``load_contrasts`` refuses outright (before any question
 # is assigned); ``refusals`` adds the per-question ones.
 REFUSED = []
@@ -111,8 +117,8 @@ FW_STUDY_KEYS = set()
 OMNIBUS_SKIPPED = []
 SPECS = ["did_all", "did_cred", "post_all", "post_cred",
          "persistence_all", "persistence_cred"]
-R_PRIMARY = 0.50
-R_SENS = [0.30, 0.50, 0.70]
+R_PRIMARY = CT.DEFAULT_PREPOST_R
+R_SENS = sorted([R_PRIMARY, *CT.PREPOST_R_SENSITIVITY])
 DID_ABS_MAX = 3.0      # |standardised DiD| implausible above this (coded SD likely a SE)
 
 # ---------------------------------------------------------------------------- helpers
@@ -225,12 +231,12 @@ def is_withheld(dv):
     return "plausible standardised range" in reason or "large-effect" in reason
 
 
-def reported_effect(dv, change=False):
+def reported_effect(dv, change=False, r=None):
     """One coded/reported effect (yi, vi, how): ``stat_core.meta_effect``'s routes.
 
     The omnibus guard has already run when the pooled builder asks.
     """
-    return SC._sc.reported_effect(dv, change)
+    return SC._sc.reported_effect(dv, change, r)
 
 
 def _cells(dv):
@@ -336,7 +342,11 @@ def _did_from_prepost(m1p, s1p, n1p, m1q, s1q, n1q,
 
 
 def did_effect(dv, r):
-    """DiD standardised by the pooled pretest SD, and its variance, for one correlation r."""
+    """DiD standardised by the pooled pretest SD, and its variance, for one correlation r.
+
+    A coded ``prepost_r`` replaces the assumed one.
+    """
+    r = CT.prepost_r(dv, r)[0]
     mult = pol_mult(dv)
     # (1) explicit pre/post fields
     m1p, s1p, n1p = num(dv.get("m1i_pre")), num(dv.get("sd1i_pre")), num(dv.get("n1i_pre"))
@@ -675,12 +685,32 @@ def refusals(coded):
     return out
 
 
+def note_standardiser(dv, y, spans, ref):
+    """Remember what the raw-score rule did to one row (``y`` is the value used)."""
+    factor = CT.raw_scale_variance_factor(dv)
+    kind = CT.effect_standardiser(dv)
+    if factor is not None:
+        r, own = CT.prepost_r(dv)
+        CONVERTED.append({**ref, "effect_standardiser": kind, "r": r,
+                          "r_source": "coded" if own else "project default",
+                          "coded_value": y / math.sqrt(factor), "value_used": y})
+    elif kind == "unknown":
+        STANDARDISER_UNKNOWN.append(ref)
+    elif not kind and spans:
+        STANDARDISER_NOT_STATED.append(ref)
+
+
 def log_refusals(rows, where):
     """Count the refused rows per question and reason into the analysis log.
 
-    Rows whose used value is an unadjusted conversion of an adjusted F are logged
-    beside them.
+    Rows whose used value is an unadjusted conversion of an adjusted F, and what
+    the raw-score standardiser rule did, are logged beside them.
     """
+    for kind, found in (("standardiser_converted", CONVERTED),
+                        ("standardiser_unknown", STANDARDISER_UNKNOWN),
+                        ("standardiser_not_stated", STANDARDISER_NOT_STATED)):
+        if found:
+            AL.log(kind, where=where, count=len(found), records=list(found))
     if ADJUSTED_F:
         AL.log("adjusted_f_converted_as_unadjusted", where=where, count=len(ADJUSTED_F),
                records=list(ADJUSTED_F))
@@ -714,6 +744,9 @@ def load_contrasts(verbose=True, force=False, scope="core"):
     OMNIBUS_SKIPPED.clear()
     REFUSED.clear()
     ADJUSTED_F.clear()
+    CONVERTED.clear()
+    STANDARDISER_UNKNOWN.clear()
+    STANDARDISER_NOT_STATED.clear()
     for p in sorted(glob.glob(os.path.join(EXTRACT, "*.json"))):
         key = os.path.splitext(os.path.basename(p))[0]
         # Whole-study full-text exclusion agreed by coders in Coding Studio.  The
@@ -840,6 +873,8 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                 ry, rv, rh = reported_effect(dv, change=spans)
                 if is_unadjusted_conversion_of_adjusted_f(dv, ry):
                     ADJUSTED_F.append(_row_ref(key, o.get("Study_ID"), i + 1, dv))
+                if np.isfinite(ry) and rh != "means/sd":
+                    note_standardiser(dv, ry, spans, _row_ref(key, o.get("Study_ID"), i + 1, dv))
                 cy, cv, ch = cells_post(dv)
                 pol_known = dv.get("dv_polarity") in (0, 1)
                 if spans:
@@ -882,6 +917,15 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     prepost_y, prepost_v, prepost_src = pol_mult(dv) * ry, rv, f"reported:prepost:{rh}"
                 else:
                     prepost_y, prepost_v, prepost_src = np.nan, np.nan, ""
+                # the same value under the sensitivity correlations (only converted
+                # rows differ)
+                prepost_at = {}
+                for r in CT.PREPOST_R_SENSITIVITY:
+                    if prepost_src:
+                        y_r, v_r, _how = reported_effect(dv, change=True, r=r)
+                        prepost_at[r] = (pol_mult(dv) * y_r, v_r)
+                    else:
+                        prepost_at[r] = (np.nan, np.nan)
                 # Explicit follow-up (persistence) effect: the reported effect at the
                 # follow-up timepoint.  The posttest cell helper is NOT used here (it would
                 # pick up the immediate posttest), so a follow-up never borrows an immediate
@@ -936,6 +980,8 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     "did_src": did[R_PRIMARY][2],
                     "did_yi_30": did[0.30][0], "did_vi_30": did[0.30][1],
                     "did_yi_70": did[0.70][0], "did_vi_70": did[0.70][1],
+                    "prepost_yi_30": prepost_at[0.30][0], "prepost_vi_30": prepost_at[0.30][1],
+                    "prepost_yi_70": prepost_at[0.70][0], "prepost_vi_70": prepost_at[0.70][1],
                     "did_inputs": json.dumps(did[R_PRIMARY][3], default=str)
                     if did[R_PRIMARY][3] else "",
                 }
@@ -961,6 +1007,56 @@ TRANSFER_ALL = "ALL (mixed constructs)"
 TRANSFER_PRODUCT = "pb_transfer.csv"
 
 
+@contextlib.contextmanager
+def keeping_diagnostics():
+    """Build another pool without overwriting what the core load recorded."""
+    kept = (METACOG_DROPPED, STD_DROPPED, OMNIBUS_SKIPPED, REFUSED, ADJUSTED_F, FW_STUDY_KEYS,
+            DUPLICATE_ROWS, CONVERTED, STANDARDISER_UNKNOWN, STANDARDISER_NOT_STATED)
+    saved = [type(store)(store) for store in kept]
+    try:
+        yield
+    finally:
+        for store, old in zip(kept, saved):
+            store.clear()
+            (store.extend if isinstance(store, list) else store.update)(old)
+
+
+def r_sensitivity_results(coded=None):
+    """The pre->post pools at the default r and at the sensitivity values.
+
+    Rows with a coded ``prepost_r`` keep it; converted values and the variances
+    of derived differences in differences move with the assumed one.
+    """
+    rows = []
+    with keeping_diagnostics():
+        if coded is None:
+            coded = load_contrasts(verbose=False, force=True)[0]
+        for spec in ("did_all", "did_cred") if len(coded) else ():
+            for r in R_SENS:
+                frame = coded
+                if r != R_PRIMARY:
+                    tag = int(round(r * 100))
+                    frame = coded.assign(**{f"{c}": coded[f"{c}_{tag}"] for c in
+                                            ("did_yi", "did_vi", "prepost_yi", "prepost_vi")})
+                d = build_spec(frame, spec)
+                if not len(d):
+                    continue
+                d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
+                pool = primary_composite_frames(d)[0]
+                pool = pool[pool["spec_yi"].abs() <= DID_ABS_MAX]
+                if not len(pool):
+                    continue
+                dl = SC.dl_random(pool["spec_yi"], pool["spec_vi"])
+                dep = SC.pool_dependence(pool["spec_yi"], pool["spec_vi"], pool["cluster_id"],
+                                         pool["study_key"])
+                rows.append({"layer": "meta", "spec": spec, "exclusions": "on", "r_used": r,
+                             "k": dl["k"], "n_studies": pool["study_key"].nunique(),
+                             **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
+                             **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
+                                                    "rve_est", "rve_lo", "rve_hi")}})
+    return rows
+
+
 def transfer_results(force=False):
     """``(pooled, rows)`` of the transfer pool, per question.
 
@@ -969,11 +1065,8 @@ def transfer_results(force=False):
     confidence, else the DV domain) beside the overall line.  The diagnostics of
     the preceding core load are left as they were.
     """
-    kept = (METACOG_DROPPED, STD_DROPPED, OMNIBUS_SKIPPED, REFUSED, ADJUSTED_F, FW_STUDY_KEYS,
-            DUPLICATE_ROWS)
-    saved = [type(store)(store) for store in kept]
     pooled, rows = [], []
-    try:
+    with keeping_diagnostics():
         coded = load_contrasts(verbose=False, force=force, scope="transfer")[0]
         for question, spec in QUESTION_SPECS if len(coded) else ():
             d = build_spec(coded, spec)
@@ -990,10 +1083,6 @@ def transfer_results(force=False):
                 pooled.append({"question": question, "group": group,
                                **SC.pool_dependence(g["spec_yi"], g["spec_vi"],
                                                     g["cluster_id"], g["study_key"])})
-    finally:
-        for store, old in zip(kept, saved):
-            store.clear()
-            (store.extend if isinstance(store, list) else store.update)(old)
     return (pd.DataFrame(pooled),
             pd.concat(rows, ignore_index=True) if rows else pd.DataFrame())
 
