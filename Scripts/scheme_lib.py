@@ -81,7 +81,7 @@ CONDITION_OPS = (
 
 #: Effect-size families a metrics block may offer.
 EFFECT_FAMILIES = (
-    "descriptives", "t", "F", "r", "yi", "d_g", "odds_ratio", "risk_ratio",
+    "descriptives", "t", "F", "r", "fisher_z", "yi", "d_g", "odds_ratio", "risk_ratio",
     "beta", "eta2p", "chi2",
 )
 
@@ -134,6 +134,7 @@ METRIC_ROLES = (
     "n1_pre", "m1_pre", "sd1_pre", "n2_pre", "m2_pre", "sd2_pre",
     "n1_post", "m1_post", "sd1_post", "n2_post", "m2_post", "sd2_post",
     "t", "df_num", "df_den", "F", "chi2", "z", "r", "p", "p_censored",
+    "fisher_z", "fisher_z_se",
     "yi", "vi", "sei",
     "d", "g", "d_se", "g_se", "d_ci_low", "d_ci_high", "g_ci_low", "g_ci_high",
     "or", "or_ci_low", "or_ci_high", "log_odds",
@@ -254,6 +255,7 @@ LEGACY_ROLE_ALIASES = {
     "n2i": "n2", "m2i": "m2", "sd2i": "sd2",
     "t_val": "t", "F_val": "F", "df_num": "df_num", "df_den": "df_den",
     "z_val": "z", "chi2_val": "chi2", "r_val": "r", "p_val": "p",
+    "fisher_z": "fisher_z", "fisher_z_se": "fisher_z_se",
     "p_censored": "p_censored", "n_total": "n_total",
     "beta_val": "beta", "beta_se": "beta_se",
     "log_odds": "log_odds", "odds_ratio": "or",

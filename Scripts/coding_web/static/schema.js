@@ -51,13 +51,14 @@
   const NUMERIC_OPS = ["gt", "gte", "lt", "lte"];
   const LIST_OPS = ["in", "not_in"];
 
-  const FAMILY_ORDER = ["descriptives", "t", "F", "r", "yi", "d_g", "odds_ratio",
+  const FAMILY_ORDER = ["descriptives", "t", "F", "r", "fisher_z", "yi", "d_g", "odds_ratio",
     "beta", "eta2p", "chi2"];
   const FAMILY_LABEL = {
     descriptives: "Descriptives (n, M, SD)",
     t: "t statistic",
     F: "F statistic",
     r: "Correlation r",
+    fisher_z: "Fisher z",
     yi: "Effect size yi",
     d_g: "Cohen's d / Hedges' g",
     odds_ratio: "Odds ratio / risk ratio",
@@ -88,6 +89,11 @@
     ],
     r: [
       { name: "r_val", label: "Correlation r", type: "number", editor: "number", role: "r" },
+      { name: "n_total", label: "Total N", type: "integer", editor: "number", role: "n_total" },
+    ],
+    fisher_z: [
+      { name: "fisher_z", label: "Fisher z", type: "number", editor: "number", role: "fisher_z" },
+      { name: "fisher_z_se", label: "Fisher z standard error", type: "number", editor: "number", role: "fisher_z_se" },
       { name: "n_total", label: "Total N", type: "integer", editor: "number", role: "n_total" },
     ],
     yi: [

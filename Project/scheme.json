@@ -5099,6 +5099,72 @@
     }
    },
    {
+    "name": "fisher_z",
+    "label": "Fisher z",
+    "group": "DV_Metrics",
+    "scope": "metric",
+    "type": "number",
+    "base_type": "number",
+    "nullable": true,
+    "editor": "number",
+    "options": [],
+    "vocab": [],
+    "controlled_values": [],
+    "legacy_options": [],
+    "columns": [],
+    "role": "fisher_z",
+    "layer": "numbers",
+    "advanced": true,
+    "required": false,
+    "derived": false,
+    "moderator": true,
+    "description": "Fisher's z of the contrast's two-group correlation (point-biserial r, phi, ...), signed like the effect (positive = group 1 higher). Converted to Hedges' g: r = tanh(z), then r to d with n1/n2 or N.",
+    "instruction": "Part of the 'Fisher z' effect route: fisher_z + (n1i and n2i, n_total or fisher_z_se). Enter Fisher's z of the two-group correlation here, NEVER in yi: yi is read as d/g, and a z there halves the effect. Sign it like the effect (positive = group 1 higher).",
+    "show_if": null,
+    "required_if": null,
+    "module": null,
+    "module_options": {},
+    "kind": null,
+    "source": {},
+    "coder": {
+     "auto": true,
+     "hidden": false
+    }
+   },
+   {
+    "name": "fisher_z_se",
+    "label": "Fisher z, standard error",
+    "group": "DV_Metrics",
+    "scope": "metric",
+    "type": "number",
+    "base_type": "number",
+    "nullable": true,
+    "editor": "number",
+    "options": [],
+    "vocab": [],
+    "controlled_values": [],
+    "legacy_options": [],
+    "columns": [],
+    "role": "fisher_z_se",
+    "layer": "numbers",
+    "advanced": true,
+    "required": false,
+    "derived": false,
+    "moderator": true,
+    "description": "Standard error of z.  Only used when the row has no sample size (it stands for n = 1/SE^2 + 3).",
+    "instruction": "Standard error of fisher_z; needed only when the row has no sample size.",
+    "show_if": null,
+    "required_if": null,
+    "module": null,
+    "module_options": {},
+    "kind": null,
+    "source": {},
+    "coder": {
+     "auto": true,
+     "hidden": false
+    }
+   },
+   {
     "name": "n_total",
     "label": "Total N",
     "group": "DV_Metrics",
@@ -5934,6 +6000,10 @@
       "label": "Correlation r"
      },
      {
+      "value": "fisher_z",
+      "label": "Fisher z"
+     },
+     {
       "value": "means",
       "label": "Group means/SDs only"
      },
@@ -6009,8 +6079,8 @@
     "required": false,
     "derived": false,
     "moderator": true,
-    "description": "Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported",
-    "instruction": "Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
+    "description": "Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nfisher_z - Fisher z of a correlation\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported",
+    "instruction": "Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, fisher_z, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
     "show_if": null,
     "required_if": null,
     "module": null,
@@ -6454,6 +6524,21 @@
        "title": "Correlation",
        "names": [
         "r_val",
+        "n_total"
+       ]
+      }
+     ]
+    },
+    "fisher_z": {
+     "label": "Fisher z",
+     "groups": [
+      {
+       "title": "Fisher z",
+       "names": [
+        "fisher_z",
+        "fisher_z_se",
+        "n1i",
+        "n2i",
         "n_total"
        ]
       }
@@ -11827,6 +11912,7 @@
    "beta",
    "odds_ratio",
    "r",
+   "fisher_z",
    "means",
    "none",
    "dprime",
@@ -12061,6 +12147,7 @@
   "t",
   "F",
   "r",
+  "fisher_z",
   "yi",
   "d_g",
   "odds_ratio",

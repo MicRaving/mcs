@@ -201,7 +201,7 @@ def bucket_other(raw):
 # and the guard can never disagree.
 
 #: Fields carrying a directly coded effect/statistic (a "metric").
-EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val",
+EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val", "fisher_z",
                         "beta_val", "odds_ratio")
 #: Fields carrying the omnibus test statistic.
 OMNIBUS_METRIC_FIELDS = ("F_val", "chi2_val", "eta2_p")

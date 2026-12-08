@@ -634,7 +634,7 @@ def sdt_cluster_id(study_key, artifact, family=None):
 # builder REFUSES to derive an effect.  The predicate mirrors
 # ``validate_extraction.is_omnibus_eligible`` exactly so the work queue and the
 # guard can never disagree.
-_EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val",
+_EFFECT_METRIC_FIELDS = ("yi", "vi", "d_val", "g_val", "t_val", "r_val", "z_val", "fisher_z",
                          "beta_val", "odds_ratio")
 _OMNIBUS_METRIC_FIELDS = ("F_val", "chi2_val", "eta2_p")
 _PAIRWISE_EST_EXACT = {"d", "g", "d_val", "g_val", "cohen_d", "cohens_d", "hedges_g"}
@@ -741,11 +741,13 @@ def log_omnibus_skip(study_key, experiment_id, dv, where=""):
     return True
 
 
-coded_yi = _sc.coded_yi
-coded_yi_is_fisher_z = _sc.coded_yi_is_fisher_z
+fisher_z_to_g = _sc.fisher_z_to_g
 
 
-def meta_effect(dv):
+with_arm_context = _sc.with_arm_context
+
+
+def meta_effect(dv, change=False):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 
     Thin adapter over :func:`stat_core.meta_effect` (identical derivation), with
@@ -755,7 +757,7 @@ def meta_effect(dv):
     """
     if is_omnibus_eligible(dv):
         return np.nan, np.nan, "none", ""
-    return _sc.meta_effect(dv)
+    return _sc.meta_effect(dv, change)
 
 
 def _meta_did(dv, r=0.5):
@@ -1448,6 +1450,42 @@ def _pair_components(t_rows, f_rows):
             pairs.append((ti, bj))
             used_f.add(bj)
     return pairs
+
+
+def borrowed_duplicates(d, native):
+    """Rows of one question that repeat a cell the study already has a row for.
+
+    A question has *native* rows (a posttest or follow-up row for the level
+    questions, a pre->post row for the change question) and rows *borrowed* from
+    the other kind, whose cells or pre/post fields also yield an effect.  A
+    borrowed row is a duplicate when a native row has the same experiment,
+    intervention, outcome name, arms and later measurement.  ``d`` holds only
+    rows that can enter the question; ``native`` is its boolean mask.  Returns
+    the boolean mask of the rows to leave out.
+    """
+    if not len(d):
+        return pd.Series(False, index=d.index, dtype=bool)
+
+    def text(v):
+        s = "" if v is None else str(v).strip()
+        return "" if s.lower() in ("nan", "none") else s
+
+    def later(t1, t2):
+        out = set()
+        for raw in (text(t1), text(t2)):
+            kind = classify_timepoint(raw) if raw else "pre"
+            if kind not in ("pre", "change"):
+                out.add("post" if kind in ("post", "post_assumed") else raw.lower())
+        return "|".join(sorted(out - {""})) or "post"
+
+    cols = ("study_key", "Study_ID", "Intervention_ID", "dv_name", "group1_label",
+            "group2_label")
+    parts = [d[c].map(text) if c in d.columns else pd.Series("", index=d.index) for c in cols]
+    parts.append(pd.Series([later(a, b) for a, b in zip(d["timepoint_1"], d["timepoint_2"])],
+                           index=d.index))
+    cell = pd.Series(list(zip(*parts)), index=d.index)
+    native = native.astype(bool)
+    return ~native & cell.isin(set(cell[native]))
 
 
 def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None,

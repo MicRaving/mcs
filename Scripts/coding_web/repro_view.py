@@ -164,7 +164,7 @@ def study_verdict(row, has_report, dossier=None):
 # ---------------------------------------------------------------------------
 # results of a study without a built dossier
 # ---------------------------------------------------------------------------
-_ORIG_METRICS = ("d_val", "g_val", "t_val", "F_val", "r_val", "z_val", "beta_val",
+_ORIG_METRICS = ("d_val", "g_val", "t_val", "F_val", "r_val", "z_val", "fisher_z", "beta_val",
                  "log_odds", "odds_ratio", "eta2_p")
 
 

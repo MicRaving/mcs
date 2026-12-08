@@ -147,6 +147,27 @@ def fw_pair_mask(d, records):
     return d["study_key"].astype(str).isin(fw_study_keys(records))
 
 
+def expected_fw_datasets(fw_studies, datasets_dir):
+    """Fully-within studies with a dataset folder that the SDT build must skip.
+
+    A study excluded at full text never reaches the build, so it is not among the
+    skipped ones either.
+    """
+    return {k for k in fw_studies if os.path.isdir(os.path.join(datasets_dir, k))
+            and not SC.SE.is_fulltext_excluded(k)}
+
+
+def switch_covered_did(effects, fw_records):
+    """Pre->post rows of the opt-in Effects sheet that the switch brought in.
+
+    Whole fully-within experiments and single within-person rows of other
+    experiments both carry ``fully_within``.
+    """
+    covered = (effects["fully_within"].fillna(False).astype(bool)
+               if "fully_within" in effects.columns else fw_pair_mask(effects, fw_records))
+    return int((covered & (effects["bucket"].astype(str) == "did")).sum())
+
+
 def set_switch(on):
     if on:
         os.environ[SC.FULLY_WITHIN_ENV] = "1"
@@ -310,10 +331,16 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
             m = m & (pd.to_numeric(d["r_used"], errors="coerce").round(3) == r)
         return int(m.sum())
 
-    for spec in ("post_all", "persistence_all"):
-        check(spec_n(d1, spec) == spec_n(d0, spec),
-              f"meta specs: {spec} unchanged by the switch "
-              f"({spec_n(d0, spec)} -> {spec_n(d1, spec)})")
+    check(spec_n(d1, "post_all") == spec_n(d0, "post_all"),
+          f"meta specs: post_all unchanged by the switch "
+          f"({spec_n(d0, 'post_all')} -> {spec_n(d1, 'post_all')})")
+    # follow-up grows only by single within-person changes without a control
+    flag = d1.get("uncontrolled_within", pd.Series(False, index=d1.index)).fillna(False).astype(bool)
+    extra = int((flag & (d1["spec"] == "persistence_all")).sum())
+    grown = spec_n(d1, "persistence_all") - spec_n(d0, "persistence_all")
+    check(0 <= grown <= extra,
+          f"meta specs: persistence_all changes only by uncontrolled within-person rows "
+          f"({spec_n(d0, 'persistence_all')} -> {spec_n(d1, 'persistence_all')}, {extra} such rows)")
     check(spec_n(d1, "did_all", 0.5) > spec_n(d0, "did_all", 0.5),
           f"meta specs: did_all grows ({spec_n(d0, 'did_all', 0.5)} -> {spec_n(d1, 'did_all', 0.5)})")
     fw_did = d1[fw_pair_mask(d1, fw_records) & (d1["spec"] == "did_all")]
@@ -324,7 +351,11 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     try:
         import publication_bias as PB
         pb0 = len(PB.select(d0, "meta", "did_all", "on"))
-        pb1 = len(PB.select(d1, "meta", "did_all", "on"))
+        set_switch(True)        # the selector reads the switch when it is called
+        try:
+            pb1 = len(PB.select(d1, "meta", "did_all", "on"))
+        finally:
+            set_switch(False)
         check(pb1 > pb0, f"publication-bias DiD pool grows on opt-in ({pb0} -> {pb1})")
     except Exception as exc:  # pragma: no cover
         note(f"publication_bias import failed ({exc})")
@@ -338,8 +369,7 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     s0, skip0 = build_sdt(False, os.path.join(WORK, "default_sdt_specs.csv"))
     check(int(s0["study_key"].astype(str).isin(fw_studies).sum()) == 0,
           "SDT specs (default build): 0 fully-within rows")
-    fw_dataset_studies = {k for k in fw_studies
-                          if os.path.isdir(os.path.join(DS, k))}
+    fw_dataset_studies = expected_fw_datasets(fw_studies, DS)
     check(len(skip0) == len(fw_dataset_studies),
           f"SDT default build skips all {len(fw_dataset_studies)} fully-within datasets "
           f"(skipped {len(skip0)})")
@@ -360,6 +390,7 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     check(not bad, f"opt-in metaanalysis: every fully-within contrast is bucket='did' (found {bad})")
     n_fw_did = int((fw_eff["bucket"].astype(str) == "did").sum()) if "bucket" in fw_eff.columns else 0
     check(n_fw_did > 0, f"opt-in metaanalysis: {n_fw_did} fully-within DiD contrasts appear")
+    n_switch_did = switch_covered_did(eff1, fw_records)
     if default_did is not None and opt_did is not None:
         # The opt-in switch can add AT MOST one DiD contrast per fully-within row, and
         # it adds FEWER when a fully-within contrast is not poolable: a raw coefficient
@@ -367,9 +398,9 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
         # 2026-09-27 `beta/n` + standardisation fixes in Scripts/SB_SHARED_CODE_TRAPS.md).
         # Assert the bound, not the old exact equality -- that was only ever true while
         # every fully-within row happened to convert into a poolable effect.
-        check(default_did <= opt_did <= default_did + n_fw_did,
+        check(default_did <= opt_did <= default_did + n_switch_did,
               f"opt-in metaanalysis DiD k={opt_did} within [default {default_did}, "
-              f"default + {n_fw_did} fully-within]")
+              f"default + {n_switch_did} rows covered by the switch]")
     if default_post is not None and opt_post is not None:
         check(opt_post == default_post,
               f"opt-in metaanalysis immediate-posttest k unchanged ({default_post} -> {opt_post})")

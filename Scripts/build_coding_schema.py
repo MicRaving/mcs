@@ -261,6 +261,54 @@ SOURCE_FIELDS = [
 ]
 
 
+# 2026-12-08: Fisher's z is a statistic of its own.  Codings had stored it in
+# ``yi``, where it was pooled as if it were d/g (about half the effect).
+FISHER_Z_FIELDS = [
+    {"name": "fisher_z", "label": "Fisher z",
+     "description": "Fisher's z of the contrast's two-group correlation (point-biserial "
+                    "r, phi, ...), signed like the effect (positive = group 1 higher). "
+                    "Converted to Hedges' g: r = tanh(z), then r to d with n1/n2 or N."},
+    {"name": "fisher_z_se", "label": "Fisher z, standard error",
+     "description": "Standard error of z.  Only used when the row has no sample size "
+                    "(it stands for n = 1/SE^2 + 3)."},
+]
+FISHER_Z_TYPE = "fisher_z"
+FISHER_Z_TYPE_LINE = "fisher_z - Fisher z of a correlation"
+
+
+def ensure_fisher_z(payload):
+    """Add the ``fisher_z`` DV fields (after ``r_val``) and the reported type."""
+    fields = payload.get("dv_fields") or []
+    names = {f.get("name") for f in fields}
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "r_val"), len(fields) - 1)
+    for new in FISHER_Z_FIELDS:
+        if new["name"] in names:
+            continue
+        at += 1
+        fields.insert(at, {
+            "name": new["name"], "label": new["label"], "group": "Other",
+            "type": "number|null", "base_type": "number",
+            "description": new["description"], "required": False, "derived": False,
+            "module": None, "editor": "number"})
+    vocab = (payload.get("vocabularies") or {}).get("effect_size_types")
+    if isinstance(vocab, list) and FISHER_Z_TYPE not in vocab:
+        vocab.insert(vocab.index("r") + 1 if "r" in vocab else len(vocab), FISHER_Z_TYPE)
+    for field in fields:
+        if field.get("name") != "effect_size_type_reported":
+            continue
+        options = field.get("options") or []
+        values = [o.get("value") for o in options]
+        if options and FISHER_Z_TYPE not in values:
+            at = values.index("r") + 1 if "r" in values else len(values)
+            options.insert(at, {"value": FISHER_Z_TYPE, "label": "Fisher z"})
+        lines = str(field.get("description") or "").split("\n")
+        if FISHER_Z_TYPE_LINE not in lines:
+            at = next((i + 1 for i, line in enumerate(lines) if line.startswith("r - ")),
+                      len(lines))
+            lines.insert(at, FISHER_Z_TYPE_LINE)
+            field["description"] = "\n".join(lines)
+
+
 def ensure_source_fields(payload):
     """Append the D8 ``source_location``/``source_quote`` DV fields when missing."""
     dv = payload.setdefault("dv_fields", [])
@@ -583,6 +631,7 @@ def apply_campaign_overrides(payload):
 
     # Schema v3.1 (D8): every coded variable carries its provenance.
     ensure_source_fields(payload)
+    ensure_fisher_z(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

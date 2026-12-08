@@ -2854,6 +2854,24 @@
      "description": "Correlation r — Exact correlation coefficient. — Part of the 'r' effect route: r_val + n_total.",
      "x-role": "r"
     },
+    "fisher_z": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "title": "Fisher z",
+     "description": "Fisher z — Fisher's z of the contrast's two-group correlation (point-biserial r, phi, ...), signed like the effect (positive = group 1 higher). Converted to Hedges' g: r = tanh(z), then r to d with n1/n2 or N. — Part of the 'Fisher z' effect route: fisher_z + (n1i and n2i, n_total or fisher_z_se). Enter Fisher's z of the two-group correlation here, NEVER in yi: yi is read as d/g, and a z there halves the effect. Sign it like the effect (positive = group 1 higher).",
+     "x-role": "fisher_z"
+    },
+    "fisher_z_se": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "title": "Fisher z, standard error",
+     "description": "Fisher z, standard error — Standard error of z.  Only used when the row has no sample size (it stands for n = 1/SE^2 + 3). — Standard error of fisher_z; needed only when the row has no sample size.",
+     "x-role": "fisher_z_se"
+    },
     "n_total": {
      "type": [
       "integer",
@@ -3087,6 +3105,7 @@
       "beta",
       "odds_ratio",
       "r",
+      "fisher_z",
       "means",
       "none",
       "dprime",
@@ -3106,7 +3125,7 @@
       null
      ],
      "title": "Reported effect size",
-     "description": "Reported effect size — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
+     "description": "Reported effect size — Which effect size the paper reports.\nd - Cohen's d\ng - Hedges' g\neta2p - Partial eta squared\nbeta - Regression coefficient\nodds_ratio - Odds ratio\nr - Correlation r\nfisher_z - Fisher z of a correlation\nmeans - Group means/SDs only\ndprime - d' (signal detection)\nc - c criterion (signal detection)\nother - Other: describe it in Conversion Method\nnone - None reported — Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, r, fisher_z, means, dprime, c, other, none. Read it from the paper - 'none' means the paper reported no standardised effect, and the row is then refused by the standardisation guard, so set it to the estimator the paper actually used. A mis-coded value here silently drops the row from the pool, with nothing in the logs to say why.",
      "x-role": "effect_type_reported"
     },
     "effect_favors": {

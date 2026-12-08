@@ -929,12 +929,6 @@ _BLANK_TYPE = {"other", "none", "n/a", "na", "unclear", "unknown", "not stated",
 _STD_MARKER_RE = __import__("re").compile(
     r"\bhedges\b|\bcohen\b|\bsmd\b|\bfisher\b|\bstandardis|\bstandardiz|"
     r"\betasq|\bd\b|\bg\b|\bz\b", __import__("re").I)
-# Opt-in switch that restores the pre-2026-09-27 `beta/n` behaviour (a raw
-# coefficient given the Fisher-z variance 1/(n-3)).  OFF by default -- see #2 in
-# Scripts/SB_SHARED_CODE_TRAPS.md.  Use only to reproduce the pre-fix numbers.
-_ALLOW_BETA_N_VARIANCE = __import__("os").environ.get(
-    "ALLOW_BETA_N_VARIANCE", "").strip().lower() in ("1", "true", "yes", "on")
-
 
 def is_standardised_metric(metric):
     """True when a derived effect metric is on a standardised (d/g/z) scale."""
@@ -950,6 +944,13 @@ def conversion_text(dv):
 def source_is_standardised(src, reported_type="", conv_text=""):
     """True when the pooled effect behind ``src`` is standardised."""
     s = str(src or "").strip().lower()
+    # The follow-up and pre->post questions prefix the route; a coded d/g (or a
+    # converted statistic) is the same value there as at the posttest and must be
+    # judged the same.  ``reported_type`` says what the PAPER reported (a beta, an
+    # odds ratio), not what the coded d/g is.
+    for prefix in ("reported:followup:", "reported:prepost:"):
+        if s.startswith(prefix):
+            s = s[len(prefix):]
     if s in ("g", "d", "t->z", "r->z"):
         return True
     if s.endswith("->g") or any(tok in s for tok in ("t->z", "r->z", "means/sd")):
@@ -996,6 +997,69 @@ def arm_n(dv, arm):
     return first_num(dv, f"n{arm}i", f"n{arm}i_post")
 
 
+#: Record facts an arm-size split depends on.
+ARM_CONTEXT = ("n_arms", "N_Analyzed", "N_Inference_Method")
+
+
+def with_arm_context(dv, record):
+    """The DV row plus the facts of its experiment that :func:`split_arm_size` reads."""
+    return {**dv, "_arms": {k: (record or {}).get(k) for k in ARM_CONTEXT}}
+
+
+def split_arm_size(dv, total):
+    """Size of each compared arm when the row only gives their ``total``, or nan.
+
+    Half of it - unless the experiment has more than two arms and ``total`` is
+    more than two of them can hold (a model fitted to the whole sample).  Then it
+    is ``total / n_arms`` if the coding says the arms were split equally
+    (``N_Inference_Method`` 2), and unknown otherwise.  A factorial main effect
+    (``contrast_type`` 5) does compare the two halves of the whole sample.
+    """
+    if not total > 0:
+        return np.nan
+    facts = dv.get("_arms") or {}
+    arms, analysed = num(facts.get("n_arms")), num(facts.get("N_Analyzed"))
+    if (not arms > 2 or str(dv.get("contrast_type")).strip() in ("5", "5.0")
+            or (analysed > 0 and total <= 1.25 * 2 * analysed / arms)):
+        return total / 2
+    if str(facts.get("N_Inference_Method")).strip() in ("2", "2.0"):
+        return total / arms
+    return np.nan
+
+
+def is_halved_larger_n(dv, yi, vi):
+    """True when a coded ``yi``/``vi`` was converted with half of a larger N per arm.
+
+    Recognised from the numbers: the row names no arm sizes, ``vi`` is exactly
+    ``4/N + yi^2/(2N)`` of its ``n_total``, and :func:`split_arm_size` would not
+    halve that N.
+    """
+    total = num(dv.get("n_total"))
+    if (arm_n(dv, 1) > 0 and arm_n(dv, 2) > 0) or not total > 2:
+        return False
+    if split_arm_size(dv, total) == total / 2:
+        return False
+    return abs(vi - (4 / total + yi * yi / (2 * total))) <= 0.005 * vi
+
+
+def _redo_halved(dv, yi):
+    """``(g, vi, "t->g")`` for a :func:`is_halved_larger_n` value, or None.
+
+    Only when the row's own t (or coefficient / SE) reproduces the stored value
+    and the arm size is known (equal split of the whole sample).
+    """
+    total = num(dv.get("n_total"))
+    n = split_arm_size(dv, total)
+    t = num(dv.get("t_val"))
+    if np.isnan(t):
+        b, se = num(dv.get("beta_val")), num(dv.get("beta_se"))
+        t = b / se if se > 0 else np.nan
+    if not (n > 1 and abs(abs(yi) - abs(t) * 2 / math.sqrt(total)) <= 0.01 * max(abs(yi), 0.01)):
+        return None
+    g, vi, _metric, how = _d_to_g(math.copysign(abs(t) * math.sqrt(2 / n), yi), n, n, "t->g")
+    return g, vi, how
+
+
 def _clamp_r(r):
     return max(min(r, 0.999999), -0.999999)
 
@@ -1019,20 +1083,20 @@ def t_to_g(dv):
     """``(g, vi, "t->g")`` from a two-group t, or None.
 
     ``d = t * sqrt(1/n1 + 1/n2)`` with the arm sizes (else ``n_total`` or
-    ``df + 2`` split equally), Hedges-corrected.
+    ``df + 2`` split by :func:`split_arm_size`), Hedges-corrected.
     """
     t = num(dv.get("t_val"))
     if np.isnan(t):
         return None
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
-        nt = num(dv.get("n_total"))
-        n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
+        total = num(dv.get("n_total"))
+        if np.isnan(total):
+            df = first_num(dv, "df", "df1")
+            total = df + 2 if df > 1 else np.nan
+        n1 = n2 = split_arm_size(dv, total)
     if not (n1 > 0 and n2 > 0 and n1 + n2 > 2):
-        df = first_num(dv, "df", "df1")
-        if not df > 1:
-            return None
-        n1 = n2 = (df + 2) / 2       # equal arms are all the df allow us to assume
+        return None
     g, vi, _metric, how = _d_to_g(t * math.sqrt(1 / n1 + 1 / n2), n1, n2, "t->g")
     return g, vi, how
 
@@ -1070,123 +1134,88 @@ def r_to_g(dv):
     return effect_r_to_g(num(dv.get("r_val")), dv)
 
 
-_FISHER_NOTE = __import__("re").compile(
-    r"fisher|atanh|0\.5\s*\*\s*ln\(\(1\s*\+\s*r", __import__("re").I)
+def fisher_z_to_g(dv):
+    """``(g, vi, "z->g")`` from the coded ``fisher_z``, or None.
 
-
-def coded_yi_is_fisher_z(dv):
-    """True when the coded ``yi`` is a Fisher z of the row's own r, t or F.
-
-    Some codings stored ``atanh(r)`` in ``yi`` (about half of g).  Both signs of
-    evidence are required: the conversion note names Fisher's z AND ``|yi|``
-    equals ``atanh`` of the correlation the row's statistic implies.
+    ``r = tanh(z)`` (the sign is the coded one), then :func:`effect_r_to_g`, so
+    the variance is the r -> d one for the coded sample sizes.  ``fisher_z_se``
+    is used only when the row has no sample size: it stands for
+    ``n = 1/se^2 + 3``, the n behind ``var(z) = 1/(n-3)``.
     """
-    yi = num(dv.get("yi"))
-    if np.isnan(yi) or not _FISHER_NOTE.search(conversion_text(dv)):
-        return False
-    candidates = [num(dv.get("r_val"))]
-    t = num(dv.get("t_val"))
-    df = arm_n(dv, 1) + arm_n(dv, 2) - 2
-    for dfree in (df, num(dv.get("df_den"))):
-        if not np.isnan(t) and dfree > 0:
-            candidates.append(t / math.sqrt(t * t + dfree))
-    f, df_den = num(dv.get("F_val")), num(dv.get("df_den"))
-    if num(dv.get("df_num")) == 1 and f >= 0 and df_den > 0:
-        candidates.append(math.sqrt(f / (f + df_den)))
-    return any(abs(r) < 1 and abs(abs(math.atanh(r)) - abs(yi)) < 1e-3 for r in candidates)
-
-
-def coded_yi(dv):
-    """``(yi, vi, how)`` of the coded ``yi``/``vi`` if it can be pooled, else None.
-
-    A standardised value is taken as it is.  A Fisher z is turned back into its
-    correlation (keeping the coded sign) and converted with the shared r -> g
-    rule (``how = "z->g"``); without a coded sample size the n behind its
-    variance ``1/(n-3)`` is used.
-    """
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
-    if np.isnan(yi) or not vi > 0:
+    z = num(dv.get("fisher_z"))
+    if np.isnan(z):
         return None
-    if coded_yi_is_fisher_z(dv):
-        r = math.tanh(yi)
-        return (effect_r_to_g(r, dv, "z->g")
-                or effect_r_to_g(r, {"n_total": 1 / vi + 3}, "z->g"))
-    if source_is_standardised("yi/vi", dv.get("effect_size_type_reported"), conversion_text(dv)):
-        return yi, vi, "yi/vi"
-    return None
-
-
-def meta_effect(dv):
-    """Return (yi, vi, metric, how) for one coded DV contrast."""
-    reported = str(dv.get("effect_size_type_reported") or "").lower()
-    coded = coded_yi(dv)
-    if coded:
-        metric = "g"
-        if coded[2] == "yi/vi":
-            metric = "beta" if any(k in reported for k in
-                                   ("beta", "log", "odds", "or", "coef", "b")) else "yi"
-        return coded[0], coded[1], metric, coded[2]
-    g = num(dv.get("g_val"))
-    if not np.isnan(g):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if np.isnan(n1) or np.isnan(n2):
-            nt = num(dv.get("n_total"))
-            n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            vi = (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2))
-            return g, vi, "g", "g"
-    d = num(dv.get("d_val"))
-    if not np.isnan(d):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if np.isnan(n1) or np.isnan(n2):
-            nt = num(dv.get("n_total"))
-            n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            vi = (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2))
-            return d, vi, "d", "d"
-    b = num(dv.get("beta_val"))
-    if not np.isnan(b):
-        se = num(dv.get("beta_se"))
-        if np.isnan(se):
-            se = num(dv.get("sei"))
-        if not np.isnan(se) and se > 0:
-            return b, se * se, "beta", "beta/se"
-        v = num(dv.get("vi"))
-        if not np.isnan(v) and v > 0:
-            return b, v, "beta", "beta/vi"
-        nt = num(dv.get("n_total"))
-        if not np.isnan(nt) and nt > 3 and _ALLOW_BETA_N_VARIANCE:
-            # DELIBERATELY DISABLED (2026-09-27, SB_SHARED_CODE_TRAPS.md #2).
-            # `1/(n-3)` is the FISHER-Z variance: correct for the r->z and t->z
-            # branches, but dimensionally wrong for a RAW regression coefficient,
-            # whose sampling variance depends on the residual SD and the predictor
-            # scale, not on n alone.  175 eligible rows across 13 studies were
-            # pooling with an implied SE of 0.0015-0.21, i.e. near-dominant weight
-            # in a random-effects model.  A row carrying only `beta + n` now falls
-            # through to the no-route case, where `route_skips` records it loudly
-            # instead of quietly pooling a fabricated variance.
-            # Set ALLOW_BETA_N_VARIANCE=1 only to reproduce the pre-fix numbers.
-            return b, 1.0 / max(nt - 3, 1), "beta", "beta/n"
-    converted = t_to_g(dv) or r_to_g(dv)
+    r = math.tanh(z)
+    converted = effect_r_to_g(r, dv, "z->g")
     if converted:
-        return converted[0], converted[1], "g", converted[2]
+        return converted
+    se = num(dv.get("fisher_z_se"))
+    return effect_r_to_g(r, {"n_total": 1 / se ** 2 + 3}, "z->g") if se > 0 else None
+
+
+def _split_sizes(dv):
+    """Arm sizes of a row; :func:`split_arm_size` of ``n_total`` when it names none."""
     n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
-        nt = num(dv.get("n_total"))
-        n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-    m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
-    s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
-    if not any(np.isnan(v) for v in (m1, m2, s1, s2, n1, n2)) and s1 > 0 and s2 > 0 and n1 + n2 > 2:
-        sp = math.sqrt(((n1 - 1) * s1 ** 2 + (n2 - 1) * s2 ** 2) / (n1 + n2 - 2))
-        g = (m1 - m2) / sp * (1 - 3 / (4 * (n1 + n2) - 9))
-        vi = (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2))
-        return g, vi, "g", "means/sd"
+        n1 = n2 = split_arm_size(dv, num(dv.get("n_total")))
+    return n1, n2
+
+
+def _means_to_g(dv):
+    """``(g, vi, "means/sd")`` from the arm descriptives at posttest, or None."""
+    n1, n2 = _split_sizes(dv)
+    g, v = hedges_g(first_num(dv, "m1i_post", "m1i"), first_num(dv, "sd1i_post", "sd1i"), n1,
+                    first_num(dv, "m2i_post", "m2i"), first_num(dv, "sd2i_post", "sd2i"), n2)
+    return None if np.isnan(g) else (g, v, "means/sd")
+
+
+def meta_effect(dv, change=False):
+    """Return (yi, vi, metric, how) for one coded DV contrast.
+
+    The one route order of both effect builders: a coded standardised effect
+    (``yi``/``vi``, ``g_val``, ``d_val``, ``fisher_z``), then the arm
+    descriptives, then the test statistics (``t_val``, ``r_val``).  A raw
+    regression coefficient (``beta_val``) is never an effect size: it has no
+    standardised scale unless the coding holds it as one of the above.
+
+    ``change`` marks a pre->post contrast.  Posttest descriptives do not measure
+    a change, so they are then only the last resort (and a pre->post question
+    must not accept them at all).
+    """
+    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
+    reported = str(dv.get("effect_size_type_reported") or "").lower()
+    halved = None                 # a stored value that rests on a wrong half split
+    if not np.isnan(yi) and not np.isnan(vi) and vi > 0:
+        usable = source_is_standardised("yi/vi", reported, conversion_text(dv))
+        if is_halved_larger_n(dv, yi, vi):
+            halved = yi
+            redone = _redo_halved(dv, yi) if usable else None
+            if redone:
+                return redone[0], redone[1], "g", redone[2]
+        elif usable:
+            return yi, vi, "yi", "yi/vi"
+    for metric in ("g", "d"):
+        value = num(dv.get(f"{metric}_val"))
+        if np.isnan(value) or (halved is not None
+                               and abs(abs(value) - abs(halved)) <= 0.01 * abs(halved)):
+            continue
+        n1, n2 = _split_sizes(dv)
+        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
+            return value, (n1 + n2) / (n1 * n2) + value * value / (2 * (n1 + n2)), metric, metric
+    converted = fisher_z_to_g(dv)
+    if not converted:
+        routes = (_means_to_g, t_to_g, r_to_g)
+        if change:
+            routes = (t_to_g, r_to_g, _means_to_g)
+        converted = next((out for out in (route(dv) for route in routes) if out), None)
+    if converted:
+        return converted[0], converted[1], "g", converted[2]
     return np.nan, np.nan, "none", "none"
 
 
-def reported_effect(dv):
-    """One coded/reported effect (yi, vi, how) -- identical order to ``meta_effect``."""
-    yi, vi, _metric, how = meta_effect(dv)
+def reported_effect(dv, change=False):
+    """One coded/reported effect ``(yi, vi, how)``: :func:`meta_effect` without the metric."""
+    yi, vi, _metric, how = meta_effect(dv, change)
     return yi, vi, how
 
 
@@ -1266,9 +1295,8 @@ def meta_did(dv, r=0.5):
             n1 = first_num(dv, "n1i_post", "n1i")
         if np.isnan(n2):
             n2 = first_num(dv, "n2i_post", "n2i")
-        nt = num(dv.get("n_total"))
-        if np.isnan(n1) and np.isnan(n2) and not np.isnan(nt):
-            n1 = n2 = nt / 2
+        if np.isnan(n1) and np.isnan(n2):
+            n1 = n2 = split_arm_size(dv, num(dv.get("n_total")))
         elif np.isnan(n1):
             n1 = n2
         elif np.isnan(n2):

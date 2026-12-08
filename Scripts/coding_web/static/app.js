@@ -121,6 +121,7 @@
     t: { label: "t statistic", groups: [{ title: "t test", names: ["t_val", "df_den", "n1i", "n2i"] }] },
     F: { label: "F statistic", groups: [{ title: "F test", names: ["F_val", "df_num", "df_den", "n1i", "n2i"] }] },
     r: { label: "Correlation r", groups: [{ title: "Correlation", names: ["r_val", "n_total"] }] },
+    fisher_z: { label: "Fisher z", groups: [{ title: "Fisher z", names: ["fisher_z", "fisher_z_se", "n1i", "n2i", "n_total"] }] },
     yi: { label: "Effect size yi + variance", groups: [{ title: "Effect size (yi)", names: ["yi", "vi", "sei"] }] },
     dg: {
       label: "Cohen's d / Hedges' g",
@@ -140,6 +141,7 @@
         { title: "t statistic", names: ["t_val", "df_den"] },
         { title: "F statistic", names: ["F_val", "df_num", "df_den"] },
         { title: "Correlation", names: ["r_val", "n_total"] },
+        { title: "Fisher z", names: ["fisher_z", "fisher_z_se"] },
         { title: "Odds & risk", names: ["log_odds", "odds_ratio", "or_ci_low", "or_ci_high", "risk_ratio"] },
         { title: "Regression", names: ["beta_val", "beta_se", "z_val"] },
         { title: "ANOVA effect size", names: ["eta2_p", "eta2_p_ci_low", "eta2_p_ci_high"] },
@@ -2770,7 +2772,7 @@
     numbers: ["n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i",
       "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
       "n1i_post", "m1i_post", "sd1i_post", "n2i_post", "m2i_post", "sd2i_post",
-      "n_total", "t_val", "F_val", "df_num", "df_den", "r_val", "yi", "vi", "sei", "d_val", "g_val",
+      "n_total", "t_val", "F_val", "df_num", "df_den", "r_val", "fisher_z", "fisher_z_se", "yi", "vi", "sei", "d_val", "g_val",
       "d_ci_low", "d_ci_high", "g_ci_low", "g_ci_high", "d_se", "g_se", "log_odds", "odds_ratio",
       "or_ci_low", "or_ci_high", "risk_ratio", "beta_val", "beta_se", "z_val",
       "eta2_p", "eta2_p_ci_low", "eta2_p_ci_high", "chi2_val", "p_val", "p_censored",
@@ -2778,7 +2780,7 @@
   };
   const DV_ADVANCED = new Set(["discernment_defined_as",
     "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
-    "sd1i_post", "m2i_post", "sd2i_post", "z_val", "chi2_val", "r_val", "log_odds", "odds_ratio",
+    "sd1i_post", "m2i_post", "sd2i_post", "z_val", "chi2_val", "r_val", "fisher_z", "fisher_z_se", "log_odds", "odds_ratio",
     "or_ci_low", "or_ci_high", "risk_ratio", "eta2_p_ci_low", "eta2_p_ci_high",
     "d_ci_low", "d_ci_high", "g_ci_low", "g_ci_high", "d_se", "g_se"]);
 
@@ -2904,6 +2906,7 @@
     const i = (state.records[state.current].DV_Metrics || []).indexOf(dv);
     const family = i < 0 ? null : statChoice(dv, i);
     if (family === "descriptives" && isNum(dv.m1i) && isNum(dv.m2i)) return "means";
+    if (family === "fisher_z" && isNum(dv.fisher_z)) return "fisher_z";
     if (family === "dg" && isNum(dv.d_val) !== isNum(dv.g_val)) return isNum(dv.d_val) ? "d" : "g";
     return null;
   }
@@ -3095,7 +3098,7 @@
     // is arm-specific that double-counts it, so warn the coder to bind it.
     const sharedEffects = recordInterventions(rec).length > 1
       ? rec.DV_Metrics.filter((dv) => !dv.Intervention_ID && dv.eligible_primary === 1
-          && ["yi", "g_val", "d_val", "t_val", "r_val", "beta_val", "m1i", "m1i_post"]
+          && ["yi", "g_val", "d_val", "t_val", "r_val", "fisher_z", "beta_val", "m1i", "m1i_post"]
             .some((k) => isNum(dv[k]))).length
       : 0;
     const allRows = scopedRows(rec);
@@ -3210,6 +3213,7 @@
     if (has("log_odds")) return "log odds";
     if (has("risk_ratio")) return "risk ratio";
     if (has("yi")) return "effect size";
+    if (has("fisher_z")) return `Fisher z = ${n("fisher_z")}`;
     if (has("r_val")) return `r = ${n("r_val")}`;
     if (has("beta_val")) return `b = ${n("beta_val")}`;
     if (has("eta2_p")) return "partial eta²";
@@ -3421,6 +3425,8 @@
     const has = (k) => isNum(dv[k]);
     const all = (...ks) => ks.every(has);
     if (all("n1i", "m1i", "sd1i", "n2i", "m2i", "sd2i")) return "descriptives";
+    // a coded Fisher z is the row's effect, even beside the t or r it came from
+    if (has("fisher_z")) return "fisher_z";
     if (all("odds_ratio", "or_ci_low", "or_ci_high")) return "or";
     if (has("log_odds") || has("risk_ratio")) return "or";
     if (all("F_val", "df_num", "df_den")) return "F";
@@ -3961,6 +3967,9 @@
     if (isNum(dv.t_val) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("t and n");
     if (isNum(dv.F_val) && isNum(dv.df_num) && isNum(dv.df_den) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("F, df and n");
     if (isNum(dv.r_val) && isNum(dv.n_total)) fb.push("r and N");
+    if (isNum(dv.fisher_z) && (isNum(dv.n_total) || (isNum(dv.n1i) && isNum(dv.n2i)) || isNum(dv.fisher_z_se))) {
+      fb.push("Fisher z and n or SE");
+    }
     if (isNum(dv.yi) && (isNum(dv.vi) || isNum(dv.sei))) fb.push("effect size and variance");
     if ((isNum(dv.d_val) || isNum(dv.g_val)) && isNum(dv.n1i) && isNum(dv.n2i)) fb.push("d or g and n");
     if (isNum(dv.odds_ratio) && isNum(dv.or_ci_low) && isNum(dv.or_ci_high)) fb.push("odds ratio and CI");
@@ -5892,7 +5901,7 @@
   const DV_DERIVED = ["d_val", "d_se", "d_ci_low", "d_ci_high", "g_val", "g_se",
                       "g_ci_low", "g_ci_high", "yi", "vi", "sei"];
   const DV_REPORTED_EFFECTS = ["t_val", "F_val", "df_num", "df_den", "z_val",
-    "chi2_val", "r_val", "beta_val", "beta_se", "log_odds", "odds_ratio",
+    "chi2_val", "r_val", "fisher_z", "fisher_z_se", "beta_val", "beta_se", "log_odds", "odds_ratio",
     "or_ci_low", "or_ci_high", "risk_ratio", "eta2_p", "p_val"];
 
   function isManualDvField(def) {
@@ -6190,7 +6199,7 @@
      generic effect-size fallback is opt-in, for the explicit "jump to this DV"
      action on the card header. */
   const DV_EFFECT_ORDER = ["n1i", "n2i", "m1i", "m2i", "d_val", "g_val", "yi",
-                           "odds_ratio", "t_val", "F_val", "r_val", "n_total"];
+                           "odds_ratio", "t_val", "F_val", "r_val", "fisher_z", "n_total"];
 
   function dvNumberTerms(dv, name, fallback = false) {
     if (!dv) return [];

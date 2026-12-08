@@ -100,6 +100,9 @@ DV_LAYOUT = {
               "groups": [{"title": "F test", "names": ["F_val", "df_num", "df_den", "n1i", "n2i"]}]},
         "r": {"label": "Correlation r",
               "groups": [{"title": "Correlation", "names": ["r_val", "n_total"]}]},
+        "fisher_z": {"label": "Fisher z",
+                     "groups": [{"title": "Fisher z", "names": [
+                         "fisher_z", "fisher_z_se", "n1i", "n2i", "n_total"]}]},
         "yi": {"label": "Effect size yi + variance",
                "groups": [{"title": "Effect size (yi)", "names": ["yi", "vi", "sei"]}]},
         "d_g": {"label": "Cohen's d / Hedges' g",

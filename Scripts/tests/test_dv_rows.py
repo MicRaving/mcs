@@ -82,7 +82,7 @@ def test_every_eligible_row_is_pooled_or_counted_with_a_reason(AM):
         row(),                                                  # nothing coded
         row(m1i=4.0, m2i=3.0, n1i=50, n2i=50),                  # no SDs
         row(yi=0.4, vi=0.02, effect_size_type_reported="odds_ratio"),
-        row(d_val=0.3, n_total=100),
+        row(d_val=0.3),
         row(**DESC, timepoint_1="change"),                      # no question
         row(yi=0.4, vi=0.02, missing_metrics_reason="see text"),
         row(d_val=0.3, n1i=40, n2i=40, contrast_type=11),

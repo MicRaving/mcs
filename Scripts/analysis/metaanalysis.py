@@ -92,7 +92,7 @@ def polarity_sign(dv):
     return SC.polarity_sign(dv)
 
 
-def effect(dv):
+def effect(dv, change=False):
     """Return (yi, vi, how) for one DV contrast (stat_core.meta_effect).
 
     W7-STRUCT: refuses a multi-df omnibus / ``contrast_type == 11`` eligible row
@@ -101,7 +101,7 @@ def effect(dv):
     """
     if SC.is_omnibus_eligible(dv):
         return np.nan, np.nan, "omnibus_eligible"
-    yi, vi, _metric, how = SC.meta_effect(dv)
+    yi, vi, _metric, how = SC.meta_effect(dv, change)
     return yi, vi, how
 
 
@@ -121,7 +121,16 @@ def dv_timing(dv):
     label = str(dv.get("comparison_label") or "").lower()
     pre = c1 == "pre" or c2 == "pre" or "baseline" in label or "pretest" in label
     post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
-    follow = c1 == "followup" or c2 == "followup" or CT.says_followup(label)
+    follow = (c1 == "followup" or c2 == "followup" or CT.says_followup(label)
+              or CT.is_delayed_posttest(dv))
+    # An empty second field reads as an assumed posttest, so a pretest-only row
+    # would look like a pre->post contrast.  "pre_verification" is measured after
+    # the intervention (a posttest); a real pretest is never an outcome.
+    kind = CT.pretest_only_kind(dv)
+    if kind == "baseline":
+        return True, False, False, False
+    if kind == "step" and str(dv.get("posttest_type")) in ("1", "4"):
+        pre, post = False, True
     spans = bool(pre and post)
     return bool(pre), bool(post), bool(follow), spans
 
@@ -157,10 +166,8 @@ def did_effect(dv, r=0.5):
     d = SC._meta_did(dv, r=r)
     if d is not None and np.isfinite(d.get("effect", np.nan)) and d.get("var", 0) > 0:
         return d["effect"], d["var"], "did:derived"
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
-    if SC.coded_yi_is_fisher_z(dv):
-        yi, vi = (SC.coded_yi(dv) or (np.nan, np.nan))[:2]
-    if np.isfinite(yi) and np.isfinite(vi) and vi > 0:
+    yi, vi, how = effect(dv, change=True)
+    if np.isfinite(yi) and np.isfinite(vi) and vi > 0 and how != "means/sd":
         return yi, vi, "did:reported"
     return np.nan, np.nan, ""
 
@@ -227,8 +234,10 @@ def main():
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 if not isinstance(dv, dict):
                     continue
+                dv = SC.with_arm_context(dv, eff)
                 _iid = (str(iv.get("Intervention_ID") or "").strip() if explicit_iv else "")
-                yi, vi, how = effect(dv)
+                pre, post, follow, spans = dv_timing(dv)
+                yi, vi, how = effect(dv, change=spans)
                 # W7-STRUCT omnibus guard: the shared builder refuses a multi-df
                 # omnibus / contrast_type==11 eligible row (NaN above); record it
                 # durably and in the Omnibus_Guard sheet so the drop is auditable.
@@ -246,7 +255,6 @@ def main():
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
                 # Timepoint routing: exactly one of the three questions, or a non-outcome
                 # (`pre`/`other`).  Baselines are never outcomes.
-                pre, post, follow, spans = dv_timing(dv)
                 bucket = dv_bucket(dv)
                 did_yi, did_vi, did_from = did_effect(dv) if bucket == "did" else (np.nan, np.nan, "")
                 row = {
@@ -272,7 +280,8 @@ def main():
                     "reported": dv.get("effect_size_type_reported"),
                     "missing_reason": dv.get("missing_metrics_reason"),
                     "study_excluded": excl,
-                    "fully_within": fw,
+                    # a single within-person change without a control follows the same switch
+                    "fully_within": fw or CT.is_uncontrolled_within(dv),
                     "fulltext_excluded": ft_excl}
                 if _iid:
                     row["Intervention_ID"] = _iid
@@ -346,6 +355,15 @@ def main():
     # cannot plausibly exceed |3|; extreme values trace to coded SDs behaving like SEs.
     did_over = pool[(pool["question"] == "DiD (pre->post)") & (pool["q_yi"].abs() > DID_ABS_MAX)]
     pool = pool[~((pool["question"] == "DiD (pre->post)") & (pool["q_yi"].abs() > DID_ABS_MAX))]
+    # One cell feeds a question once: at follow-up a study's pre->follow-up row
+    # repeats its follow-up row (the other two questions route each kind apart).
+    follow = pool["question"] == "follow-up (persistence)"
+    repeated = SC.borrowed_duplicates(pool[follow], ~pool.loc[follow, "spans_pre_post"].astype(bool))
+    n_repeated = int(repeated.sum())
+    if n_repeated:
+        AL.log("repeated_cells_dropped", n_dv_rows=n_repeated,
+               studies=sorted(pool.loc[repeated[repeated].index, "study_key"].unique().tolist()))
+    pool = pool.drop(index=repeated[repeated].index)
     # Family rule (DEPENDENT_EFFECTS / Option C, PI-corrected): the primary pool is the
     # composite (derived from the coded separate_true/separate_false pair when both are
     # available, else the directly reported composite); every separate_* effect goes to

@@ -7,7 +7,7 @@ live *below* the layer those gates inspect.**
 > ### IMPLEMENTED 2026-09-27 (supervision pass) — see the per-item notes below
 > | item | change | effect |
 > |---|---|---|
-> | #2 `beta/n` fabricated variance | **disabled by default** in `stat_core.meta_effect` (opt back in with `ALLOW_BETA_N_VARIANCE=1`) | removes 175 rows / 13 studies of fabricated variance |
+> | #2 `beta/n` fabricated variance | **removed**: `stat_core.meta_effect` never uses a raw `beta_val` (2026-12-08) | removes 175 rows / 13 studies of fabricated variance |
 > | #3/#4 standardisation guard | `_RAW_EFFECT_RE` is now infix-aware (`odds_ratio`, `log_odds`, `unstandardized_beta`, ...), `unstandardis/ized` negates a marker, the conversion free text **no longer rescues** a raw type, and a generic type (`other`/`none`/...) fails closed | closes the ≤2,179-row fail-open path |
 > | #8 `meta_did` r=0.5 | baseline-imbalance guard: above a 0.25 pooled-SD baseline gap use the conservative r=0 and set `baseline_imbalance` in the returned dict | stops an imbalanced arm taking ~20× weight |
 > | #11 error-rate polarity | `dv_polarity.expected_polarity` treats a recognition false-alarm / false-positive / error rate as `higher_is_worse` on both veracities; the 10 dependent `Capewell et al. (2024)` canonical sidecar rows were corrected (original archived to `archive/_polarity_fix_20260927/`) | `validate_polarity` PASS, `audit_polarity` 0 mismatches |

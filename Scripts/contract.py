@@ -84,6 +84,28 @@ def is_fully_within(record):
     return all(str(dv.get("contrast_type")).strip() == "4" for dv in eligible)
 
 
+# a contrast side that is the same people before the intervention ("Pre fact-check",
+# "Baseline (pre-intervention)", "own pretest"); not "Pre-bunking", and not a
+# within-subject control condition such as "Test-only baseline"
+_PRE_SIDE = re.compile(
+    r"(?<![a-z])(?:pre(?![a-z-])|pre[\s_-]?(?:intervention|test|correction|fact|treatment|exposure))"
+    r"|^\s*before(?![a-z])", re.I)
+
+
+def is_uncontrolled_within(dv):
+    """True when one row is a within-person change with no control contrast.
+
+    ``contrast_type`` 4 (within-person) and one side of the contrast is the
+    measurement before the intervention.  The experiment may have other,
+    between-subject arms (so :func:`is_fully_within` does not catch it); such a
+    row follows the same switch.  A within-subject comparison with a control
+    condition is not affected.
+    """
+    if str(dv.get("contrast_type")).strip() not in ("4", "4.0"):
+        return False
+    return any(_PRE_SIDE.search(str(dv.get(k) or "")) for k in ("group1_label", "group2_label"))
+
+
 def write_fully_within_marker(path):
     """Record the include/exclude state beside a spec table (cache correctness)."""
     try:
@@ -151,6 +173,8 @@ def dv_has_effect(dv):
     if dv.get("F_val") is not None and dv.get("df_num") == 1 and arms_or_total:
         return True
     if _present(dv, "r_val", "n_total"):
+        return True
+    if dv.get("fisher_z") is not None and (arms_or_total or dv.get("fisher_z_se") is not None):
         return True
     if dv.get("yi") is not None and (dv.get("vi") is not None or dv.get("sei") is not None):
         return True
@@ -349,6 +373,48 @@ def says_pre(text):
 def says_post(text):
     """True when a word of ``text`` starts with "post" (posttest, post_w2, ...)."""
     return bool(_POST_TERM.search(str(text or "")))
+
+
+#: ``posttest_type`` values that mean "measured after a delay".
+DELAYED_POSTTEST = ("2", "2.0", "delayed")
+
+
+def is_delayed_posttest(dv):
+    """True when the coding says this posttest was a delayed one.
+
+    Owner decision (2026-12-08): such a row answers the follow-up question even
+    when its timepoint says "post".  ``posttest_type`` 3 ("both") is not listed:
+    there the timepoint text decides.  A row that only names a pretest or a
+    change between later measurements is not a delayed posttest.
+    """
+    if str(dv.get("posttest_type")).strip().lower() not in DELAYED_POSTTEST:
+        return False
+    named = [str(dv.get(k)).strip() for k in ("timepoint_1", "timepoint_2")
+             if str(dv.get(k) or "").strip().lower() not in ("", "none", "nan")]
+    return not named or any(says_post(s) or classify_timepoint(s, dv=dv) == "post"
+                            for s in named)
+
+
+_BASELINE_NAME = re.compile(
+    r"^(?:pre|pre[\s_-]?test|pre[\s_-]?intervention|pre[\s_-]?treatment|baseline|t0)"
+    r"(?:[\s_-]*(?:w|wave)?\d+)?(?:\s*\(.*\))?$", re.I)
+
+
+def pretest_only_kind(dv):
+    """What a row means whose every named timepoint reads as "pre".
+
+    ``"baseline"``: a pretest, never an outcome.  ``"step"``: measured before a
+    later step of the study ("pre_verification", "pre_training"), so after the
+    contrasted intervention - a posttest.  ``""``: the row names another
+    measurement too, or none.
+    """
+    named = [str(dv.get(k)).strip() for k in ("timepoint_1", "timepoint_2")
+             if str(dv.get(k) or "").strip().lower()
+             not in ("", "none", "nan", "cross_sectional", "cross-sectional")]
+    if not named or not all(classify_timepoint(s, dv=dv) == "pre" and not says_post(s.lower())
+                            for s in named):
+        return ""
+    return "baseline" if any(_BASELINE_NAME.match(s) for s in named) else "step"
 
 
 def _wave_bucket(dv, label):

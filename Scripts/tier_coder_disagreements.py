@@ -95,7 +95,7 @@ POOL_DV_FIELDS = {
     "contrast_type", "timepoint_1", "timepoint_2", "score_types",
     "effect_size_type_reported", "missing_metrics_reason", "effect_favors",
     "d_val", "g_val", "t_val", "F_val", "df_num", "df_den", "r_val",
-    "chi2_val", "z_val", "beta_val", "beta_se", "n1i", "n2i", "n_total",
+    "fisher_z", "fisher_z_se", "chi2_val", "z_val", "beta_val", "beta_se", "n1i", "n2i", "n_total",
     "m1i", "m2i", "sd1i", "sd2i", "cell_descriptives", "dv_name",
     "group1_label", "group2_label", "comparison_label", "Discernment_Defined_As",
 }
@@ -131,7 +131,7 @@ SKIP_FIELDS = {
 #: DV fields that are *numeric*: a small relative difference is not a
 #: disagreement, it is a rounding or a slightly different derivation
 NUMERIC_DV_FIELDS = {
-    "yi", "vi", "d_val", "g_val", "t_val", "F_val", "r_val", "chi2_val",
+    "yi", "vi", "d_val", "g_val", "t_val", "F_val", "r_val", "fisher_z", "chi2_val",
     "z_val", "beta_val", "beta_se", "n1i", "n2i", "n_total", "m1i", "m2i",
     "sd1i", "sd2i", "df_num", "df_den",
 }

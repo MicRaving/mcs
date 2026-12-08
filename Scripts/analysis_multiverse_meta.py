@@ -65,7 +65,8 @@ import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 import contract as CT  # noqa: E402  (canonical timepoint terms)
-from stat_core import arm_n, coded_yi, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
+from stat_core import (arm_n, first_num, fisher_z_to_g, r_to_g,  # noqa: E402
+                       t_to_g)  # shared rules
 
 sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
 import analysis_log as AL  # noqa: E402  (durable log of dropped / refused rows)
@@ -89,6 +90,10 @@ SKIP_SECONDS = 0 if os.environ.get("SUITE_FORCE") else 15 * 60   # skip inputs c
 # confidence/metacognition (separate strand) and non-standardised effect types.
 METACOG_DROPPED = []
 STD_DROPPED = []
+#: spec -> row_ids ``build_spec`` left out as repeats of the study's own row
+DUPLICATE_ROWS = {}
+#: eligible rows of the last load whose value is an unadjusted conversion of an adjusted F
+ADJUSTED_F = []
 # Eligible contrasts that ``load_contrasts`` refuses outright (before any question
 # is assigned); ``refusals`` adds the per-question ones.
 REFUSED = []
@@ -150,11 +155,15 @@ def timing(dv):
     Each of ``timepoint_1``/``timepoint_2`` goes through the canonical classifier
     (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
     ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
-    marks a posttest.  The free-text ``comparison_label`` names the timing of the
+    marks a posttest; 2 ("delayed") makes a posttest a follow-up
+    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` names the timing of the
     immediate posttest or the length of an intervention as often as a delay, so
     only the term "follow-up" itself counts there ("followers" does not).
     """
     pre = post = follow = delayed = False
+    kind = CT.pretest_only_kind(dv)
+    if kind == "baseline":
+        return False, False, False
     for slot in ("timepoint_1", "timepoint_2"):
         raw = dv.get(slot)
         text = str(raw).strip().lower() if raw is not None else ""
@@ -167,9 +176,12 @@ def timing(dv):
         # a coded change starts at an earlier measurement
         pre = pre or bucket in ("pre", "change") or CT.says_pre(text)
         delayed = delayed or (bucket == "other" and bool(DELAY_RE.search(text)))
+    if kind == "step":            # "pre_verification": before a later step, not a pretest
+        pre = False
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
-    follow = follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
+    follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
+              or CT.is_delayed_posttest(dv))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
     return bool(post), bool(follow), bool(spans)
 
@@ -213,40 +225,12 @@ def is_withheld(dv):
     return "plausible standardised range" in reason or "large-effect" in reason
 
 
-def reported_effect(dv):
-    """One coded/reported effect (yi, vi, how) -- identical order to metaanalysis.effect().
+def reported_effect(dv, change=False):
+    """One coded/reported effect (yi, vi, how): ``stat_core.meta_effect``'s routes.
 
-    A reported ``yi/vi`` that is a raw coefficient is not used as a standardised
-    effect; the derivation falls through to a genuinely standardised coded statistic
-    (g/d/t/r/means/SD) when one exists.  A ``conversion_method`` recording that the
-    value was standardised keeps it.
+    The omnibus guard has already run when the pooled builder asks.
     """
-    coded = coded_yi(dv)
-    if coded:
-        return coded
-    g = num(dv.get("g_val"))
-    if not np.isnan(g):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if np.isnan(n1) or np.isnan(n2):
-            nt = num(dv.get("n_total"))
-            n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            return g, (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2)), "g"
-    d = num(dv.get("d_val"))
-    if not np.isnan(d):
-        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-        if not np.isnan(n1) and not np.isnan(n2) and n1 + n2 > 2:
-            return d, (n1 + n2) / (n1 * n2) + d * d / (2 * (n1 + n2)), "d"
-    converted = t_to_g(dv) or r_to_g(dv)
-    if converted:
-        return converted
-    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
-    m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
-    s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
-    g, v = hedges_g(m1, s1, n1, m2, s2, n2)
-    if not np.isnan(g):
-        return g, v, "means/sd"
-    return np.nan, np.nan, "none"
+    return SC._sc.reported_effect(dv, change)
 
 
 def _cells(dv):
@@ -507,12 +491,39 @@ def _arm_masks_from(wide, hdr, idcols, dv):
     return (cond == ig).to_numpy(), (cond == cg).to_numpy(), f"{ig}|{cg}"
 
 
+# ------------------------------------------------------------------ adjusted F
+_ADJUSTED_WORDS = re.compile(r"\bm?ancova\b|covariate|controlling for|covarying|adjusted (?:f\b|mean)",
+                             re.I)
+
+
+def is_unadjusted_conversion_of_adjusted_f(dv, y):
+    """True when ``y`` is ``sqrt(F (1/n1 + 1/n2))`` of an F the coding calls adjusted.
+
+    That formula holds for an F without covariates; with them it overstates the
+    effect by ``1 / sqrt(1 - r^2)``.  The coding has no field for "adjusted", only
+    its notes, and no r - so such rows are reported, not changed.
+    """
+    f = num(dv.get("F_val"))
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
+    if not (n1 > 0 and n2 > 0):
+        n1 = n2 = num(dv.get("n_total")) / 2
+    if not (f > 0 and n1 > 1 and n2 > 1 and np.isfinite(y)):
+        return False
+    text = " ".join(str(dv.get(k) or "") for k in
+                    ("conversion_method", "conversion_inputs", "comparison_label", "source_quote"))
+    d = math.sqrt(f * (1 / n1 + 1 / n2))
+    g = d * (1 - 3 / (4 * (n1 + n2 - 2) - 1))
+    return bool(_ADJUSTED_WORDS.search(text)
+                and min(abs(abs(y) - d), abs(abs(y) - g)) <= max(0.005, 0.01 * d))
+
+
 # ------------------------------------------------------------------ why a row is refused
 def _given(v):
     return v is not None and not (isinstance(v, str) and not v.strip())
 
 
-_NUMERIC_FIELDS = ("yi", "vi", "g_val", "d_val", "t_val", "r_val", "n_total", "df",
+_NUMERIC_FIELDS = ("yi", "vi", "g_val", "d_val", "t_val", "r_val", "fisher_z",
+                   "fisher_z_se", "n_total", "df",
                    "n1i", "n2i", "m1i", "m2i", "sd1i", "sd2i",
                    "n1i_pre", "n2i_pre", "m1i_pre", "m2i_pre", "sd1i_pre", "sd2i_pre",
                    "n1i_post", "n2i_post", "m1i_post", "m2i_post", "sd1i_post", "sd2i_post")
@@ -530,6 +541,17 @@ def why_no_effect(dv):
         notes.append("yi without a positive vi" if not num(dv.get("vi")) > 0 else
                      f"yi/vi not standardised (type '{dv.get('effect_size_type_reported')}')")
     sizes = not (np.isnan(arm_n(dv, 1)) or np.isnan(arm_n(dv, 2)))
+    total = num(dv.get("n_total"))
+    if np.isnan(total):
+        total = num(dv.get("df")) + 2
+    # named only when a statistic of the row needs the arm sizes
+    needs = (has("d_val") or has("g_val") or has("t_val")
+             or all(not np.isnan(first_num(dv, f"{a}{i}i_post", f"{a}{i}i"))
+                    for a in ("m", "sd") for i in (1, 2))
+             or (has("yi") and num(dv.get("vi")) > 0
+                 and SC._sc.is_halved_larger_n(dv, num(dv.get("yi")), num(dv.get("vi")))))
+    if needs and not sizes and total > 0 and np.isnan(SC._sc.split_arm_size(dv, total)):
+        notes.append("arm sizes unknown: only the N of a multi-arm sample")
     if has("d_val") and not sizes:
         notes.append("d_val without arm sizes n1i/n2i"
                      + (" (only n_total)" if has("n_total") else ""))
@@ -539,6 +561,8 @@ def why_no_effect(dv):
         notes.append("t_val without arm sizes or df")
     if has("r_val"):
         notes.append("r_val without sample size, or |r| >= 1")
+    if has("fisher_z"):
+        notes.append("fisher_z without sample size or fisher_z_se")
     desc = {"m1i": first_num(dv, "m1i_post", "m1i"), "m2i": first_num(dv, "m2i_post", "m2i"),
             "sd1i": first_num(dv, "sd1i_post", "sd1i"),
             "sd2i": first_num(dv, "sd2i_post", "sd2i")}
@@ -555,6 +579,7 @@ def why_no_effect(dv):
 
 _CATEGORIES = (
     ("unreadable value", "a coded value is not a number"),
+    ("arm sizes unknown", "arm sizes unknown in a multi-arm study (not halved)"),
     ("yi/vi not standardised", "non-standardised effect type"),
     ("pre/post descriptives", "pre/post descriptives incomplete or unusable"),
     ("without arm sizes", "statistic without arm sizes or df"),
@@ -618,12 +643,16 @@ def refusals(coded):
     for question, spec in QUESTION_SPECS:
         kept = build_spec(coded, spec)
         kept_y = dict(zip(kept["row_id"], kept["spec_yi"]))
+        repeated = DUPLICATE_ROWS.get(spec, set())
         for _, r in coded[candidates[question]].iterrows():
             rid = r["row_id"]
             if rid in kept_y:
                 if question == "pre->post" and abs(kept_y[rid]) > DID_ABS_MAX:
                     add(r, question, "pre->post guard: |effect| above the plausible range",
                         f"effect {kept_y[rid]:.3g}")
+                continue
+            if rid in repeated:
+                add(r, question, "same cell already enters through the study's own row")
                 continue
             col, vcol = {"posttest": ("post_yi", "post_vi"),
                          "persistence": ("followup_yi", "followup_vi"),
@@ -647,7 +676,14 @@ def refusals(coded):
 
 
 def log_refusals(rows, where):
-    """Count the refused rows per question and reason into the analysis log."""
+    """Count the refused rows per question and reason into the analysis log.
+
+    Rows whose used value is an unadjusted conversion of an adjusted F are logged
+    beside them.
+    """
+    if ADJUSTED_F:
+        AL.log("adjusted_f_converted_as_unadjusted", where=where, count=len(ADJUSTED_F),
+               records=list(ADJUSTED_F))
     groups = {}
     for r in rows:
         groups.setdefault((r["question"], r["reason"]), []).append(r)
@@ -668,6 +704,7 @@ def load_contrasts(verbose=True, force=False):
     FW_STUDY_KEYS.clear()
     OMNIBUS_SKIPPED.clear()
     REFUSED.clear()
+    ADJUSTED_F.clear()
     for p in sorted(glob.glob(os.path.join(EXTRACT, "*.json"))):
         key = os.path.splitext(os.path.basename(p))[0]
         # Whole-study full-text exclusion agreed by coders in Coding Studio.  The
@@ -724,6 +761,12 @@ def load_contrasts(verbose=True, force=False):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
                 if not isinstance(dv, dict) or dv.get("eligible_primary") != 1:
                     continue
+                dv = SC.with_arm_context(dv, eff)
+                uncontrolled = CT.is_uncontrolled_within(dv)
+                if uncontrolled and not SC.include_fully_within():
+                    _refuse("within-person change without a control contrast (fully-within switch)",
+                            _row_ref(key, o.get("Study_ID"), i + 1, dv))
+                    continue
                 # W7-STRUCT omnibus guard: never pool a multi-df omnibus (or a
                 # contrast_type==11 model term) as an intervention-vs-control effect.
                 if SC.is_omnibus_eligible(dv):
@@ -762,7 +805,9 @@ def load_contrasts(verbose=True, force=False):
                     continue
                 is_post, is_follow, spans = timing(dv)
                 # ---- posttest effect ----
-                ry, rv, rh = reported_effect(dv)
+                ry, rv, rh = reported_effect(dv, change=spans)
+                if is_unadjusted_conversion_of_adjusted_f(dv, ry):
+                    ADJUSTED_F.append(_row_ref(key, o.get("Study_ID"), i + 1, dv))
                 cy, cv, ch = cells_post(dv)
                 pol_known = dv.get("dv_polarity") in (0, 1)
                 if spans:
@@ -800,7 +845,8 @@ def load_contrasts(verbose=True, force=False):
                 # ---- Reported pre-post contrast (the paper already reports the change/DiD) ----
                 # Used by the DiD specs only when no DiD could be derived from means/SDs, so a
                 # pre->post contrast with a reported effect is not silently dropped.
-                if spans and not np.isnan(ry) and not np.isnan(rv) and rv > 0:
+                # posttest descriptives are not a change, whatever the row's timepoints say
+                if spans and not np.isnan(ry) and not np.isnan(rv) and rv > 0 and rh != "means/sd":
                     prepost_y, prepost_v, prepost_src = pol_mult(dv) * ry, rv, f"reported:prepost:{rh}"
                 else:
                     prepost_y, prepost_v, prepost_src = np.nan, np.nan, ""
@@ -841,6 +887,7 @@ def load_contrasts(verbose=True, force=False):
                     "cluster_id": SC.contrast_cluster_id(key, o.get("Study_ID"), dv),
                     "oriented": bool(pol_known),
                     "contrast_type": dv.get("contrast_type"),
+                    "uncontrolled_within": uncontrolled,
                     "comparison": dv.get("comparison_label"),
                     "group1_label": dv.get("group1_label"), "group2_label": dv.get("group2_label"),
                     "timepoint_1": dv.get("timepoint_1"), "timepoint_2": dv.get("timepoint_2"),
@@ -1247,6 +1294,14 @@ def build_spec(df, spec):
                             "effect_type_reported": r.get("reported_type"),
                             "conversion_text": r.get("conversion_text")})
     d = d[d["_std"]].drop(columns=["_std"]).copy()
+    # one cell feeds a question once (the study's own row for that question wins)
+    native = d["spans_pre_post"].astype(bool)
+    if not spec.startswith("did"):
+        native = ~native
+    repeated = SC.borrowed_duplicates(d, native)
+    if "row_id" in d.columns:
+        DUPLICATE_ROWS[spec] = set(d.loc[repeated, "row_id"])
+    d = d[~repeated].copy()
     d["spec"] = spec
     if "cred_role" not in d:
         d["cred_role"] = ""
@@ -1366,6 +1421,7 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         # schema, and ``ensure_specs`` can detect a pre-unification file.
         "r_used": df[src_col].map(_r_of) if spec.startswith("did") else np.nan,
         "spans_pre_post": df["spans_pre_post"],
+        "uncontrolled_within": df.get("uncontrolled_within", pd.Series(False, index=df.index)),
         "data_available": df["study_key"].map(study_has_data).astype(int),
         "restricted": df["dv_domain"].isin(DR.SUSCEPTIBILITY_DOMAINS),
         "exclusions_embedded": (~df[src_col].astype(str).str.contains("no-exclusions|harm:")).astype(int),
@@ -1450,7 +1506,8 @@ def write_meta_spec_table(out=None, coded=None):
         # under the default switch, but the specs are sometimes rebuilt under
         # opt-in; the column makes the filter robust to that).
         tidy["fully_within"] = False
-        tidy.loc[fw_did, "fully_within"] = True
+        tidy.loc[fw_did | tidy["uncontrolled_within"].fillna(False).astype(bool),
+                 "fully_within"] = True
         tidy = SC.derive_specs(tidy, "meta")
     comp = (pd.concat(components_all, ignore_index=True) if components_all
             else pd.DataFrame())

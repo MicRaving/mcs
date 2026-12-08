@@ -209,7 +209,7 @@ def _estimand_label(metric):
 # ---------------------------------------------------------------------------
 # 1. Originals -- Extraction DV_Metrics (eligible primary)
 # ---------------------------------------------------------------------------
-_ORIG_METRICS = ["yi", "d_val", "g_val", "t_val", "F_val", "r_val", "z_val",
+_ORIG_METRICS = ["yi", "d_val", "g_val", "t_val", "F_val", "r_val", "z_val", "fisher_z",
                  "beta_val", "log_odds", "odds_ratio", "eta2_p"]
 
 

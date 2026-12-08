@@ -883,6 +883,15 @@ _add("effect_routes", {
         "n1 = n2 = n_total / 2. A DV row with no complete effect route must "
         "carry a non-empty missing_metrics_reason."
     ),
+    "fisher_z": (
+        "Part of the 'Fisher z' effect route: fisher_z + (n1i and n2i, n_total "
+        "or fisher_z_se). Enter Fisher's z of the two-group correlation here, "
+        "NEVER in yi: yi is read as d/g, and a z there halves the effect. Sign "
+        "it like the effect (positive = group 1 higher)."
+    ),
+    "fisher_z_se": (
+        "Standard error of fisher_z; needed only when the row has no sample size."
+    ),
     "yi": (
         "Part of the 'reported effect' effect route: yi + (vi or sei)."
     ),
@@ -985,7 +994,7 @@ _add("no_invented", {
 _add("effect_routes", {
     "effect_size_type_reported": (
         "Which effect size the paper reported: d, g, eta2p, beta, odds_ratio, "
-        "r, means, dprime, c, other, none. Read it from the paper - 'none' "
+        "r, fisher_z, means, dprime, c, other, none. Read it from the paper - 'none' "
         "means the paper reported no standardised effect, and the row is then "
         "refused by the standardisation guard, so set it to the estimator the "
         "paper actually used. A mis-coded value here silently drops the row "
