@@ -206,8 +206,12 @@ _META = {"stamp": None, "table": None, "thread": None}
 
 
 def _meta_source():
-    """The screening table to read: the small records file, else the workbook."""
-    for rel in (os.path.join("Project", "master_records.csv.gz"), "master_dataset.xlsx"):
+    """The screening table to read: the workbook, else the small records file.
+
+    Only the workbook names each record's PDF, which is what finds a study that
+    is not coded yet - the one a new coding is pre-filled for.
+    """
+    for rel in ("master_dataset.xlsx", os.path.join("Project", "master_records.csv.gz")):
         path = os.path.join(S.ROOT, rel)
         if os.path.isfile(path):
             return path
@@ -240,7 +244,8 @@ def _read_study_meta(source, keys, extraction):
                 by_name.setdefault(os.path.splitext(os.path.basename(name))[0], meta)
             if meta["doi"]:
                 by_doi.setdefault(_norm_doi(meta["doi"]), meta)
-            if meta["title"]:
+            # a title in another script normalises to nothing and names no study
+            if _norm(meta["title"]):
                 by_title.setdefault(_norm(meta["title"]), meta)
     finally:
         close()
@@ -248,7 +253,8 @@ def _read_study_meta(source, keys, extraction):
     table = {}
     for key in keys:
         doi, title = info.get(key) or ("", "")
-        meta = by_name.get(key) or by_doi.get(doi) or by_title.get(title)
+        meta = (by_name.get(key) or (by_doi.get(doi) if doi else None)
+                or (by_title.get(title) if title else None))
         if meta:
             table[key] = meta
     return table
