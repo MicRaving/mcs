@@ -1449,6 +1449,42 @@ def _pair_components(t_rows, f_rows):
     return pairs
 
 
+def borrowed_duplicates(d, native):
+    """Rows of one question that repeat a cell the study already has a row for.
+
+    A question has *native* rows (a posttest or follow-up row for the level
+    questions, a pre->post row for the change question) and rows *borrowed* from
+    the other kind, whose cells or pre/post fields also yield an effect.  A
+    borrowed row is a duplicate when a native row has the same experiment,
+    intervention, outcome name, arms and later measurement.  ``d`` holds only
+    rows that can enter the question; ``native`` is its boolean mask.  Returns
+    the boolean mask of the rows to leave out.
+    """
+    if not len(d):
+        return pd.Series(False, index=d.index, dtype=bool)
+
+    def text(v):
+        s = "" if v is None else str(v).strip()
+        return "" if s.lower() in ("nan", "none") else s
+
+    def later(t1, t2):
+        out = set()
+        for raw in (text(t1), text(t2)):
+            kind = classify_timepoint(raw) if raw else "pre"
+            if kind not in ("pre", "change"):
+                out.add("post" if kind in ("post", "post_assumed") else raw.lower())
+        return "|".join(sorted(out - {""})) or "post"
+
+    cols = ("study_key", "Study_ID", "Intervention_ID", "dv_name", "group1_label",
+            "group2_label")
+    parts = [d[c].map(text) if c in d.columns else pd.Series("", index=d.index) for c in cols]
+    parts.append(pd.Series([later(a, b) for a, b in zip(d["timepoint_1"], d["timepoint_2"])],
+                           index=d.index))
+    cell = pd.Series(list(zip(*parts)), index=d.index)
+    native = native.astype(bool)
+    return ~native & cell.isin(set(cell[native]))
+
+
 def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None,
                             group_cols=("study_key", "experiment_id", "dv_domain"),
                             family_col="dv_family", side_col="component_side"):

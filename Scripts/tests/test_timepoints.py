@@ -66,6 +66,10 @@ def question(dv):
     ("post", None, 3, "", POST),
     ("pre", "post", 3, "", BOTH),
     ("followup_2w", None, 3, "", PERSIST),
+    # a row naming only the pretest is a baseline, whatever posttest_type says
+    ("pre", None, 1, "", NONE),
+    ("baseline", None, 4, "", NONE),
+    ("pre", "pretest", 1, "", NONE),
     # nothing to assign
     ("baseline_W1", None, 2, "", NONE),
     ("change_T2_minus_T1", None, 2, "", NONE),

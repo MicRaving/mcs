@@ -345,6 +345,15 @@ def main():
     # cannot plausibly exceed |3|; extreme values trace to coded SDs behaving like SEs.
     did_over = pool[(pool["question"] == "DiD (pre->post)") & (pool["q_yi"].abs() > DID_ABS_MAX)]
     pool = pool[~((pool["question"] == "DiD (pre->post)") & (pool["q_yi"].abs() > DID_ABS_MAX))]
+    # One cell feeds a question once: at follow-up a study's pre->follow-up row
+    # repeats its follow-up row (the other two questions route each kind apart).
+    follow = pool["question"] == "follow-up (persistence)"
+    repeated = SC.borrowed_duplicates(pool[follow], ~pool.loc[follow, "spans_pre_post"].astype(bool))
+    n_repeated = int(repeated.sum())
+    if n_repeated:
+        AL.log("repeated_cells_dropped", n_dv_rows=n_repeated,
+               studies=sorted(pool.loc[repeated[repeated].index, "study_key"].unique().tolist()))
+    pool = pool.drop(index=repeated[repeated].index)
     # Family rule (DEPENDENT_EFFECTS / Option C, PI-corrected): the primary pool is the
     # composite (derived from the coded separate_true/separate_false pair when both are
     # available, else the directly reported composite); every separate_* effect goes to

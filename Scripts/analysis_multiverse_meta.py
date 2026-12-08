@@ -90,6 +90,8 @@ SKIP_SECONDS = 0 if os.environ.get("SUITE_FORCE") else 15 * 60   # skip inputs c
 # confidence/metacognition (separate strand) and non-standardised effect types.
 METACOG_DROPPED = []
 STD_DROPPED = []
+#: spec -> row_ids ``build_spec`` left out as repeats of the study's own row
+DUPLICATE_ROWS = {}
 # Eligible contrasts that ``load_contrasts`` refuses outright (before any question
 # is assigned); ``refusals`` adds the per-question ones.
 REFUSED = []
@@ -157,6 +159,7 @@ def timing(dv):
     only the term "follow-up" itself counts there ("followers" does not).
     """
     pre = post = follow = delayed = False
+    named = []                    # (bucket, text) of the filled timepoint fields
     for slot in ("timepoint_1", "timepoint_2"):
         raw = dv.get(slot)
         text = str(raw).strip().lower() if raw is not None else ""
@@ -164,11 +167,16 @@ def timing(dv):
         if text in ("", "none", "nan", "cross_sectional", "cross-sectional"):
             continue
         bucket = SC.classify_timepoint(raw, dv=dv)
+        named.append((bucket, text))
         post = post or bucket == "post" or CT.says_post(text)
         follow = follow or bucket == "followup"
         # a coded change starts at an earlier measurement
         pre = pre or bucket in ("pre", "change") or CT.says_pre(text)
         delayed = delayed or (bucket == "other" and bool(DELAY_RE.search(text)))
+    # A row that names only the pretest is a baseline, whatever its posttest_type
+    # says: it is never an outcome.
+    if named and all(b == "pre" and not CT.says_post(t) for b, t in named):
+        return False, False, False
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
     follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
@@ -596,12 +604,16 @@ def refusals(coded):
     for question, spec in QUESTION_SPECS:
         kept = build_spec(coded, spec)
         kept_y = dict(zip(kept["row_id"], kept["spec_yi"]))
+        repeated = DUPLICATE_ROWS.get(spec, set())
         for _, r in coded[candidates[question]].iterrows():
             rid = r["row_id"]
             if rid in kept_y:
                 if question == "pre->post" and abs(kept_y[rid]) > DID_ABS_MAX:
                     add(r, question, "pre->post guard: |effect| above the plausible range",
                         f"effect {kept_y[rid]:.3g}")
+                continue
+            if rid in repeated:
+                add(r, question, "same cell already enters through the study's own row")
                 continue
             col, vcol = {"posttest": ("post_yi", "post_vi"),
                          "persistence": ("followup_yi", "followup_vi"),
@@ -1226,6 +1238,14 @@ def build_spec(df, spec):
                             "effect_type_reported": r.get("reported_type"),
                             "conversion_text": r.get("conversion_text")})
     d = d[d["_std"]].drop(columns=["_std"]).copy()
+    # one cell feeds a question once (the study's own row for that question wins)
+    native = d["spans_pre_post"].astype(bool)
+    if not spec.startswith("did"):
+        native = ~native
+    repeated = SC.borrowed_duplicates(d, native)
+    if "row_id" in d.columns:
+        DUPLICATE_ROWS[spec] = set(d.loc[repeated, "row_id"])
+    d = d[~repeated].copy()
     d["spec"] = spec
     if "cred_role" not in d:
         d["cred_role"] = ""
