@@ -6,6 +6,8 @@ import json
 import os
 import re
 import threading
+import zipfile
+from xml.etree import ElementTree
 from datetime import datetime
 from studio_lib import APP_VERSION, PAGE_SCALE, _MISSING, _PAGE_NUM, _pdf_text, atomic_replace, invalidate_dir, legacy_schema_document, load_extraction, pdf_page_size, pdf_page_spans, pdf_pages, render_page, safe_token, search_pdf, summarise, supplements, validate_records, write_json_atomic
 from studio_state import FROZEN, S, STATIC, config_path, configure, has_data, log, paper_keys, refresh_keys, save_config
@@ -198,36 +200,99 @@ def api_papers():
 
 # ------------------------------------------- what screening knows about a study
 # Title, authors, year and DOI of the screening record: the coding form
-# pre-fills a NEW coding with them.  The master workbook takes many seconds to
-# read, so the table is built once in the background and kept in temp/.
+# pre-fills a NEW coding with them.  The table is built once in the background
+# and kept in temp/.
+#
+# A record belongs to a study when it names the study's PDF, else (for a study
+# that already has an extraction) when DOI or title agree.  Only the master
+# workbook names PDFs, and openpyxl needs over a minute for it, so the few
+# hundred rows that do are picked straight out of its sheet.  DOI and title are
+# looked up in the small records file.
 _META_FIELDS = ("title", "authors", "year", "doi")
 _META_LOCK = threading.Lock()
-_META = {"stamp": None, "table": None, "thread": None}
+_META = {"stamp": None, "table": None, "thread": None, "named": {}}
 
 
-def _meta_source():
-    """The screening table to read: the workbook, else the small records file.
+def _meta_sources():
+    """``(workbook, records file)``; ``None`` for the one that is absent."""
+    paths = (os.path.join(S.ROOT, "master_dataset.xlsx"),
+             os.path.join(S.ROOT, "Project", "master_records.csv.gz"))
+    return tuple(p if os.path.isfile(p) else None for p in paths)
 
-    Only the workbook names each record's PDF, which is what finds a study that
-    is not coded yet - the one a new coding is pre-filled for.
+
+def _meta_of(value):
+    """The metadata of one record; ``value(field)`` reads one of its cells."""
+    from screening_lib import _year_of
+
+    meta = {f: str(value(f)).strip() for f in _META_FIELDS}
+    meta["year"] = _year_of(meta["year"])
+    meta["doi"] = re.sub(r"^https?://(dx\.)?doi\.org/", "", meta["doi"], flags=re.I)
+    return meta
+
+
+def _stem(name):
+    return os.path.splitext(os.path.basename(str(name).strip()))[0]
+
+
+def _sheet_row(chunk):
+    """``{column letters: text}`` of one ``<row>`` of a sheet with inline text."""
+    out = {}
+    for cell in ElementTree.fromstring(chunk):
+        column = cell.get("r", "").rstrip("0123456789")
+        if cell.get("t") == "s":
+            raise ValueError("shared strings")
+        if cell.get("t") == "inlineStr":
+            out[column] = "".join(t.text or "" for t in cell.iter("t"))
+        else:
+            out[column] = cell.findtext("v") or ""
+    return out
+
+
+def _workbook_pdf_rows(path):
+    """``{PDF name: metadata}`` read straight from the workbook's sheet.
+
+    ``None`` when the file is not the one-sheet, inline-text workbook the
+    compiler writes (one saved by a spreadsheet program is not): the caller
+    then reads it in full.
     """
-    for rel in ("master_dataset.xlsx", os.path.join("Project", "master_records.csv.gz")):
-        path = os.path.join(S.ROOT, rel)
-        if os.path.isfile(path):
-            return path
-    return None
+    from screening_lib import _locate_columns
+
+    try:
+        with zipfile.ZipFile(path) as book:
+            sheets = [n for n in book.namelist()
+                      if n.startswith("xl/worksheets/") and n.endswith(".xml")]
+            if len(sheets) != 1:
+                return None
+            xml = book.read(sheets[0])
+        first = re.search(rb"<row [^>]*>.*?</row>", xml, re.S)
+        head = _sheet_row(first.group(0))
+        letters = list(head)
+        names = [head[c] for c in letters]
+        cols = {f: letters[i] for f, i in _locate_columns(names)[0].items()
+                if f in _META_FIELDS}
+        pdf = letters[names.index("PDF_Filename")]
+        table = {}
+        named = re.compile(rb'<c r="' + pdf.encode() + rb'(\d+)"[^>]*(?<!/)>')
+        for hit in named.finditer(xml, first.end()):
+            start = xml.rfind(b"<row ", 0, hit.start())
+            row = _sheet_row(xml[start:xml.index(b"</row>", hit.end()) + 6])
+            name = _stem(row.get(pdf, ""))
+            if name:
+                table.setdefault(name, _meta_of(lambda f: row.get(cols.get(f), "")))
+        return table
+    except (OSError, ValueError, KeyError, AttributeError, zipfile.BadZipFile,
+            ElementTree.ParseError):
+        return None
 
 
-def _read_study_meta(source, keys, extraction):
-    """``{study key: {title, authors, year, doi}}`` from the screening table.
+def _scan_table(source, want_doi, want_title, by_name, by_doi, by_title):
+    """Look the wanted DOIs and titles up in a workbook or records file.
 
-    A row belongs to a study when its PDF file name is the study key, else (for
-    a study that already has an extraction) when DOI or title agree.
+    A full workbook also fills ``by_name`` (the slow way for .xlsx).
     """
-    from fulltext_lib import _extraction_info, _norm, _norm_doi
-    from screening_lib import _locate_columns, _table_source, _year_of
+    from fulltext_lib import _norm, _norm_doi
+    from screening_lib import _locate_columns, _table_source
 
-    by_name, by_doi, by_title = {}, {}, {}
     _title, _row, head, rows, close = _table_source(source)
     try:
         cols = _locate_columns(head)[0]
@@ -236,36 +301,68 @@ def _read_study_meta(source, keys, extraction):
             def cell(i):
                 return "" if i is None or i >= len(row) or row[i] is None else row[i]
 
-            meta = {f: str(cell(cols.get(f))).strip() for f in _META_FIELDS}
-            meta["year"] = _year_of(meta["year"])
-            meta["doi"] = re.sub(r"^https?://(dx\.)?doi\.org/", "", meta["doi"], flags=re.I)
-            name = str(cell(pdf)).strip()
-            if name:
-                by_name.setdefault(os.path.splitext(os.path.basename(name))[0], meta)
-            if meta["doi"]:
-                by_doi.setdefault(_norm_doi(meta["doi"]), meta)
+            doi = _norm_doi(cell(cols.get("doi")))
             # a title in another script normalises to nothing and names no study
-            if _norm(meta["title"]):
-                by_title.setdefault(_norm(meta["title"]), meta)
+            title = _norm(cell(cols.get("title")))
+            name = _stem(cell(pdf)) if pdf is not None else ""
+            if not (name or doi in want_doi or title in want_title):
+                continue
+            meta = _meta_of(lambda f: cell(cols.get(f)))
+            if name:
+                by_name.setdefault(name, meta)
+            if doi in want_doi:
+                by_doi.setdefault(doi, meta)
+            if title in want_title:
+                by_title.setdefault(title, meta)
     finally:
         close()
+
+
+def _read_study_meta(workbook, records, keys, extraction, on_named=None):
+    """``{study key: {title, authors, year, doi}}`` from the screening tables.
+
+    ``on_named`` is told the studies found by PDF name as soon as they are: no
+    later match overrules them.
+    """
+    from fulltext_lib import _extraction_info
+
+    by_name, by_doi, by_title = {}, {}, {}
+    full = records
+    if workbook:
+        named = _workbook_pdf_rows(workbook)
+        if named is None:
+            full = workbook
+        else:
+            by_name = named
+            full = records or workbook
+            if on_named:
+                on_named({k: named[k] for k in keys if k in named})
     info = _extraction_info(extraction)
+    rest = [info[k] for k in keys if k not in by_name and k in info]
+    want_doi = {doi for doi, _t in rest if doi}
+    want_title = {title for _d, title in rest if title}
+    if full and (full == workbook or want_doi or want_title):
+        _scan_table(full, want_doi, want_title, by_name, by_doi, by_title)
     table = {}
     for key in keys:
         doi, title = info.get(key) or ("", "")
-        meta = (by_name.get(key) or (by_doi.get(doi) if doi else None)
-                or (by_title.get(title) if title else None))
+        meta = by_name.get(key) or by_doi.get(doi) or by_title.get(title)
         if meta:
             table[key] = meta
     return table
 
 
-def _build_study_meta(source, stamp, keys, extraction, cache):
+def _build_study_meta(sources, stamp, keys, extraction, cache):
+    def named(found):
+        with _META_LOCK:
+            if _META["stamp"] == stamp:
+                _META["named"] = found
+
     try:
-        table = _read_study_meta(source, keys, extraction)
+        table = _read_study_meta(*sources, keys, extraction, on_named=named)
         write_json_atomic(cache, {"stamp": stamp, "table": table})
     except Exception as exc:  # noqa: BLE001 - pre-filling is a convenience only
-        log(f"study metadata not read from {os.path.basename(source)}: {exc!r}")
+        log(f"study metadata not read from the screening tables: {exc!r}")
         table = {}
     with _META_LOCK:
         if _META["stamp"] == stamp:
@@ -274,18 +371,20 @@ def _build_study_meta(source, stamp, keys, extraction, cache):
 
 def _study_meta(wait):
     """The table, or ``None`` while it is still being built after *wait* seconds."""
-    source = _meta_source()
-    if source is None:
+    sources = _meta_sources()
+    if not any(sources):
         return {}
+    stamp = [len(S.KEYS)]
     try:
-        st = os.stat(source)
+        for source in filter(None, sources):
+            st = os.stat(source)
+            stamp.append([os.path.abspath(source), st.st_size, st.st_mtime_ns])
     except OSError:
         return {}
-    stamp = [os.path.abspath(source), st.st_size, st.st_mtime_ns, len(S.KEYS)]
     cache = os.path.join(S.TEMP, "study_meta.json")
     with _META_LOCK:
         if _META["stamp"] != stamp:
-            _META.update(stamp=stamp, table=None, thread=None)
+            _META.update(stamp=stamp, table=None, thread=None, named={})
             try:
                 with open(cache, encoding="utf-8") as fh:
                     saved = json.load(fh)
@@ -296,7 +395,7 @@ def _study_meta(wait):
         if _META["table"] is None and _META["thread"] is None:
             _META["thread"] = threading.Thread(
                 target=_build_study_meta, daemon=True,
-                args=(source, stamp, list(S.KEYS), S.EXTRACTION, cache))
+                args=(sources, stamp, list(S.KEYS), S.EXTRACTION, cache))
             _META["thread"].start()
         thread, table = _META["thread"], _META["table"]
     if table is None and thread is not None:
@@ -312,7 +411,9 @@ def api_paper_meta(key):
         abort(404)
     table = _study_meta(wait=2.0)
     if table is None:
-        return jsonify({"key": key, "pending": True, "meta": {}})
+        table = _META["named"]
+        if key not in table:
+            return jsonify({"key": key, "pending": True, "meta": {}})
     return jsonify({"key": key, "pending": False, "meta": table.get(key) or {}})
 
 
