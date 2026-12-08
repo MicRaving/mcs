@@ -92,6 +92,8 @@ METACOG_DROPPED = []
 STD_DROPPED = []
 #: spec -> row_ids ``build_spec`` left out as repeats of the study's own row
 DUPLICATE_ROWS = {}
+#: eligible rows of the last load whose value is an unadjusted conversion of an adjusted F
+ADJUSTED_F = []
 # Eligible contrasts that ``load_contrasts`` refuses outright (before any question
 # is assigned); ``refusals`` adds the per-question ones.
 REFUSED = []
@@ -489,6 +491,32 @@ def _arm_masks_from(wide, hdr, idcols, dv):
     return (cond == ig).to_numpy(), (cond == cg).to_numpy(), f"{ig}|{cg}"
 
 
+# ------------------------------------------------------------------ adjusted F
+_ADJUSTED_WORDS = re.compile(r"\bm?ancova\b|covariate|controlling for|covarying|adjusted (?:f\b|mean)",
+                             re.I)
+
+
+def is_unadjusted_conversion_of_adjusted_f(dv, y):
+    """True when ``y`` is ``sqrt(F (1/n1 + 1/n2))`` of an F the coding calls adjusted.
+
+    That formula holds for an F without covariates; with them it overstates the
+    effect by ``1 / sqrt(1 - r^2)``.  The coding has no field for "adjusted", only
+    its notes, and no r - so such rows are reported, not changed.
+    """
+    f = num(dv.get("F_val"))
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
+    if not (n1 > 0 and n2 > 0):
+        n1 = n2 = num(dv.get("n_total")) / 2
+    if not (f > 0 and n1 > 1 and n2 > 1 and np.isfinite(y)):
+        return False
+    text = " ".join(str(dv.get(k) or "") for k in
+                    ("conversion_method", "conversion_inputs", "comparison_label", "source_quote"))
+    d = math.sqrt(f * (1 / n1 + 1 / n2))
+    g = d * (1 - 3 / (4 * (n1 + n2 - 2) - 1))
+    return bool(_ADJUSTED_WORDS.search(text)
+                and min(abs(abs(y) - d), abs(abs(y) - g)) <= max(0.005, 0.01 * d))
+
+
 # ------------------------------------------------------------------ why a row is refused
 def _given(v):
     return v is not None and not (isinstance(v, str) and not v.strip())
@@ -648,7 +676,14 @@ def refusals(coded):
 
 
 def log_refusals(rows, where):
-    """Count the refused rows per question and reason into the analysis log."""
+    """Count the refused rows per question and reason into the analysis log.
+
+    Rows whose used value is an unadjusted conversion of an adjusted F are logged
+    beside them.
+    """
+    if ADJUSTED_F:
+        AL.log("adjusted_f_converted_as_unadjusted", where=where, count=len(ADJUSTED_F),
+               records=list(ADJUSTED_F))
     groups = {}
     for r in rows:
         groups.setdefault((r["question"], r["reason"]), []).append(r)
@@ -669,6 +704,7 @@ def load_contrasts(verbose=True, force=False):
     FW_STUDY_KEYS.clear()
     OMNIBUS_SKIPPED.clear()
     REFUSED.clear()
+    ADJUSTED_F.clear()
     for p in sorted(glob.glob(os.path.join(EXTRACT, "*.json"))):
         key = os.path.splitext(os.path.basename(p))[0]
         # Whole-study full-text exclusion agreed by coders in Coding Studio.  The
@@ -770,6 +806,8 @@ def load_contrasts(verbose=True, force=False):
                 is_post, is_follow, spans = timing(dv)
                 # ---- posttest effect ----
                 ry, rv, rh = reported_effect(dv, change=spans)
+                if is_unadjusted_conversion_of_adjusted_f(dv, ry):
+                    ADJUSTED_F.append(_row_ref(key, o.get("Study_ID"), i + 1, dv))
                 cy, cv, ch = cells_post(dv)
                 pol_known = dv.get("dv_polarity") in (0, 1)
                 if spans:
