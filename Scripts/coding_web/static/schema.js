@@ -363,7 +363,8 @@
   }
 
   /* A new stored name: every reference inside the scheme follows, and the old
-     spelling is kept as an alias so the pipeline still finds old codings. */
+     spelling is recorded under field_aliases.  Codings are not rewritten, and
+     neither the form nor the analysis reads the alias today. */
   function renameField(f, name) {
     const old = f.name;
     if (old) {
@@ -1466,7 +1467,9 @@
         if (state.origin.has(f)) {
           body.appendChild(el("p", "sc-dialog-p", "Saved codings keep the old name; they are not rewritten, and the coding form will show this field empty for them."));
         }
-        if (f.role) body.appendChild(el("p", "sc-dialog-p", "The analysis reads this field. Some scripts still look for the stored name."));
+        if (f.role) body.appendChild(el("p", "sc-dialog-p", state.origin.has(f)
+          ? "The analysis reads this field: answers saved under the old name will not reach it."
+          : "The analysis reads this field."));
         const note = el("div", "sc-issue error");
         const field = input(f.name, (v) => {
           value = v.trim();

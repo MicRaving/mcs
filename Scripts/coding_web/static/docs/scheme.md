@@ -85,8 +85,9 @@ never removes one.
 ## Things to be careful about
 
 * **Renaming a stored name** does not rewrite saved codings: they keep the old
-  name, and the coding form shows the field empty for them. The pipeline still
-  finds them through an alias.
+  name, so the coding form shows the field empty for them and the analysis does
+  not see their answers. The scheme records the old name as an alias, which
+  would let a script convert them.
 * **Changing a choice's code** changes the meaning of every coding that used
   it.
 * **Deleting a field** leaves the stored values in the files; the form just no
