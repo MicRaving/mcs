@@ -1734,8 +1734,8 @@
                     ["design", "Design"], ["control", "Control type"], ["intervention", "Intervention type"],
                     ["domains", "Outcome domains"], ["year", "Publication year"],
                     ["wereid", "Western sample"]];
-  const APA_AN = [["pooled_freq", "Frequentist pooled (DL + CR1 + two-level)"],
-                  ["heterogeneity", "Heterogeneity (τ², I²)"],
+  const APA_AN = [["pooled_freq", "Pooled estimates (multilevel, RVE, DL)"],
+                  ["heterogeneity", "Heterogeneity (Q, variance by level, I²)"],
                   ["pooled_bayes", "Bayesian pooled (+ BF)"],
                   ["domain", "By outcome domain"],
                   ["intervention", "By intervention type"], ["data_available", "By data availability"],

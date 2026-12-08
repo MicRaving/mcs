@@ -35,9 +35,9 @@ def counts(master=None) -> dict:
     }
 
 
-def flow(master=None) -> dict:
-    df = _pr.load_master() if master is None else master
-    return _pr.prisma_flow(df)
+def flow(master=None, project=None) -> dict:
+    """The flow; ``project`` is the folder whose workbook and codings are counted."""
+    return _pr.prisma_flow(master, project=project)
 
 
 def main() -> int:

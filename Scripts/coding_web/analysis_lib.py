@@ -1297,13 +1297,14 @@ def _sdt_spec_path():
     ``source`` ``sdt_arm_contrast``), so the app's estimand cannot silently change
     when the multiverse suite is run.
     """
-    if _SC is not None:
-        try:
-            return _SC.sdt_spec_path()
-        except Exception:
-            pass
     canon = os.path.join(S.ROOT, "temp", "sdt_specs.csv")
     fallback = os.path.join(S.ROOT, "temp", "sdt_specs_pb.csv")
+    if _SC is not None:
+        try:
+            # the OPEN project's files (the pipeline's own paths are the code folder)
+            return _SC.sdt_spec_path(canon, fallback)
+        except Exception:
+            pass
 
     def has_comp(p):
         try:

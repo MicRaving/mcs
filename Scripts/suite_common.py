@@ -1916,7 +1916,7 @@ def _is_arm_contrast_file(path):
     return SDT_ARM_CONTRAST_SOURCE in vals
 
 
-def sdt_spec_path():
+def sdt_spec_path(canon=None, fallback=None):
     """The SDT spec file the app and the pipeline must pool.
 
     Preference order:
@@ -1929,7 +1929,7 @@ def sdt_spec_path():
     This mirrors ``analysis_lib._sdt_spec_path`` exactly so the app, the
     publication-bias tables and ``reanalysis.xlsx`` all pool one estimand.
     """
-    canon, fallback = SDT_SPECS, SDT_SPECS_FALLBACK
+    canon, fallback = canon or SDT_SPECS, fallback or SDT_SPECS_FALLBACK
     if _is_arm_contrast_file(fallback) and not _is_arm_contrast_file(canon):
         return fallback
     if not _specs_usable(canon) and _specs_usable(fallback):

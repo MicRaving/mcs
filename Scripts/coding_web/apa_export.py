@@ -7,6 +7,7 @@ Flask or project imports, so it is safe to bundle in the packaged app; it only
 needs ``python-docx`` (optional) and ``Pillow`` (for the PRISMA chart).
 """
 import os
+import re
 
 
 # ---------------------------------------------------------------- PRISMA chart
@@ -24,7 +25,8 @@ def prisma_png(counts, path):
     """Draw the PRISMA 2020 flow diagram (two-column layout, black and white).
 
     Left track: database/register searches.  Right track: records identified via
-    other sources go straight to full-text screening.  Full-text exclusion
+    other sources, with their own duplicate and title/abstract exclusions when
+    there are any.  Full-text exclusion
     reasons are the named review criteria (criteria with n = 0 are omitted).
     The flow's excluded branch ("reports not included", PRISMA convention) is
     the coded-but-excluded-at-full-text box: coded papers carrying a
@@ -47,7 +49,7 @@ def prisma_png(counts, path):
     def wrap(text, font, maxw):
         out = []
         for para in str(text).split("\n"):
-            words = para.split()
+            words = [w for w in para.split(" ") if w]     # keeps "n\xa0=\xa05" together
             if not words:
                 out.append("")
                 continue
@@ -75,7 +77,7 @@ def prisma_png(counts, path):
             cy += lh
 
     def panel_lines(w, items):
-        return [wrap(f"{label} (n = {n:,})", f_small, w - 30)
+        return [wrap(f"{label} (n\xa0=\xa0{n:,})", f_small, w - 30)
                 for label, n in items if n]
 
     def panel_h(ilines):
@@ -146,12 +148,23 @@ def prisma_png(counts, path):
     oft_i = panel_lines(opw, group_items(oth))
     # PRISMA 2020: duplicate RECORDS removed before screening (the count is
     # canonical, across both tracks).
+    # duplicates and title/abstract exclusions are shown per track, so each
+    # column's boxes add up
     dup_i = panel_lines(pw, [("Duplicate records removed",
-                              counts.get("duplicates", 0))])
+                              db.get("records", 0) - db.get("identified", 0))])
+    odup_i = panel_lines(opw, [("Duplicate records removed",
+                                oth.get("records", 0) - oth.get("identified", 0))])
+    oar_i = panel_lines(opw, list((oth.get("abstract_reasons") or {}).items()))
+    other_screened = bool(oth.get("abstract_excluded"))
+
+    src_lines = []
+    for k, v in (oth.get("sources") or {}).items():
+        src_lines += wrap(f"{k} (n\xa0=\xa0{v:,})", f_small, ow - 24)
+    src_h = 16 + (f_box.size + 6) + len(src_lines) * (f_small.size + 6)
 
     y_id = 118
-    y_scr = 286
-    y_assess = y_scr + max(bh, panel_h(ar_i)) + 36
+    y_scr = max(286, y_id + src_h + 30)
+    y_assess = y_scr + max(bh, panel_h(ar_i), panel_h(oar_i) if other_screened else 0) + 36
     y_inc = y_assess + max(bh, panel_h(ft_i), panel_h(oft_i)) + 36
 
     # ---- left track ----
@@ -166,14 +179,10 @@ def prisma_png(counts, path):
     arrow(lx + bw, y_id + bh // 2, px, y_id + bh // 2)
     draw_panel(px, y_scr, pw, "Records excluded", ar_i)
     arrow(lx + bw, y_scr + bh // 2, px, y_scr + bh // 2)
-    draw_panel(px, y_assess, pw, "Records excluded", ft_i)
+    draw_panel(px, y_assess, pw, "Reports excluded", ft_i)
     arrow(lx + bw, y_assess + bh // 2, px, y_assess + bh // 2)
 
-    # ---- right track (sources straight to full text) ----
-    src_lines = []
-    for k, v in (oth.get("sources") or {}).items():
-        src_lines += wrap(f"{k} (n = {v:,})", f_small, ow - 24)
-    src_h = 16 + (f_box.size + 6) + len(src_lines) * (f_small.size + 6)
+    # ---- right track ----
     d.rectangle([ox, y_id, ox + ow, y_id + src_h], outline="black", width=2, fill="white")
     cy = y_id + 10
     head = "Records identified from"
@@ -184,9 +193,19 @@ def prisma_png(counts, path):
         tw = d.textlength(ln, font=f_small)
         d.text((ox + (ow - tw) / 2, cy), ln, font=f_small, fill="black")
         cy += f_small.size + 6
-    arrow(ocx, y_id + src_h, ocx, y_assess)
+    if odup_i:
+        draw_panel(opx, y_id, opw, "Records removed before screening", odup_i)
+        arrow(ox + ow, y_id + 40, opx, y_id + 40)
+    if other_screened:
+        arrow(ocx, y_id + src_h, ocx, y_scr)
+        box(ox, y_scr, ow, bh, f"Records screened\n(n = {oth.get('identified', 0):,})")
+        draw_panel(opx, y_scr, opw, "Records excluded", oar_i)
+        arrow(ox + ow, y_scr + bh // 2, opx, y_scr + bh // 2)
+        arrow(ocx, y_scr + bh, ocx, y_assess)
+    else:
+        arrow(ocx, y_id + src_h, ocx, y_assess)
     box(ox, y_assess, ow, bh, f"Reports assessed for eligibility\n(n = {oth.get('assessed', 0):,})")
-    draw_panel(opx, y_assess, opw, "Records excluded", oft_i)
+    draw_panel(opx, y_assess, opw, "Reports excluded", oft_i)
     arrow(ox + ow, y_assess + bh // 2, opx, y_assess + bh // 2)
 
     # ---- included (receives both tracks) ----
@@ -198,8 +217,6 @@ def prisma_png(counts, path):
     # the former "Also reported" note panel is not part of any PRISMA
     # specification and was removed).
     box(lx, y_inc, bw, bh, f"Studies included in review\n(n = {included:,})", thick=True)
-    d.line([ocx, y_assess + bh, ocx, y_inc + bh // 2], fill="black", width=2)
-    arrow(ocx, y_inc + bh // 2, lx + bw, y_inc + bh // 2)
 
     # ---- the flow's excluded branch: coded but excluded at full text ------
     # PRISMA convention ("reports not included", with reason): coded papers
@@ -213,9 +230,14 @@ def prisma_png(counts, path):
                        f"(n = {coded_excl:,})"]
         body_txt = " · ".join(f"{k} (n = {v:,})" for k, v in excl_items)
         body_lines = wrap(body_txt, f_small, pw - 30) if body_txt else []
-        foot_lines = wrap("(a paper can fail several criteria; "
-                          "the breakdown counts papers per criterion)",
-                          f_small, pw - 30)
+        foot = ("(a paper can fail several criteria; "
+                "the breakdown counts papers per criterion)")
+        overlap = int((counts.get("coded_excluded_detail") or {})
+                      .get("in_master_excluded_reports", 0) or 0)
+        if overlap:
+            foot += (f"\nOf these papers, {overlap:,} are among the reports excluded "
+                     "above.")
+        foot_lines = wrap(foot, f_small, pw - 30)
         h_exc = (14 + len(title_lines) * (f_box.size + 6)
                  + (len(body_lines) + len(foot_lines)) * (f_small.size + 6) + 12)
         d.rectangle([px, y_inc, px + pw, y_inc + h_exc],
@@ -230,9 +252,20 @@ def prisma_png(counts, path):
             d.text((px + (pw - tw) / 2, cy), ln, font=f_small, fill="black")
             cy += f_small.size + 6
         # the branch off the assessment stage, beside the included box
-        y_split = y_assess + bh + max(18, int((y_inc - y_assess - bh) * 0.55))
+        y_split = y_inc - 18          # below the tallest exclusion panel
         d.line([cx, y_split, px + pw // 2, y_split], fill="black", width=2)
         arrow(px + pw // 2, y_split, px + pw // 2, y_inc)
+
+    # the other-methods track joins the included box; below the excluded branch
+    # when there is one, so no connector runs through a box
+    if h_exc:
+        y_under = y_inc + max(bh, h_exc) + 22
+        d.line([ocx, y_assess + bh, ocx, y_under], fill="black", width=2)
+        d.line([ocx, y_under, cx, y_under], fill="black", width=2)
+        arrow(cx, y_under, cx, y_inc + bh)
+    else:
+        d.line([ocx, y_assess + bh, ocx, y_inc + bh // 2], fill="black", width=2)
+        arrow(ocx, y_inc + bh // 2, lx + bw, y_inc + bh // 2)
 
     # ---- note panels end here: no "Also reported" box ----
     # (removed 2026-11-19, owner decision: not part of any PRISMA
@@ -244,9 +277,91 @@ def prisma_png(counts, path):
     vtext(28, (y_scr + y_assess + bh) // 2, "Screening", f_phase)
     vtext(28, y_inc + bh // 2, "Included", f_phase)
 
-    used = y_inc + max(bh, h_exc) + 40
+    used = y_inc + max(bh, h_exc) + 48
     img.crop((0, 0, W, min(2400, used))).save(path, "PNG")
     return path
+
+
+# ---------------------------------------------------------------- APA typography
+# Latin letters that stand for a statistic are italic (APA 7); Greek letters are
+# not.  A letter counts as a statistic when an operator follows it.
+_STAT = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    r"(?:p|k|t|Q|z|n|N|r|b|G|df|SE|SD|M)(?=(?:\([0-9,.]+\))?\s?(?:=|<|>)\s)"
+    r"|t(?=\([Gk])|G(?= − 1)|k(?= − 2)|k(?=₀)"
+    r"|p(?=-curve| values?\b)"
+    r"|[IR](?=²))"
+    r"|(?<=Cochran's )Q\b|(?<=derived from )t(?= or)|(?<=from t or )r\b"
+    r"|z(?=\((?:HR|FAR)\))|(?<=nalysed )N\b"
+    r"|(?<![A-Za-z])d(?=′)|(?<=\|)d(?=\|)"
+    r"|(?<=Hedges' )g\b|(?<=Cohen's )d\b|(?<=Fisher )z\b")
+_SYMBOL_HEADS = {"k", "p", "n", "t", "Q", "r", "SE", "df"}
+_MINUS = re.compile(r"(?<![\w.–\-/])-(?=\.?\d)")
+
+
+def runs(text, header=False):
+    """``[(segment, italic)]`` of one string, with true minus signs."""
+    text = _MINUS.sub("−", str(text))
+    if header and text in _SYMBOL_HEADS:
+        return [(text, True)]
+    if header and text.startswith("k ("):
+        return [("k", True), (text[1:], False)]
+    out, last = [], 0
+    for m in _STAT.finditer(text):
+        if m.start() > last:
+            out.append((text[last:m.start()], False))
+        out.append((m.group(0), True))
+        last = m.end()
+    if last < len(text) or not out:
+        out.append((text[last:], False))
+    return out
+
+
+def _marked(text):
+    """``[(segment, italic)]`` of a string with ``*italic*`` spans (references)."""
+    return [(seg, i % 2 == 1) for i, seg in enumerate(str(text).split("*")) if seg]
+
+
+def _span(kind, numbers):
+    if len(numbers) == 1:
+        return f"{kind} {numbers[0]}"
+    if len(numbers) == 2:
+        return f"{kind}s {numbers[0]} and {numbers[1]}"
+    return f"{kind}s {numbers[0]}–{numbers[-1]}"
+
+
+def numbered(ctx):
+    """``[(part, sections)]`` with table/figure numbers and their text callouts.
+
+    APA 7 asks for every table and figure to be mentioned in the text.  ``ctx``
+    is not changed, so both writers number alike.
+    """
+    table_no, figure_no = ctx.get("_table_no", 1), ctx.get("_figure_no", 1)
+    parts = []
+    for name, part in (("Method", ctx.get("methods", [])), ("Results", ctx.get("results", []))):
+        sections = []
+        for sec in part:
+            tables = [dict(t, number=table_no + i) for i, t in enumerate(sec.get("tables", []))]
+            table_no += len(tables)
+            figures = [dict(f, number=figure_no + i)
+                       for i, f in enumerate(sec.get("figures", []))]
+            figure_no += len(figures)
+            paragraphs = list(sec.get("paragraphs", []))
+            refs = []
+            if tables:
+                refs.append(_span("Table", [t["number"] for t in tables]))
+            if figures:
+                refs.append(_span("Figure", [f["number"] for f in figures]))
+            if refs:
+                callout = f"See {' and '.join(refs)}."
+                if paragraphs:
+                    paragraphs[-1] = f"{paragraphs[-1]} {callout}"
+                else:
+                    paragraphs = [callout]
+            sections.append({"heading": sec["heading"], "paragraphs": paragraphs,
+                             "tables": tables, "figures": figures})
+        parts.append((name, sections))
+    return parts
 
 
 # ---------------------------------------------------------------- docx helpers
@@ -262,23 +377,18 @@ def _docx():
         return None
 
 
-def _set_cell_borders(cell, top=None, bottom=None):
-    pass
-
-
-def _style_table(docx_mod, table):
-    """APA-style table: no vertical rules, rule under the header and at the end."""
+def _style_table(table):
+    """APA-style table: rules above and below the header and at the end only."""
     from docx.oxml.ns import qn
     from docx.oxml import OxmlElement
 
-    def set_border(el, edge, sz=6, color="000000"):
+    def set_border(el, edge, sz=8, color="000000"):
         tcPr = el.get_or_add_tcPr()
         borders = tcPr.find(qn("w:tcBorders"))
         if borders is None:
             borders = OxmlElement("w:tcBorders")
             tcPr.append(borders)
-        tag = qn("w:" + edge)
-        b = borders.find(tag)
+        b = borders.find(qn("w:" + edge))
         if b is None:
             b = OxmlElement("w:" + edge)
             borders.append(b)
@@ -289,9 +399,10 @@ def _style_table(docx_mod, table):
     for r_i, row in enumerate(table.rows):
         for cell in row.cells:
             if r_i == 0:
-                set_border(cell._tc, "bottom", 8)
+                set_border(cell._tc, "top")
+                set_border(cell._tc, "bottom")
             if r_i == len(table.rows) - 1:
-                set_border(cell._tc, "bottom", 8)
+                set_border(cell._tc, "bottom")
 
 
 def build_docx(ctx, path):
@@ -303,193 +414,197 @@ def build_docx(ctx, path):
     style = doc.styles["Normal"]
     style.font.name = "Times New Roman"
     style.font.size = Pt(12)
-    style.paragraph_format.line_spacing = 1.0
-    style.paragraph_format.space_after = Pt(0)
-    try:
-        style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-    except Exception:
-        pass
+    style.paragraph_format.line_spacing = 2.0          # APA 7: double-spaced,
+    style.paragraph_format.space_after = Pt(0)         # flush left, ragged right
+    style.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
     try:
         rpr = style.element.get_or_add_rPr()
         rf = rpr.find(qn("w:rFonts"))
         if rf is None:
-            rf = OxmlElement("w:rFonts"); rpr.append(rf)
-        rf.set(qn("w:ascii"), "Times New Roman"); rf.set(qn("w:hAnsi"), "Times New Roman")
+            rf = OxmlElement("w:rFonts")
+            rpr.append(rf)
+        rf.set(qn("w:ascii"), "Times New Roman")
+        rf.set(qn("w:hAnsi"), "Times New Roman")
     except Exception:
         pass
 
+    # APA 7: page number flush right in the header
+    head_p = doc.sections[0].header.paragraphs[0]
+    head_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    page = OxmlElement("w:fldSimple")
+    page.set(qn("w:instr"), "PAGE")
+    head_p._p.append(page)
+
+    def add(p, pieces, italic=False, bold=False, size=None):
+        for text, ital in pieces:
+            r = p.add_run(text)
+            r.italic = italic != ital if italic else ital
+            r.bold = bold
+            if size:
+                r.font.size = Pt(size)
+        return p
+
     def keep_next(p):
         """Word 'keep with next': do not break before the following paragraph/table."""
-        try:
-            p.paragraph_format.keep_with_next = True
-        except Exception:
-            pass
+        p.paragraph_format.keep_with_next = True
 
     def no_split(table):
         """Prevent a table row from splitting across a page boundary."""
         for row in table.rows:
-            try:
-                trPr = row._tr.get_or_add_trPr()
-                if trPr.find(qn("w:cantSplit")) is None:
-                    trPr.append(OxmlElement("w:cantSplit"))
-            except Exception:
-                pass
-
-    def keep_table_with_note(table):
-        """Keep the table on the same page as the paragraph that follows it."""
-        for cell in table.rows[-1].cells:
-            for pp in cell.paragraphs:
-                keep_next(pp)
+            trPr = row._tr.get_or_add_trPr()
+            if trPr.find(qn("w:cantSplit")) is None:
+                trPr.append(OxmlElement("w:cantSplit"))
 
     def h(level, text):
-        p = doc.add_paragraph()
-        r = p.add_run(text)
-        r.bold = True
-        if level >= 3:
-            r.italic = True
+        p = add(doc.add_paragraph(), runs(text), bold=True)
         p.alignment = (WD_ALIGN_PARAGRAPH.CENTER if level == 1
                        else WD_ALIGN_PARAGRAPH.LEFT)
-        p.paragraph_format.space_before = Pt(12 if level == 1 else 6)
         keep_next(p)
         return p
 
-    def para(text, indent=True):
-        p = doc.add_paragraph(text)
-        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        if indent:
-            p.paragraph_format.first_line_indent = Inches(0.5)
+    def para(text):
+        p = add(doc.add_paragraph(), runs(text))
+        p.paragraph_format.first_line_indent = Inches(0.5)
         return p
 
-    def table_block(idx, title, columns, rows, note=""):
-        p = doc.add_paragraph(); r = p.add_run(f"Table {idx}"); r.bold = True
-        p2 = doc.add_paragraph(); r2 = p2.add_run(title); r2.italic = True
-        keep_next(p); keep_next(p2)
-        cols = [str(c) for c in columns]
-        t = doc.add_table(rows=1, cols=len(cols))
-        for j, c in enumerate(cols):
-            t.rows[0].cells[j].text = c
-            for run in t.rows[0].cells[j].paragraphs[0].runs:
-                run.bold = True
-        for row in rows:
-            cells = t.add_row().cells
-            for j, c in enumerate(cols):
-                v = row.get(c, "")
-                cells[j].text = "" if v is None else str(v)
-        for row in t.rows:
-            for cell in row.cells:
-                for pp in cell.paragraphs:
-                    pp.paragraph_format.line_spacing = 1.0
-                    pp.paragraph_format.space_after = Pt(0)
-                    pp.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                    for run in pp.runs:
-                        run.font.size = Pt(10)
-        _style_table(docx, t)
+    def note_block(note):
+        p = doc.add_paragraph()
+        p.add_run("Note. ").italic = True
+        add(p, runs(note))
+
+    def caption(kind, number, title):
+        p = doc.add_paragraph()
+        p.add_run(f"{kind} {number}").bold = True
+        p2 = add(doc.add_paragraph(), runs(title), italic=True)
+        keep_next(p)
+        keep_next(p2)
+
+    def table_block(tb):
+        caption("Table", tb["number"], tb["title"])
+        cols = [str(c) for c in tb["columns"]]
+        t = doc.add_table(rows=1 + len(tb["rows"]), cols=len(cols))
+        grid = [[(c, True) for c in cols]] + [
+            [("" if row.get(c) is None else row.get(c), False) for c in cols]
+            for row in tb["rows"]]
+        for row, values in zip(t.rows, grid):
+            for cell, (value, header) in zip(row.cells, values):
+                pp = cell.paragraphs[0]
+                pp.paragraph_format.line_spacing = 1.0
+                add(pp, runs(value, header=header), size=10)
+        _style_table(t)
         no_split(t)
-        if note:
-            keep_table_with_note(t)
-            p3 = doc.add_paragraph(); r3 = p3.add_run("Note. "); r3.italic = True
-            p3.add_run(note)
-            p3.paragraph_format.line_spacing = 1.0
-            p3.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        return t
+        # column widths follow the longest cell: short (numeric) columns keep what
+        # they need at 10 pt, the long ones share the rest of the 6.5 in column
+        longest = [max(len(str(row[j][0])) for row in grid) for j in range(len(cols))]
+        need = [min(n, 40) * 0.075 + 0.17 for n in longest]
+        wide = sum(w for n, w in zip(longest, need) if n > 16)
+        narrow = sum(need) - wide
+        if sum(need) <= 6.5 or not wide:
+            widths = [w * 6.5 / sum(need) for w in need]
+        else:
+            share = max(6.5 - narrow, 1.0) / wide
+            widths = [w * share if n > 16 else w for n, w in zip(longest, need)]
+            widths = [w * 6.5 / sum(widths) for w in widths]
+        t.autofit = False
+        for j, (column, inches) in enumerate(zip(t.columns, widths)):
+            width = int(Inches(1) * inches)
+            column.width = width
+            for cell in t.columns[j].cells:
+                cell.width = width
+        if tb.get("note"):
+            for cell in t.rows[-1].cells:
+                for pp in cell.paragraphs:
+                    keep_next(pp)
+            note_block(tb["note"])
+        else:
+            doc.add_paragraph()          # a blank line before what follows
 
     def figure_block(fig):
-        """APA figure: bold number, italic title above the image, then the image.
+        """APA figure: bold number, italic title above the image, note below.
 
-        The picture is set to the text-column width (the document's existing
-        convention) and then clamped to the usable page height, so a tall
-        per-moderator forest (a capped high-cardinality moderator can be dozens
-        of levels) is scaled down instead of running past the bottom margin.  A
-        picture that cannot be read is skipped (the caption stays); one broken
-        image must not take the whole export down.
+        The picture is set to the text-column width and then clamped to the
+        usable page height, so a tall per-moderator forest is scaled down instead
+        of running past the bottom margin.  A picture that cannot be read is
+        skipped (the caption stays); one broken image must not take the whole
+        export down.
         """
-        p = doc.add_paragraph(); r = p.add_run(f"Figure {ctx['_figure_no']}"); r.bold = True
-        p2 = doc.add_paragraph(); r2 = p2.add_run(fig.get("title", "")); r2.italic = True
-        keep_next(p); keep_next(p2)
+        caption("Figure", fig["number"], fig.get("title", ""))
         if fig.get("path") and os.path.exists(fig["path"]):
             try:
                 pic = doc.add_picture(fig["path"], width=Inches(6.4))
-                max_h = Inches(8.6)
+                doc.paragraphs[-1].paragraph_format.line_spacing = 1.0
+                max_h = Inches(7.8)
                 if pic.height and pic.height > max_h:
                     ratio = max_h / pic.height
                     pic.width = int(pic.width * ratio)
                     pic.height = int(pic.height * ratio)
             except Exception:
                 pass
-        ctx["_figure_no"] += 1
+        if fig.get("note"):
+            note_block(fig["note"])
 
-    # ---------------- Title + Method ----------------
-    title = doc.add_paragraph(); tr = title.add_run(ctx.get("title", "Methods and Results"))
-    tr.bold = True
+    title = add(doc.add_paragraph(), runs(ctx.get("title", "Methods and Results")), bold=True)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    h(1, "Method")
-    for sec in ctx.get("methods", []):
-        h(2, sec["heading"])
-        for p in sec.get("paragraphs", []):
-            para(p)
-        for tb in sec.get("tables", []):
-            table_block(ctx["_table_no"], tb["title"], tb["columns"], tb["rows"],
-                        tb.get("note", ""))
-            ctx["_table_no"] += 1
-        for fig in sec.get("figures", []):
-            figure_block(fig)
-
-    # ---------------- Results ----------------
-    h(1, "Results")
-    for sec in ctx.get("results", []):
-        h(2, sec["heading"])
-        for p in sec.get("paragraphs", []):
-            para(p)
-        for tb in sec.get("tables", []):
-            table_block(ctx["_table_no"], tb["title"], tb["columns"], tb["rows"],
-                        tb.get("note", ""))
-            ctx["_table_no"] += 1
-        for fig in sec.get("figures", []):
-            figure_block(fig)
+    for name, sections in numbered(ctx):
+        h(1, name)
+        for sec in sections:
+            h(2, sec["heading"])
+            for text in sec["paragraphs"]:
+                para(text)
+            for tb in sec["tables"]:
+                table_block(tb)
+            for fig in sec["figures"]:
+                figure_block(fig)
+    if ctx.get("references"):
+        doc.add_page_break()
+        h(1, "References")
+        for ref in ctx["references"]:
+            p = add(doc.add_paragraph(), _marked(ref))
+            p.paragraph_format.left_indent = Inches(0.5)
+            p.paragraph_format.first_line_indent = Inches(-0.5)
 
     doc.save(path)
     return path
 
 
 # ---------------------------------------------------------------- markdown
+def _md(text, header=False):
+    return "".join(f"*{seg}*" if italic else seg for seg, italic in runs(text, header=header))
+
+
+def _md_row(values, header=False):
+    return "| " + " | ".join(
+        _md("" if v is None else v, header=header).replace("|", "\\|") for v in values) + " |"
+
+
 def build_markdown(ctx):
-    lines = [f"# {ctx.get('title', 'Methods and Results')}", ""]
-    lines.append(f"*Generated {ctx.get('generated', '')}.*")
-    lines.append("")
-    for level, text in ctx.get("outline", []):
-        lines.append("#" * min(level, 6) + " " + text)
-    for sec in ctx.get("methods", []):
-        lines.append(f"## {sec['heading']}")
-        for p in sec.get("paragraphs", []):
-            lines.append(p)
-        for tb in sec.get("tables", []):
-            lines.append(f"**{tb['title']}**")
-            cols = [str(c) for c in tb["columns"]]
-            lines.append("| " + " | ".join(cols) + " |")
-            lines.append("| " + " | ".join("---" for _ in cols) + " |")
-            for row in tb["rows"]:
-                lines.append("| " + " | ".join(
-                    "" if row.get(c) is None else str(row.get(c)) for c in cols) + " |")
-            lines.append("")
-        for fig in sec.get("figures", []):
-            lines.append(f"**{fig.get('title','Figure')}** — `{fig.get('path','')}`")
-            lines.append("")
-        lines.append("")
-    lines.append("# Results")
-    for sec in ctx.get("results", []):
-        lines.append(f"## {sec['heading']}")
-        for p in sec.get("paragraphs", []):
-            lines.append(p)
-        for tb in sec.get("tables", []):
-            lines.append(f"**{tb['title']}**")
-            cols = [str(c) for c in tb["columns"]]
-            lines.append("| " + " | ".join(cols) + " |")
-            lines.append("| " + " | ".join("---" for _ in cols) + " |")
-            for row in tb["rows"]:
-                lines.append("| " + " | ".join(
-                    "" if row.get(c) is None else str(row.get(c)) for c in cols) + " |")
-            lines.append("")
-        for fig in sec.get("figures", []):
-            lines.append(f"**{fig.get('title','Figure')}** — `{fig.get('path','')}`")
-            lines.append("")
+    lines = [f"# {ctx.get('title', 'Methods and Results')}", "",
+             f"*Generated {ctx.get('generated', '')}.*", ""]
+    for name, sections in numbered(ctx):
+        lines += [f"## {name}", ""]
+        for sec in sections:
+            lines += [f"### {sec['heading']}", ""]
+            for text in sec["paragraphs"]:
+                lines += [_md(text), ""]
+            for tb in sec["tables"]:
+                cols = [str(c) for c in tb["columns"]]
+                lines += [f"**Table {tb['number']}**", "", f"*{tb['title']}*", "",
+                          _md_row(cols, header=True),
+                          "| " + " | ".join("---" for _ in cols) + " |"]
+                lines += [_md_row([row.get(c) for c in cols]) for row in tb["rows"]]
+                lines.append("")
+                if tb.get("note"):
+                    lines += [f"*Note.* {_md(tb['note'])}", ""]
+            for fig in sec["figures"]:
+                # the file name only: a report must not carry local folder paths
+                lines += [f"**Figure {fig['number']}**", "",
+                          f"*{fig.get('title', 'Figure')}*", "",
+                          f"[Image: {os.path.basename(fig.get('path') or '')} "
+                          "(included in the Word version)]", ""]
+                if fig.get("note"):
+                    lines += [f"*Note.* {_md(fig['note'])}", ""]
+    if ctx.get("references"):
+        lines += ["## References", ""]
+        for ref in ctx["references"]:
+            lines += [ref, ""]
     return "\n".join(lines)

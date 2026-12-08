@@ -746,6 +746,21 @@ def _nested_polish(theta, y, v, cl, st, cl_study, free):
     return theta
 
 
+def typical_variance(vi):
+    """Typical within-study sampling variance (Higgins & Thompson, 2002).
+
+    ``(k - 1) * sum(w) / (sum(w)^2 - sum(w^2))`` with ``w = 1/v``: the sampling
+    term in the I^2 of every level of the multilevel model (Cheung, 2014).
+    """
+    v = np.asarray(vi, float)
+    v = v[np.isfinite(v) & (v > 0)]
+    if len(v) < 2:
+        return float(v[0]) if len(v) else np.nan
+    w = 1.0 / v
+    spread = float(np.sum(w) ** 2 - np.sum(w ** 2))
+    return (len(v) - 1) * float(np.sum(w)) / spread
+
+
 def three_level_re(yi, vi, cluster, study, effect_level=True):
     """Multilevel random-effects model: effects in experiments in studies (REML).
 
@@ -799,10 +814,7 @@ def three_level_re(yi, vi, cluster, study, effect_level=True):
     total = float(np.sum(theta))
     i2 = 0.0
     if k > 1:
-        w = 1.0 / v
-        spread = float(np.sum(w) ** 2 - np.sum(w ** 2))
-        typical = (k - 1) * float(np.sum(w)) / spread
-        i2 = 100.0 * total / (total + typical)
+        i2 = 100.0 * total / (total + typical_variance(v))
     return dict(k=k, n_clusters=len(_cluster_seq(g)), n_studies=len(studies),
                 est=est, se=se, lo=est - 1.96 * se, hi=est + 1.96 * se,
                 tau2_cluster=float(theta[1]), tau2_study=float(theta[2]),
