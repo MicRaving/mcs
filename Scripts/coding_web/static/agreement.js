@@ -30,6 +30,7 @@
               group: "study", conf: null, field: "", status: "open", busy: false, shown: 0,
               studies: [], study: "", viewer: "pdf",
               raters: [], masters: [], project: "", exclude: new Set(),
+              defaultOff: [],
               fast: false, viewerStudy: null,
               pages: null, pageSize: null, page: 1, fit: true, zoom: 1, spans: {},
               expanded: new Set(), seq: 0, relSeq: 0,
@@ -90,6 +91,10 @@
     pop.className = "ag-pop";
     pop.dataset.for = btn.dataset.info;
     pop.textContent = btn.dataset.text || INFO[btn.dataset.info] || "";
+    if (btn.dataset.info === "coders" && S.defaultOff.length) {
+      pop.textContent += " Off by default here: " +
+        S.defaultOff.map((d) => d.rater + (d.why ? ` (${d.why})` : "")).join(", ") + ".";
+    }
     document.body.appendChild(pop);
     const r = btn.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + "px";
@@ -147,10 +152,13 @@
     S.raters = d.raters || [];
     S.masters = d.masters || [];
     S.project = d.project || "";
-    let off = [];
-    try { off = JSON.parse(localStorage.getItem(offKey()) || "[]"); } catch { /* ignore */ }
+    S.defaultOff = d.default_off || [];
+    // the user's own remembered choice wins over the project's default
+    let off = null;
+    try { off = JSON.parse(localStorage.getItem(offKey())); } catch { /* ignore */ }
+    if (!Array.isArray(off)) off = S.defaultOff.map((x) => x.rater);
     const known = new Set(S.raters.map((r) => r.rater));
-    S.exclude = new Set((Array.isArray(off) ? off : []).filter((r) => known.has(r)));
+    S.exclude = new Set(off.filter((r) => known.has(r)));
     renderRaters();
     renderMaster();
   }
@@ -162,12 +170,20 @@
     host.innerHTML = S.raters.map((r) => {
       const off = S.exclude.has(r.rater);
       const name = r.rater === "LLM/base" ? "AI screen" : r.rater;
+      const preset = S.defaultOff.find((d) => d.rater === r.rater);
+      const note = preset ? ` Off by default${preset.why ? `: ${preset.why}` : ""}.` : "";
       return `<button type="button" class="ag-rater${off ? " off" : ""}" data-rater="${esc(r.rater)}" aria-pressed="${!off}"` +
-        ` title="${esc(name)} rated ${num(r.papers)} ${unit}. Click to switch ${off ? "on" : "off"}.">` +
+        ` title="${esc(name)} rated ${num(r.papers)} ${unit}. Click to switch ${off ? "on" : "off"}.${esc(note)}">` +
         `<span class="tick">${off ? "" : "✓"}</span><b>${esc(name)}</b><span class="n">${num(r.papers)}</span></button>`;
     }).join("") +
-      (S.exclude.size ? `<button type="button" class="ag-allon" data-allon="1">Switch all on</button>` : "") ||
+      (S.exclude.size ? `<button type="button" class="ag-allon" data-allon="1">Switch all on</button>` : "") +
+      (atDefault() ? "" : `<button type="button" class="ag-allon" data-reset="1">Reset to default</button>`) ||
       `<span class="ag-muted">No coder files yet.</span>`;
+  }
+
+  function atDefault() {
+    return !S.defaultOff.length ||     // without a project default, "all on" says it
+      (S.exclude.size === S.defaultOff.length && S.defaultOff.every((d) => S.exclude.has(d.rater)));
   }
 
   function toggleRater(name) {
@@ -175,6 +191,17 @@
     else if (S.exclude.has(name)) S.exclude.delete(name);
     else S.exclude.add(name);
     try { localStorage.setItem(offKey(), JSON.stringify([...S.exclude])); } catch { /* ignore */ }
+    ratersChanged();
+  }
+
+  /* Forget the remembered choice: the project's default applies again. */
+  function resetRaters() {
+    try { localStorage.removeItem(offKey()); } catch { /* ignore */ }
+    S.exclude = new Set(S.defaultOff.map((d) => d.rater));
+    ratersChanged();
+  }
+
+  function ratersChanged() {
     renderRaters();
     S.field = S.group === "field" ? S.field : "";
     refresh();
@@ -1462,7 +1489,9 @@
 
     $("#ag-raters")?.addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (b) toggleRater(b.dataset.rater || "");
+      if (!b) return;
+      if (b.dataset.reset) resetRaters();
+      else toggleRater(b.dataset.rater || "");
     });
 
     $("#ag-studies")?.addEventListener("click", (e) => {

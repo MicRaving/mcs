@@ -398,11 +398,16 @@ def _sorted_listing(folder, suffix):
     return [list(x) for x in sorted(_listing(folder, suffix).items())]
 
 
+#: How many leading entries of :func:`response_stamp` the inner caches watch:
+#: root, scheme, workbook, records file, project settings, Extraction, Codings.
+CORE_STAMP = 7
+
+
 def response_stamp(path=None):
     """What the corpus-wide answers are derived from.
 
     Beyond the three coding folders: the project root (two projects never share
-    an answer), the scheme (the summary and agreement fields come from it) and
+    an answer), the project settings, the scheme (the summary and agreement fields come from it) and
     the screening master sheet (the abstract agreement reads it).  The paper
     list also reads the PDFs, texts, notes, supplements and datasets - a PDF
     added by hand must show up in the list, so those folders are part of its
@@ -421,6 +426,8 @@ def response_stamp(path=None):
         # a blinded coder's mirror has no workbook: its screening source is the
         # decision-free records file the compiler writes
         _file_stamp(os.path.join(S.ROOT, "Project", "master_records.csv.gz")),
+        # the project settings name the anchor coder and who starts switched off
+        _file_stamp(os.path.join(S.ROOT, "Project", "project.json")),
         _sorted_listing(S.EXTRACTION, ".json"),
         _sorted_listing(S.CODINGS, ".json"),
         _sorted_listing(S.SCREENING, ".json"),
@@ -503,9 +510,9 @@ def register_response_cache(app):
         g.cs_cache_stamp = stamp
         body = cached_body(key, stamp)
         if body is None:
-            # the coding-folder part of the stamp (everything bar the paper
-            # list's extra folders) is what the inner caches depend on
-            core = stamp[:6]
+            # the head of the stamp (up to and including Codings/) is what the
+            # inner caches depend on
+            core = stamp[:CORE_STAMP]
             if _LAST_CORE.get("root") != S.ROOT or _LAST_CORE.get("stamp") != core:
                 if _LAST_CORE.get("stamp") is not None:
                     _drop_inner_caches()

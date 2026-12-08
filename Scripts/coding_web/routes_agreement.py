@@ -17,7 +17,8 @@ from agreement_lib import (AGREEMENT_REFERENCE, CONSENSUS, no_majority_fields,
                            majority_value, masters, reliability_rows, set_study_status,
                            settle_abstract, settle_cases, settlements_csv, SettleError,
                            SettlementIndex, study_conflicts, conflict_field_defs, for_raters,
-                           identical_raters, progress, set_progress)
+                           identical_raters, progress, set_progress,
+                           default_off)
 from screening_lib import ai_screen_decision, human_screen_decision, screening_index
 from studio_state import S, log, paper_keys
 
@@ -100,14 +101,16 @@ def api_agreement_progress():
 @bp.get("/api/agreement/raters")
 def api_agreement_raters():
     """Every coder tag of one stage with the number of papers it rated."""
-    if (request.args.get("scope") or "") == "abstract":
+    stage = "abstract" if (request.args.get("scope") or "") == "abstract" else "fulltext"
+    if stage == "abstract":
         index = _abstract_agreement_index()
         raters = [{"rater": r, "papers": len(index[r])} for r in sorted(index, key=str.lower)]
     else:
         raters = [{"rater": s["rater"], "papers": s["keys"]}
                   for s in _agreement_index()["rater_summary"]]
     project = hashlib.sha1(str(S.ROOT).encode("utf-8")).hexdigest()[:10]
-    return jsonify({"project": project, "raters": raters, "masters": masters()})
+    return jsonify({"project": project, "raters": raters, "masters": masters(),
+                    "default_off": default_off(stage, [r["rater"] for r in raters])})
 
 
 @bp.get("/api/agreement/reliability")

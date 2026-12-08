@@ -16,6 +16,14 @@
   "span_raters": [
    "MM",
    "SB"
-  ]
+  ],
+  "default_off": {
+   "abstract": [
+    "OG"
+   ]
+  },
+  "default_off_why": {
+   "OG": "identical to the AI screen"
+  }
  }
 }

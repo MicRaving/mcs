@@ -153,6 +153,29 @@ def test_conflicts_and_coefficients_follow_the_selected_coders(project, client):
     assert (age["n_raters"], age["n_disagree"]) == (2, 0)
 
 
+def test_the_project_names_the_coders_that_start_switched_off(project, client):
+    _screening(project, AA={"u1": "Yes"}, OG={"u1": "Yes"})
+    url = "/api/agreement/raters?scope=abstract"
+    assert _get(client, url)["default_off"] == []          # no manifest entry
+    (project / "Project").mkdir()
+    _dump(project / "Project" / "project.json",
+          {"agreement": {"default_off": {"abstract": ["og", "nobody"]},
+                         "default_off_why": {"og": "identical to the AI screen"}}})
+    data = _get(client, url)
+    assert data["default_off"] == [{"rater": "OG", "why": "identical to the AI screen"}]
+    assert "OG" in [r["rater"] for r in data["raters"]]    # still listed, to switch on
+    assert _get(client, "/api/agreement/raters?scope=fulltext")["default_off"] == []
+
+
+def test_this_project_starts_without_og_in_abstract_reliability():
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "Project", "project.json")
+    with open(path, encoding="utf-8") as fh:
+        block = json.load(fh)["agreement"]
+    assert block["default_off"] == {"abstract": ["OG"]}
+    assert block["default_off_why"]["OG"]
+    assert block["anchor_rater"] == "DS" and block["span_raters"] == ["MM", "SB"]
+
+
 def test_bulk_majority_uses_the_selection_and_can_be_undone(project, client):
     body = {"master": "UXA", "key": KEY, "mode": "majority"}
     nothing = _post(client, "/api/agreement/settle-bulk", dict(body, exclude=["CC"]))

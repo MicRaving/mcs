@@ -106,7 +106,8 @@ def agreement_settings():
 
     Keys (all optional): ``extraction_role`` (``auto`` | ``rater`` |
     ``consensus``), ``anchor_rater`` (the coder whose rows anchor a DV case id),
-    ``span_raters`` (coders preferred for PDF source spans, in order) and
+    ``span_raters`` (coders preferred for PDF source spans, in order),
+    ``default_off`` / ``default_off_why`` (see :func:`default_off`) and
     ``no_majority_fields`` (field names a bulk "accept majority" must skip, in
     addition to the role-derived ones).
     """
@@ -115,6 +116,25 @@ def agreement_settings():
     except Exception:  # noqa: BLE001 - the manifest is optional
         block = None
     return block if isinstance(block, dict) else {}
+
+
+def default_off(stage, raters):
+    """``[{rater, why}]``: coders switched off until the user chooses otherwise.
+
+    ``agreement.default_off`` names them per stage (``abstract`` /
+    ``fulltext``); ``agreement.default_off_why`` may give each a short reason
+    for the tab to show.  Only coders among ``raters`` are returned.
+    """
+    block = agreement_settings()
+    stages = block.get("default_off")
+    names = stages.get(stage) if isinstance(stages, dict) else None
+    if not isinstance(names, list):
+        return []
+    why = block.get("default_off_why")
+    why = why if isinstance(why, dict) else {}
+    known = {str(r).lower(): r for r in raters}
+    return [{"rater": known[str(n).lower()], "why": str(why.get(n) or "")}
+            for n in names if str(n).lower() in known]
 
 
 def _settings_sig():
