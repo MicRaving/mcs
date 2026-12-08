@@ -104,6 +104,16 @@ def _path(name):
     return os.path.join(_results_dir(), name)
 
 
+def _product(name):
+    """The local path of a ``Results/`` product.
+
+    ``Results/`` is never part of an online project's first download, so a
+    product the manifest lists is fetched here.  Without this the tab of an
+    online project showed no studies at all.  A local project: just the path.
+    """
+    return S.ensure_local(_path(name))
+
+
 def _mtime(path):
     try:
         return os.path.getmtime(path)
@@ -144,8 +154,8 @@ _DERIVED = {"stamp": None, "data": None}
 
 def _derive():
     """Load + index the coverage products once per (summary, matrix) revision."""
-    summary_path = _path("harmonization_coverage_summary.csv")
-    matrix_path = _path("harmonization_coverage.csv")
+    summary_path = _product("harmonization_coverage_summary.csv")
+    matrix_path = _product("harmonization_coverage.csv")
     stamp = (_mtime(summary_path), _mtime(matrix_path))
     if _DERIVED["data"] is not None and _DERIVED["stamp"] == stamp:
         return _DERIVED["data"]
@@ -224,11 +234,23 @@ def _is_stale(key):
     return any(t is not None and t > mt for t in _inputs_stamp(key))
 
 
+def _fetch_inputs(folder, key):
+    """Online project: make the files one study's check reads local."""
+    if not (S.online and S.store is not None):
+        return
+    wanted = {key + s for s in _INPUT_SUFFIXES}
+    wanted |= {name + ".gz" for name in wanted}
+    for path in _dataset_paths(folder, glob.escape(key) + " - *"):
+        if os.path.basename(path) in wanted:
+            S.ensure_local(path)
+
+
 def _live_study(key):
     """``(rows, summary)`` for one study from ``harmonization_coverage.coverage_for_study``,
     the function that writes the products, cached per input revision; ``None`` when it
     cannot be computed."""
     folder = os.path.join(S.DATASETS or "", key)
+    _fetch_inputs(folder, key)
     if not os.path.isfile(os.path.join(folder, key + " - harmonized_variables.csv")):
         return None
     stamp = (S.DATASETS, _inputs_stamp(key))
@@ -256,7 +278,7 @@ def _truthy(v):
 
 def _audit_checks():
     """``Results/assignment_audit.csv`` as counters + findings, once per revision."""
-    path = _path("assignment_audit.csv")
+    path = _product("assignment_audit.csv")
     mt = _mtime(path)
     if _AUDIT["data"] is not None and _AUDIT["stamp"] == mt:
         return _AUDIT["data"]
@@ -376,6 +398,34 @@ def _conflict_studies(limit=8):
     return out[:limit]
 
 
+def _dataset_keys(skip):
+    """Harmonized datasets (disk or online manifest) that are not in *skip*."""
+    out = []
+    if not S.DATASETS:
+        return out
+    for entry in S.listdir("Datasets"):
+        name = entry.get("name") or ""
+        if not entry.get("is_dir") or name in skip:
+            continue
+        if S.exists(os.path.join(S.DATASETS, name, name + " - harmonized_variables.csv")):
+            out.append(name)
+    return sorted(out, key=str.lower)
+
+
+def _unchecked_record(key, paper_keys):
+    """A harmonized study the coverage products do not describe (yet)."""
+    rec = {"study_key": key, "has_dataset": True, "unchecked": True,
+           "is_paper": key in paper_keys, "open_count": None, "open_by_slot": {},
+           "open_slots": [], "first_open_slot": None, "slot_counts": {},
+           "missingness_score": None, "blocks_sdt": None, "blocks_did": None,
+           "blocks_exclusions_on": None, "needs_na_verdict": None, "pools": {},
+           "n_dv_rows": None, "n_dv_cols": None}
+    for slot in SLOT_ORDER:
+        rec[slot] = ""
+        rec[slot + "_missing"] = 0
+    return rec
+
+
 def _paper_keys():
     return set(getattr(S, "KEYS", set()) or set())
 
@@ -421,7 +471,7 @@ def _study_record(rec, slot_counts, open_by_study, paper_keys):
     return out
 
 
-_LITE_KEYS = ("study_key", "has_dataset", "open_count", "open_by_slot", "pools",
+_LITE_KEYS = ("study_key", "has_dataset", "unchecked", "open_count", "open_by_slot", "pools",
               "blocks_sdt", "blocks_did", "blocks_exclusions_on", "needs_na_verdict",
               "missingness_score")
 
@@ -443,6 +493,8 @@ def _saved_since_products():
 
 def _needs_live(key):
     """True when a coder saved something the products on disk do not know."""
+    if _mtime(_path("harmonization_coverage.csv")) is None:
+        return key in _DIRTY
     if key in _DIRTY:
         return _is_stale(key)
     mt = _mtime(_path("harmonization_coverage.csv"))
@@ -514,6 +566,19 @@ def api_coverage():
         rec = _study_record(live[1], {key: counts}, {key: opens}, paper_keys)
         rec["live"] = True
         studies = [s for s in studies if s["study_key"] != key] + [rec]
+    # a dataset must never be missing from the list (or be called "no public
+    # dataset") just because the coverage products are absent or older
+    for key in _dataset_keys({s["study_key"] for s in studies}):
+        studies.append(_unchecked_record(key, paper_keys))
+    n_unchecked = sum(1 for s in studies if s.get("unchecked"))
+    warning = ""
+    if summary is None:
+        warning = ("The list of open questions is not available "
+                   "(Results/harmonization_coverage.csv "
+                   + ("could not be downloaded" if S.online and S.exists(
+                       _path("harmonization_coverage_summary.csv"))
+                      else "has not been built for this project")
+                   + "). Opening a study still checks that study.")
     have = {s["study_key"] for s in studies}
     for k in sorted(paper_keys - have):
         rec = {"study_key": k, "missingness_score": None, "blocks_sdt": None,
@@ -534,17 +599,20 @@ def api_coverage():
     roles = _filled("S3")
     funnel = {"true_false_cell": len(cell), "with_condition": len(cell & cond),
               "explicit_roles": len(cell & cond & roles),
-              "harmonized": len(have), "papers": len(paper_keys)}
+              "harmonized": sum(1 for s in studies if s.get("has_dataset")),
+              "papers": len(paper_keys)}
     # redesign addition (additive): the three pool counts spelled out for the
     # "N studies join a pool today" headline
     n_ds = sum(1 for s in studies if s.get("has_dataset"))
+    checked = [s for s in studies if s.get("has_dataset") and not s.get("unchecked")]
     funnel["pools"] = {
-        "sdt": sum(1 for s in studies if s.get("has_dataset") and s.get("blocks_sdt") != 1),
-        "did": sum(1 for s in studies if s.get("has_dataset") and s.get("blocks_did") != 1),
+        "sdt": sum(1 for s in checked if s.get("blocks_sdt") != 1),
+        "did": sum(1 for s in checked if s.get("blocks_did") != 1),
         "exclusions_on": sum(1 for s in studies if s.get("blocks_exclusions_on") == 1),
-        "any": sum(1 for s in studies if s.get("has_dataset") and
-                   (s.get("blocks_sdt") != 1 or s.get("blocks_did") != 1)),
+        "any": sum(1 for s in checked
+                   if s.get("blocks_sdt") != 1 or s.get("blocks_did") != 1),
         "datasets": n_ds,
+        "unchecked": n_unchecked,
     }
 
     n_veracity = sum(1 for s in studies if s.get("needs_na_verdict") == 1)
@@ -612,6 +680,7 @@ def api_coverage():
 
     return jsonify({
         "generated_at": _iso(_mtime(_path("harmonization_coverage_summary.csv"))),
+        "warning": warning,
         "slots": _slot_meta(),
         "ui_slots": [dict(m, includes=list(dict(UI_SLOTS)[m["code"]]))
                      for m in _slot_meta() if m["code"] != "S6cell"],
@@ -642,7 +711,7 @@ def api_gapwalk(key):
     if not safe_study_key(key):
         abort(404)
     folder = os.path.join(S.DATASETS or "", key)
-    if not os.path.isdir(folder):
+    if not os.path.isdir(folder) and not _dataset_paths(folder, "*"):
         return jsonify({"key": key, "exists": False, "has_dataset": False,
                         "queue": [], "answered": [], "checklist": [],
                         "pools": {}, "counts": {"open": 0, "answered": 0},
@@ -650,7 +719,10 @@ def api_gapwalk(key):
                         "profile": [], "wide_columns": [],
                         "warning": "no dataset folder for this study"})
     d = _derive()
-    live = _live_study(key) if _needs_live(key) else None
+    unlisted = d["matrix"] is None or key not in d["row_index"]
+    live = _live_study(key) if (unlisted or _needs_live(key)) else None
+    if live is None:
+        _fetch_inputs(folder, key)
     if live is not None:
         # a save since the last coverage run: show what is open NOW
         import pandas as pd
@@ -683,7 +755,8 @@ def api_coverage_study(key):
     if not valid_key(key):
         abort(404)
     d = _derive()
-    live = _live_study(key) if (d["matrix"] is None or _is_stale(key)) else None
+    live = (_live_study(key) if (d["matrix"] is None or key not in d["row_index"]
+                                 or _is_stale(key)) else None)
     if live is not None:
         rows = live[0]
         _counts, opens = _index_rows(rows)

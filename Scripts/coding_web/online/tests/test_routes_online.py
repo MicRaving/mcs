@@ -197,6 +197,27 @@ def test_only_the_owner_reopens_a_paper_online(client, make_node, server):
     assert ("A", "K1", "coding") not in server.projects[PID]["done"]
 
 
+def test_harmonization_tab_fetches_its_results_in_an_online_project(client, make_node, server):
+    """Results/ is not part of the first download: the tab showed no studies."""
+    server.put_file(PID, "Datasets/K1/K1 - harmonized_variables.csv",
+                    b"uniform_variable,role\ndv_x,dv\n")
+    server.put_file(PID, "Results/harmonization_coverage_summary.csv",
+                    b"study_key,n_dv_rows,blocks_sdt,blocks_did\nK1,1,1,0\n")
+    server.put_file(PID, "Results/harmonization_coverage.csv",
+                    b"study_key,slot,scope,target,status,evidence,auto_detail\n"
+                    b"K1,S3,study,,missing,,\n")
+    node = make_node("a")
+    _open(client, node)
+    client.post("/api/online/sync")
+    assert not node.exists("Results/harmonization_coverage_summary.csv")
+
+    data = client.get("/api/coverage?lite=1").get_json()
+    row = next(s for s in data["studies"] if s["study_key"] == "K1")
+    assert row["has_dataset"] is True and not row["unchecked"]
+    assert row["open_count"] == 1 and data["warning"] == ""
+    assert node.exists("Results/harmonization_coverage.csv")
+
+
 def test_done_offline_answers_ok_lists_the_mark_and_sends_it_on_reconnect(client, make_node, server):
     """Finish paper works offline: 200, the mark is listed, and it lands later."""
     node = make_node("a")

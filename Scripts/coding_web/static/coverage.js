@@ -49,7 +49,8 @@
 
   // ---------------------------------------------------------------- helpers
   const uiSlots = () => state.data.ui_slots || [];
-  const answered = (s) => uiSlots().filter((m) => !(s.open_by_slot || {})[m.code]).length;
+  const answered = (s) => (s.unchecked ? null
+    : uiSlots().filter((m) => !(s.open_by_slot || {})[m.code]).length);
   const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined,
     { day: "numeric", month: "short", year: "numeric" }) : "never");
   const plural = (n, one, many) => (n === 1 ? one : many);
@@ -62,7 +63,7 @@
     const rows = (state.data.studies || []).filter(
       (s) => flt(s) && (!q || s.study_key.toLowerCase().includes(q)));
     // studies with nothing open stay at the end of the work-queue orders
-    const rank = (s) => (state.sort !== "study" && dir === 1 && !s.open_count ? 1 : 0);
+    const rank = (s) => (state.sort !== "study" && dir === 1 && !s.open_count && !s.unchecked ? 1 : 0);
     return rows.sort((a, b) => {
       if (rank(a) !== rank(b)) return rank(a) - rank(b);
       const x = val(a), y = val(b);
@@ -109,13 +110,19 @@
     const host = $("#cv-funnel");
     if (!host) return;
     const f = (state.data.funnel || {}).pools || {};
-    host.innerHTML =
-      `<span class="cv-head-main"><b>${esc(f.any ?? "–")}</b> of ${esc(f.datasets ?? "–")} datasets can enter a pool</span>` +
+    // nothing checked at all: pool counts of zero would be a false statement
+    const blind = f.unchecked && f.unchecked === f.datasets;
+    host.innerHTML = blind
+      ? `<span class="cv-head-main"><b>${esc(f.datasets)}</b> datasets</span>` +
+        (state.data.warning ? `<span class="cv-warning" role="status">${esc(state.data.warning)}</span>` : "")
+      : `<span class="cv-head-main"><b>${esc(f.any ?? "–")}</b> of ${esc(f.datasets ?? "–")} datasets can enter a pool</span>` +
       `<span title="The intervention-vs-control effect on discrimination (d′), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal detection</span>` +
       `<span title="The pretest-to-posttest effect, pooled across studies that measured twice."><b class="ok">${esc(f.did ?? "–")}</b> pre-post</span>` +
       `<span title="The data has author checks, but no rule says which rows to drop."><b class="open">${esc(f.exclusions_on ?? "–")}</b> without drop rules</span>` +
       `<span class="cv-grow"></span>` +
-      `<span class="cv-muted" title="The pool counts come from the last coverage run; studies you save here are updated at once.">as of ${esc(day(state.data.generated_at))}</span>`;
+      (f.unchecked ? `<span class="cv-muted" title="Studies the last coverage run does not cover. Open one to check it.">${esc(f.unchecked)} not checked yet</span>` : "") +
+      `<span class="cv-muted" title="The pool counts come from the last coverage run; studies you save here are updated at once.">as of ${esc(day(state.data.generated_at))}</span>` +
+      (state.data.warning ? `<span class="cv-warning" role="status">${esc(state.data.warning)}</span>` : "");
   }
 
   // ------------------------------------------------------------ data checks
@@ -261,7 +268,12 @@
     if (!host) return;
     const rows = visible();
     if (!rows.length) {
-      host.innerHTML = `<div class="empty"><b>No studies match</b><p>Try another filter or search.</p></div>`;
+      const none = !state.q && state.filter === "all"
+        && !(state.data.studies || []).some((s) => s.has_dataset);
+      host.innerHTML = none
+        ? `<div class="empty"><b>No harmonized dataset yet</b><p>A study appears here once its folder in Datasets/ ` +
+          `holds the harmonized data. Papers without one are under "No public dataset".</p></div>`
+        : `<div class="empty"><b>No studies match</b><p>Try another filter or search.</p></div>`;
       return;
     }
     const th = (key, label, cls, title) =>
@@ -280,6 +292,12 @@
           `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-paper="${key}">${key}</button></span>` +
           `<span class="cv-num">–</span><span class="cv-prog cv-muted">no public dataset</span><span class="cv-flags"></span>` +
           `<span class="cv-open"><button type="button" class="btn ghost cv-openbtn" tabindex="-1" data-paper="${key}">Open in Coding</button></span></div>`;
+      }
+      if (s.unchecked) {
+        return `<div class="cv-row" tabindex="0" data-key="${key}" data-slot="" aria-label="${key}: not checked yet. Press Enter to open.">` +
+          `<span class="cv-study"><button type="button" class="cv-link" tabindex="-1" data-key="${key}" data-slot="">${key}</button></span>` +
+          `<span class="cv-num">-</span><span class="cv-prog cv-muted">not checked yet</span><span class="cv-flags"></span>` +
+          `<span class="cv-open"><button type="button" class="btn cv-openbtn" tabindex="-1" data-key="${key}" data-slot="">Open</button></span></div>`;
       }
       return `<div class="cv-row" tabindex="0" data-key="${key}" data-slot="${esc(s.first_open)}" ` +
         `aria-label="${key}: ${s.open_count} open ${plural(s.open_count, "question", "questions")}. Press Enter to open.">` +
