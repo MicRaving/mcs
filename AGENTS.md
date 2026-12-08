@@ -181,8 +181,15 @@ organisational authors are expected non-"canonical" matches).
    kept as the auxiliary `Discrimination_level` sheet. Studies/cells without a control arm are
    excluded from the intervention effect and counted in `RunAudit`.
 6. **Meta-analysis** — `metaanalysis.py` flattens `Extraction/*.json`, derives one effect per
-   contrast (reported `yi`/`vi`, `d`/`g`, `t`, `F`, `r`, or means/SDs), and runs a random-effects
-   model on `eligible_primary == 1` contrasts, overall and per DV domain.
+   contrast, and runs a random-effects model on `eligible_primary == 1` contrasts, overall and
+   per DV domain.  **One route order** for the workbook and the suite (`stat_core.meta_effect`):
+   coded standardised effect (`yi`/`vi`, `g`, `d`, `fisher_z`), then arm descriptives, then `t`,
+   `r`.  A raw coefficient (`beta_val`) is never an effect; `F` is not converted by the pipeline.
+   Arm sizes are the row's own; an `n_total` is halved only when it can belong to the two compared
+   arms (`stat_core.split_arm_size`), with equal arms it is `N / n_arms`, otherwise the row is
+   refused.  **One cell feeds a question once**: the study's own row for a question wins over a
+   row borrowed from the other kind (`suite_common.borrowed_duplicates`).  Every eligible row
+   that is not pooled is logged with its reason (`rows_refused`).
    **Three separate questions are reported, never pooled together:** (1) immediate posttest
    (effectiveness), (2) follow-up only (persistence), (3) pretest-corrected DiD (pre→post). A row
    coded `posttest_type` 2 (delayed) belongs to (2) even when its timepoint says "post" (owner
