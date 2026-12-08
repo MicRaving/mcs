@@ -1,23 +1,15 @@
 /* ============================================================
-   CodingStudio — Home tab
+   CodingStudio - Home tab: "Project overview"
 
-   Four bands, and the page never scrolls as a whole: the header
-   and the project box keep their height, and the documentation
-   takes whatever is left, scrolling inside its own pane.
-
-     hero        the name and a tagline
-     top         the projects box (left) and the metrics (right)
-     docs        the list (left) and the selected read (right)
+   header (project, scheme, Switch project, Help), the next step,
+   one row per stage of the review, and what needs a person.
+   The instructions open in a dialog.
 
    Every colour, radius and font comes from the app's own tokens
    (styles.css); only the `.home-*` namespace is added here.
    ============================================================ */
 
-.workspace.home {
-  display: flex;
-  overflow: hidden;
-  padding: 0;
-}
+.workspace.home { display: flex; overflow: auto; padding: 0; }
 #view-home[hidden] { display: none !important; }
 .workspace.home p { color: inherit; }
 
@@ -35,61 +27,64 @@ body.view-home #master-field { display: none !important; }
 
 /* ------------------------------------------------------------ page shell */
 .home-page {
-  flex: 1; min-width: 0; min-height: 0;
-  display: flex; flex-direction: column; gap: 12px;
-  padding: 16px 22px 0;
+  width: 100%; max-width: 980px; margin: 0 auto; padding: 20px 22px 32px;
+  display: flex; flex-direction: column; gap: 14px; align-self: flex-start;
 }
 .home-page.home-busy { cursor: progress; }
 .home-grow { flex: 1; }
-
-/* ------------------------------------------------------------ hero */
-.home-hero { flex: none; text-align: center; }
-.home-hero h1 {
-  margin: 0; font-family: var(--serif); font-size: 34px; font-weight: 600;
-  letter-spacing: -.03em; line-height: 1;
-  color: var(--ink);
+.home-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.home-title { min-width: 0; }
+.home-title h1 { margin: 0; font-family: var(--serif); font-size: 26px; font-weight: 600; letter-spacing: -.02em; color: var(--ink); overflow-wrap: anywhere; }
+.home-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted) !important; }
+.home-switch { position: relative; }
+#home-switch-btn svg { transform: rotate(90deg); }
+.home-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(420px, calc(100vw - 44px));
+  padding: 8px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow-1);
 }
-.home-tagline {
-  margin: 7px auto 0; max-width: 72ch; font-size: 13px; line-height: 1.45;
-  color: var(--muted); font-style: italic; text-wrap: balance;
-}
-
+.home-menu[hidden] { display: none !important; }
+.home-menu-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .home-flash {
-  flex: none; margin: 0 auto; max-width: 760px; padding: 7px 12px;
-  border-radius: var(--r-sm);
-  background: var(--ok-soft); color: var(--ok);
-  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
-  font-size: 12px;
+  margin: 0; padding: 7px 12px; border-radius: var(--r-sm); background: var(--ok-soft); color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent); font-size: 12px;
 }
 .home-flash[hidden] { display: none !important; }
+.home-card-box { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); box-shadow: var(--shadow-1); min-width: 0; }
+.home-card-box[hidden] { display: none !important; }
 
-/* ------------------------------------------------------------ top band */
-.home-top {
-  flex: none;
-  display: grid; grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 14px; align-items: start;
+/* next step */
+.home-next { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.home-next-text { flex: 1; min-width: 0; }
+.home-kicker { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent-ink); }
+.home-next h2 { margin: 2px 0; font-size: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.home-next p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+/* the pipeline */
+.home-stage {
+  display: grid; grid-template-columns: 150px 150px minmax(0, 1fr) 128px; align-items: center; gap: 14px; padding: 10px 16px;
+}
+.home-stage + .home-stage { border-top: 1px solid var(--line); }
+.home-stage-name { font-size: 13px; color: var(--ink); }
+.home-stage-bar { height: 7px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.home-stage-bar > span { display: block; height: 100%; background: var(--accent); }
+.home-stage-line { font-size: 12.5px; color: var(--muted); min-width: 0; }
+.home-stage .btn { justify-content: center; }
+.home-badge {
+  display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 700;
+  color: var(--warn); background: var(--warn-soft);
 }
 
-.home-box {
-  border: 1px solid var(--line); border-radius: var(--r-lg);
-  background: var(--panel); box-shadow: var(--shadow-1); overflow: hidden;
-  min-width: 0;
-}
-.home-box-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 10px 8px 14px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel-2) 70%, transparent);
-}
-.home-box-head h2 {
-  margin: 0; font-family: var(--serif); font-size: 14.5px; font-weight: 600;
-  letter-spacing: -.01em;
-}
-.home-box-body { padding: 9px 10px 10px; }
+.home-needs { padding: 12px 16px; }
+.home-needs h2 { margin: 0 0 6px; font-size: 14px; color: var(--ink); }
+.home-needs ul { margin: 0; padding: 0; list-style: none; }
+.home-needs li { padding: 5px 0; font-size: 12.5px; color: var(--ink-2); }
+.home-needs li + li { border-top: 1px solid var(--line); }
+.home-needs li b { color: var(--warn); margin-right: 4px; }
+.home-needs small { display: block; font: 500 10.5px var(--mono); color: var(--faint); }
 
 .home-projects {
   display: flex; flex-direction: column; gap: 4px;
-  max-height: 168px; overflow: auto;
+  max-height: 320px; overflow: auto;
 }
 .home-proj {
   display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left;
@@ -134,11 +129,7 @@ body.view-home #master-field { display: none !important; }
 }
 
 /* the new-project form, revealed by the New project button */
-.home-new {
-  padding: 11px 14px 13px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
-}
+.home-new { padding: 12px 16px 14px; }
 .home-new[hidden] { display: none !important; }
 .home-new-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 180px);
@@ -161,41 +152,11 @@ body.view-home #master-field { display: none !important; }
 .home-ok { margin: 9px 0 0; font-size: 11.5px; color: var(--ok); }
 .home-ok[hidden] { display: none !important; }
 
-/* ------------------------------------------------------------ metrics */
-/* Six blocks beside the projects box.  The project is already named by the
-   open row on the left, so this column carries no title of its own. */
-.home-metrics {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px; min-width: 0;
-}
-.home-metric {
-  display: flex; flex-direction: column; gap: 1px;
-  padding: 8px 10px 9px;
-  border: 1px solid var(--line); border-radius: var(--r);
-  background: var(--panel); min-width: 0;
-}
-.home-metric-label {
-  font-size: 9px; font-weight: 700; letter-spacing: .06em;
-  text-transform: uppercase; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.home-metric-value {
-  font-family: var(--serif); font-size: 19px; font-weight: 600;
-  letter-spacing: -.02em; line-height: 1.15; color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-.home-metric-sub {
-  font-size: 10px; color: var(--faint); line-height: 1.3;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.home-metric.is-empty { background: transparent; border-style: dashed; }
-.home-metric.is-empty .home-metric-value { color: var(--faint); }
-
 /* ------------------------------------------------------------ documentation */
+.home-help { width: min(980px, calc(100vw - 32px)); max-width: none; }
 .home-docs {
-  flex: 1 1 auto; min-height: 0;
   display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 16px;
-  padding-bottom: 16px;
+  padding: 16px; height: min(640px, calc(100vh - 150px));
 }
 .home-docs-nav {
   display: flex; flex-direction: column; gap: 6px; min-height: 0; min-width: 0;
@@ -265,38 +226,13 @@ body.view-home #master-field { display: none !important; }
 .home-docs-text hr { margin: 1.2em 0; }
 .home-docs-text strong { color: var(--ink); }
 
-/* ------------------------------------------------------------ narrow / short */
-@media (max-width: 1080px) {
-  .home-top { grid-template-columns: minmax(0, 1fr); }
-  .home-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .home-docs { grid-template-columns: minmax(0, 1fr); }
-  .home-docs-nav { flex: none; }
-  .home-docs-list {
-    flex: none; flex-direction: row; flex-wrap: wrap; gap: 4px; overflow: visible;
-  }
-  .home-doc {
-    width: auto; border-left: 0; border: 1px solid var(--line);
-    border-radius: 99px; padding: 4px 11px;
-  }
-  .home-doc.active { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-  .home-doc-sum { display: none; }
-}
-
-/* A short window cannot give the documentation a pane of its own: let the
-   page scroll again rather than squeeze it into nothing. */
-@media (max-height: 720px) {
-  .workspace.home { overflow: auto; }
-  .home-page { height: auto; min-height: 0; padding-bottom: 16px; }
-  .home-docs { flex: none; min-height: 0; }
-  .home-docs-body { overflow: visible; }
-  .home-docs-list { overflow: visible; }
-}
-
+/* ------------------------------------------------------------ narrow */
 @media (max-width: 760px) {
-  .home-page { padding: 12px 14px 0; }
-  .home-hero h1 { font-size: 28px; }
-  .home-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-page { padding: 12px 14px 20px; }
+  .home-stage { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  .home-stage-bar, .home-stage-line { grid-column: 1 / -1; }
+  .home-stage .btn { grid-column: 2; grid-row: 1; }
   .home-new-grid { grid-template-columns: minmax(0, 1fr); }
-  .home-docs-body { padding: 16px 15px 20px; }
-  .home-box-head { flex-wrap: wrap; }
+  .home-docs { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .home-docs-body { overflow: visible; padding: 16px 15px 20px; }
 }

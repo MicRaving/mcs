@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import pathlib
 
 import pandas as pd
 import pytest
@@ -191,3 +192,30 @@ def test_the_list_counts_ten_slots_and_one_true_false_number(project):
     assert study["needs_na_verdict"] == 1
     assert data["audit"]["needs_veracity"] == data["counts"]["needs_na_verdict"] == 1
     assert "open_slots" not in study
+
+
+def test_a_dataset_is_listed_when_the_coverage_products_are_missing(project):
+    client, _folder = project
+    results = pathlib.Path(S.ROOT) / "Results"
+    for name in ("harmonization_coverage.csv", "harmonization_coverage_summary.csv"):
+        (results / name).unlink()
+    data = client.get("/api/coverage?lite=1").get_json()
+    row = next(s for s in data["studies"] if s["study_key"] == KEY)
+    assert row["has_dataset"] is True and row["unchecked"] is True
+    assert data["warning"] and data["funnel"]["pools"] == {
+        "sdt": 0, "did": 0, "any": 0, "exclusions_on": 0, "datasets": 1, "unchecked": 1}
+    # opening it checks that study
+    assert "S3" in _gap_slots(client)
+
+
+def test_a_dataset_newer_than_the_products_is_not_called_paper_only(project):
+    client, folder = project
+    new = folder.parent / "New (2025)"
+    new.mkdir()
+    (new / "New (2025) - harmonized_variables.csv").write_text(SIDECAR, encoding="utf-8")
+    (folder.parent / "Only sources (2020)").mkdir()
+    data = client.get("/api/coverage?lite=1").get_json()
+    rows = {s["study_key"]: s for s in data["studies"]}
+    assert rows["New (2025)"]["unchecked"] is True and rows["New (2025)"]["has_dataset"]
+    assert not rows[KEY].get("unchecked") and "Only sources (2020)" not in rows
+    assert data["warning"] == ""

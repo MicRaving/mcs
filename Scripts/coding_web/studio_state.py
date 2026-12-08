@@ -491,15 +491,13 @@ def _clear_mapping(module_name, attr, keys=None):
 def reset_root_caches(temp_dir=None):
     """Invalidate every cache the root switch in audit §1.3 leaves behind.
 
-    The existing root switch reset only ``studio_lib._CODING_INDEX`` and the
-    agreement layer.  These are the remaining root-unaware caches: the master
+    The existing root switch reset only the agreement layer.  These are the remaining root-unaware caches: the master
     workbook map (``fulltext_lib``), the harmonization overview
     (``routes_harmonizer``), the PRISMA counts (``routes_apa``), the analysis
     caches (incl. ``ANALYSIS_CACHE``, an import-time constant) and the Home
     view's screening count (``routes_project``).  Path-keyed caches (PDF pages,
     repro dossiers) need no reset, but the ones keyed by a bare mtime do.
     """
-    _clear_mapping("studio_lib", "_CODING_INDEX", {"at": 0.0, "data": None})
     _clear_mapping("studio_lib", "_SCHEMA_CACHE", {"obj": None})
     _clear_mapping("studio_lib", "_DOMAIN_CACHE", {"stamp": None, "value": None})
     _clear_mapping("studio_lib", "_pdf_pages")

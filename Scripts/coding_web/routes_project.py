@@ -30,6 +30,7 @@ import sys
 
 from flask import Blueprint, jsonify, request
 from werkzeug.exceptions import HTTPException
+import overview
 
 from studio_state import (S, log, recent_project_opened, recent_projects,
                            record_recent_project)
@@ -560,6 +561,23 @@ def _reproduction_reports(folder):
     """Reproduction reports, without the parallel SB/MM reliability routes."""
     names = _files_in(folder, ".md")
     return sum(1 for n in names if not n[:-3].endswith((" - SB", " - MM")))
+
+
+@bp.get("/api/overview")
+def api_overview():
+    """The "Project overview": cached numbers at once, recomputed behind them."""
+    root = _current_root()
+    if not root or not os.path.isdir(os.path.join(root, "Papers")):
+        return jsonify({"ok": True, "project": None, "data": None, "computing": False})
+    out = overview.snapshot(root, refresh=request.args.get("refresh") == "1")
+    entry = _project_entry(root)
+    if S.online:
+        online = next((e for e in _online_entries() if e["current"]), None)
+        if online:
+            entry["name"] = online["name"]
+    return jsonify({"ok": True, "project": {"name": entry["name"], "path": root,
+                                            "scheme": entry["label"] or entry["scheme"]},
+                    **out})
 
 
 @bp.get("/api/project/summary")

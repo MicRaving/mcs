@@ -615,9 +615,9 @@ def screening_index():
     stamp = _file_stamp(path)
     if stamp is None:
         return {"available": False, "rows": [], "by_id": {}, "info": {},
-                "error": f"neither {os.path.basename(screening_master_path())} nor "
-                         f"{RECORDS_REL.replace(os.sep, '/')} was found in the project "
-                         f"folder ({S.ROOT})."}
+                "error": "This project has no records to screen yet. Add a list with "
+                         f"Import records. (Looked for {os.path.basename(screening_master_path())} "
+                         f"and {RECORDS_REL.replace(os.sep, '/')} in {S.ROOT}.)"}
     key = _index_key(path, stamp)
     with _SCREEN_INDEX_LOCK:
         if _SCREEN_INDEX["rows"] is not None and _SCREEN_INDEX["stamp"] == key:

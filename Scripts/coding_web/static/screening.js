@@ -282,7 +282,7 @@
     S.meta = await call(`api/screening/meta?coder=${encodeURIComponent(coderName())}`);
     S.criteria = S.meta.criteria || [];
     if (S.meta.available === false) {
-      toast("Screening workbook unavailable", "err", S.meta.error || "master_dataset.xlsx");
+      toast("No records to screen yet", "ok", "Add a list with Import records.");
     }
     if (S.meta.decisions_error) toast("Your screening file cannot be read", "err", S.meta.decisions_error);
     const c = S.meta.counts || {};
@@ -1107,6 +1107,11 @@
     window.addEventListener("cs:codermode", (e) => {
       S.coderMode = !!e.detail;
       if (S.cur) renderForm();
+    });
+
+    window.addEventListener("cs:records-imported", async () => {
+      try { await loadMeta(); await loadList({ keepPos: true }); updateStatus(); }
+      catch (e) { toast("Load failed", "err", String(e.message || e)); }
     });
 
     // coder (shared top-bar field)

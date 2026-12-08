@@ -190,6 +190,7 @@ CLASSIFICATION: dict[str, str] = {
     "online.api_connect": DESKTOP_ONLY,               # local login/session
     "online.api_done_list": ALLOW,
     "online.api_done_mark": ALLOW,
+    "online.api_done_reopen": ALLOW,                  # the share enforces owner
     # share-link projects (D11): a link invitation and the link's password are
     # desktop things (the local mirror, the OS keyring, the OCS call from the
     # owner's own Nextcloud connection); a browser worker has neither
@@ -219,6 +220,7 @@ CLASSIFICATION: dict[str, str] = {
     # --- project: the recent list is local config; the summary is a read -----
     "project.api_project_new": DESKTOP_ONLY,          # creates folders on the host
     "project.api_project_recent": DESKTOP_ONLY,
+    "project.api_overview": ALLOW,                    # counts of the mirror
     "project.api_project_summary": ALLOW,
     "project.api_projects": DESKTOP_ONLY,             # local project paths
 
@@ -256,6 +258,10 @@ CLASSIFICATION: dict[str, str] = {
     "scheme.api_scheme_vocabularies": ALLOW,
 
     # --- screening: the browser's main task; merging is the owner's ----------
+    "filter.api_filter_levels": ALLOW,                # reads codings
+    "records.api_records_import": OWNER_ONLY,         # appends to the record list
+    "records.api_records_import_status": ALLOW,
+    "records.api_records_preview": OWNER_ONLY,
     "screening.api_screening_abstract": ALLOW,
     "screening.api_screening_decision": ALLOW,
     "screening.api_screening_list": ALLOW,
@@ -271,12 +277,6 @@ CLASSIFICATION: dict[str, str] = {
     "settings.api_update_check": DESKTOP_ONLY,        # queries GitHub for the exe
     "settings.api_update_download": DESKTOP_ONLY,
     "settings.api_update_state": DESKTOP_ONLY,
-
-    # --- summary: reads in the process --------------------------------------
-    "summary.api_summary_dimensions": ALLOW,
-    "summary.api_summary_levels": ALLOW,
-    "summary.api_summary_save": ALLOW,
-    "summary.api_summary_variables": ALLOW,
 }
 
 

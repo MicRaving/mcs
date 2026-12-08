@@ -1,0 +1,27 @@
+﻿FN Clarivate Analytics Web of Science
+VR 1.0
+PT J
+AU Roe, J
+   Doe, A
+AF Roe, Jane
+   Doe, Alex
+TI Accuracy prompts reduce the sharing of
+   false headlines
+SO NATURE HUMAN BEHAVIOUR
+DE accuracy nudge; social
+   media
+AB Prompting accuracy reduced sharing.
+   It did so in two studies.
+PY 2021
+DI 10.1038/s41562-021-01100-1
+UT WOS:000222
+ER
+
+PT J
+AU Solo, H
+TI Second record
+PY 2019
+UT WOS:000333
+ER
+
+EF
