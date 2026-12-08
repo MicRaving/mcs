@@ -48,6 +48,7 @@ sys.path.insert(0, SCRIPTS)
 import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402
+import contract as CT  # noqa: E402  (canonical timepoint terms)
 import analysis_log as AL  # noqa: E402  (durable drop log, Results/analysis_log.jsonl)
 
 try:  # console-safe output for study names with non-cp1252 characters
@@ -120,7 +121,7 @@ def dv_timing(dv):
     label = str(dv.get("comparison_label") or "").lower()
     pre = c1 == "pre" or c2 == "pre" or "baseline" in label or "pretest" in label
     post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
-    follow = c1 == "followup" or c2 == "followup" or "follow" in label
+    follow = c1 == "followup" or c2 == "followup" or CT.says_followup(label)
     spans = bool(pre and post)
     return bool(pre), bool(post), bool(follow), spans
 
@@ -157,6 +158,8 @@ def did_effect(dv, r=0.5):
     if d is not None and np.isfinite(d.get("effect", np.nan)) and d.get("var", 0) > 0:
         return d["effect"], d["var"], "did:derived"
     yi, vi = num(dv.get("yi")), num(dv.get("vi"))
+    if SC.coded_yi_is_fisher_z(dv):
+        yi, vi = (SC.coded_yi(dv) or (np.nan, np.nan))[:2]
     if np.isfinite(yi) and np.isfinite(vi) and vi > 0:
         return yi, vi, "did:reported"
     return np.nan, np.nan, ""
@@ -445,6 +448,8 @@ def main():
             "persistence_all": "follow-up (persistence)",
             "did_all": "DiD (pre->post)"}
 
+    guard_dropped = {}
+
     def _am_prim(spec, restricted=False):
         d0 = AM.build_spec(coded_am, spec)
         if not len(d0):
@@ -461,6 +466,13 @@ def main():
         # quality guard |effect| <= DID_ABS_MAX applies to every did* spec, so the
         # workbook pools exactly the rows the spec-based app pool does.
         if spec.startswith("did") and len(prim):
+            for _, r in prim[prim["spec_yi"].abs() > DID_ABS_MAX].iterrows():
+                guard_dropped[r["row_id"]] = {
+                    "question": "pre->post",
+                    "reason": "pre->post guard: |effect| above the plausible range",
+                    "detail": f"derived composite, effect {r['spec_yi']:.3g}",
+                    **{k: r[k] for k in ("study_key", "Study_ID", "contrast", "dv_name",
+                                         "dv_domain", "row_id")}}
             prim = prim[prim["spec_yi"].abs() <= DID_ABS_MAX]
         if restricted:
             prim = prim[prim["dv_domain"].isin(DR.SUSCEPTIBILITY_DOMAINS)]
@@ -509,6 +521,13 @@ def main():
                             "max_weight_share_dl": dep["max_weight_share_dl"],
                             "max_weight_share_rve": dep["max_weight_share_rve"]})
     domain_counts = pd.DataFrame(dc_rows)
+    # Every eligible contrast the canonical pools do not use, counted per question
+    # and reason (analysis log + sheet Refused_Rows).
+    refused = AM.refusals(coded_am)
+    _seen = {(r["question"], r.get("row_id")) for r in refused}
+    refused += [r for rid, r in guard_dropped.items() if ("pre->post", rid) not in _seen]
+    refused_counts = AM.log_refusals(refused, "metaanalysis")
+    refused_tbl = pd.DataFrame(refused).drop(columns=["row_id"], errors="ignore")
     excluded_tbl = pd.DataFrame(SE.table())
     ft_tbl = pd.DataFrame({
         "study_key": ft_dropped_studies,
@@ -548,6 +567,7 @@ def main():
         safe(components).to_excel(xl, sheet_name="Components_Strand", index=False)
         safe(pd.DataFrame([fam_stats])).to_excel(xl, sheet_name="Family_Stats", index=False)
         safe(pd.DataFrame(omnibus_skipped)).to_excel(xl, sheet_name="Omnibus_Guard", index=False)
+        safe(refused_tbl).to_excel(xl, sheet_name="Refused_Rows", index=False)
         if len(excluded_tbl):
             safe(excluded_tbl).to_excel(xl, sheet_name="Excluded_Experiments", index=False)
         if len(ft_tbl):
@@ -579,6 +599,10 @@ def main():
         # the run's audit, so record why they are missing.
         AL.log("am_import_failed", error=f"{type(e).__name__}: {e}")
         print(f"  ! canonical guard diagnostics unavailable: {type(e).__name__}: {e}")
+    print("eligible rows refused from the pools (sheet 'Refused_Rows', "
+          "Results/analysis_log.jsonl kind=rows_refused):")
+    for (question, reason), n in refused_counts.items():
+        print(f"  {question:11s} {n:5d}  {reason}")
     if len(res):
         print(res[res["group"] == "ALL"].to_string(index=False))
     if len(res_restricted):

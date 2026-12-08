@@ -1898,7 +1898,7 @@ def _moderator_level_effects(kept, moderators, kind_of, model):
                     "estimate": res["est"], "lo": res["lo"], "hi": res["hi"],
                     "tau": res["tau"], "i2": None}
         # Dependence-aware pool (H1): the per-level estimate uses
-        # ``pool_dependence`` (3-level + RVE on cluster_id); the reported point
+        # ``pool_dependence`` (3-level + RVE clustered by study); the reported point
         # estimate is the DL one, matching ``pb_intervention_type`` / ``pb_domain``.
         layer = (recs[0].get("layer") if recs else "meta")
         res = _pool_rows(recs, layer)
@@ -2348,8 +2348,8 @@ def _finite(x):
 def _pool_rows(rows, layer="meta"):
     """Dependence-aware pool of one row set via the shared ``pool_dependence``.
 
-    H1 (audit): dependent contrasts are pooled with the three-level model + RVE
-    on ``cluster_id`` (rho = 0.5/0.8) — the pipeline's headline machinery — not
+    H1 (audit): dependent contrasts are pooled with the three-level model (contrasts
+    in ``cluster_id`` in studies) + RVE clustered by study (rho = 0.5/0.8) — the pipeline's headline machinery — not
     with a row-level DerSimonian–Laird pool.
 
     Returned keys are the raw ``pool_dependence`` columns (``dl_*``, ``three_*``,

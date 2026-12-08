@@ -746,8 +746,8 @@ def run_spec(df, spec, exclusions):
                        ("cluster_robust", lambda yy, vv, ss, cc: cluster_robust(yy, vv, ss)),
                        ("dl_single", lambda yy, vv, ss, cc: RA.dl_random(yy, vv)),
                        ("three_level", lambda yy, vv, ss, cc: SC.three_level_re(yy, vv, cc, ss)),
-                       ("rve_rho50", lambda yy, vv, ss, cc: SC.rve_intercept(yy, vv, cc, rho=0.5)),
-                       ("rve_rho80", lambda yy, vv, ss, cc: SC.rve_intercept(yy, vv, cc, rho=0.8))):
+                       ("rve_rho50", lambda yy, vv, ss, cc: SC.rve_intercept(yy, vv, ss, rho=0.5)),
+                       ("rve_rho80", lambda yy, vv, ss, cc: SC.rve_intercept(yy, vv, ss, rho=0.8))):
         r = fn(d["effect"].to_numpy(float), d["vi"].to_numpy(float),
                d["study_key"].to_numpy(), d["cluster_id"].to_numpy())
         results.append(dict(spec=spec, exclusions=exclusions, group="ALL", method=method, **r))

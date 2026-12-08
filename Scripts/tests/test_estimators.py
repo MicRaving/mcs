@@ -145,3 +145,46 @@ def test_results_can_be_spread_next_to_a_method_column():
     for result in (SC.three_level_re(y, v, g, s), SC.rve_intercept(y, v, g),
                    SC.three_level_re([], [], [], []), SC.rve_intercept([0.1], [0.1], ["a"])):
         dict(spec="x", exclusions="on", group="ALL", method="m", **result)
+
+
+# --------------------------------------------------------------- RVE clusters by study
+def _study_rows():
+    y, v, g, s = NESTED
+    return y, v, g, s
+
+
+@pytest.mark.parametrize("tag, est, se, df, tau2, lo, hi", [
+    ("rve", 0.3462242, 0.0880336, 5.10933, 0.0303729, 0.1213754, 0.5710729),
+    ("rve_rho80", 0.3462209, 0.0881873, 5.12026, 0.0307252, 0.1211204, 0.5713214),
+])
+def test_the_shared_pool_clusters_rve_by_study(tag, est, se, df, tau2, lo, hi):
+    out = SC.pool_dependence(*_study_rows())
+    assert out[f"{tag}_n_clusters"] == 7 and out["n_clusters"] == 11
+    assert out[f"{tag}_est"] == pytest.approx(est, abs=1e-6)
+    assert out[f"{tag}_se"] == pytest.approx(se, abs=1e-6)
+    assert out[f"{tag}_df"] == pytest.approx(df, abs=1e-4)
+    assert out[f"{tag}_tau2"] == pytest.approx(tau2, abs=1e-6)
+    assert (out[f"{tag}_lo"], out[f"{tag}_hi"]) == (
+        pytest.approx(lo, abs=1e-5), pytest.approx(hi, abs=1e-5))
+    assert out[f"max_weight_cluster_{tag}"] in set("ABCDEFG")
+
+
+def test_the_sdt_multiverse_and_the_live_app_pool_cluster_rve_by_study():
+    import pandas as pd
+
+    import analysis_lib
+    import analysis_multiverse_sdt as SDT
+    y, v, g, s = _study_rows()
+    frame = pd.DataFrame({"spec": "post_all", "exclusions": "on", "effect": y, "vi": v,
+                          "study_key": s, "cluster_id": g, "domain": "credibility"})
+    res = SDT.run_spec(frame, "post_all", "on")[0]
+    res = res[res.group == "ALL"].set_index("method")
+    assert res.loc["rve_rho50", "n_clusters"] == 7
+    assert res.loc["rve_rho50", "est"] == pytest.approx(0.3462242, abs=1e-6)
+    assert res.loc["three_level", "n_clusters"] == 11
+
+    rows = [{"effect": a, "var": b, "cluster_id": c, "study_key": d}
+            for a, b, c, d in zip(y, v, g, s)]
+    live = analysis_lib._pool_rows(rows, "meta")
+    assert live["rve_n_clusters"] == 7
+    assert live["rve_est"] == pytest.approx(0.3462242, abs=1e-6)

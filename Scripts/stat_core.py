@@ -828,7 +828,13 @@ def max_weight_share(yi, vi, cluster, tau2=0.0):
 
 
 def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
-    """All dependence-aware pooled estimates for one pool, with the DL comparison."""
+    """All dependence-aware pooled estimates for one pool, with the DL comparison.
+
+    The multilevel model nests contrasts in experiments (``cluster``) in studies.
+    RVE clusters by ``study`` (owner decision): experiments of one paper are not
+    treated as independent, so ``rve_n_clusters`` counts studies and
+    ``max_weight_share_rve`` is the largest study's share.
+    """
     y = np.asarray(yi, float)
     v = np.asarray(vi, float)
     g = np.asarray([str(c) for c in cluster])
@@ -850,7 +856,7 @@ def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
     }
     for rho in rho_values:
         tag = "rve" if float(rho) == 0.5 else f"rve_rho{int(round(float(rho) * 100))}"
-        r = rve_intercept(y, v, g, rho=rho)
+        r = rve_intercept(y, v, s, rho=rho)
         out.update({
             f"{tag}_est": r["est"], f"{tag}_se": r["se"],
             f"{tag}_lo": r["lo"], f"{tag}_hi": r["hi"],
@@ -934,7 +940,7 @@ def source_is_standardised(src, reported_type="", conv_text=""):
     s = str(src or "").strip().lower()
     if s in ("g", "d", "t->z", "r->z"):
         return True
-    if any(tok in s for tok in ("t->z", "r->z", "means/sd")):
+    if s.endswith("->g") or any(tok in s for tok in ("t->z", "r->z", "means/sd")):
         return True
     if s in ("paper_only", "harmonized_unmatched"):
         return True
@@ -973,6 +979,11 @@ def first_num(dv, *keys):
     return np.nan
 
 
+def arm_n(dv, arm):
+    """Size of arm 1 or 2: ``n<arm>i``, else its posttest twin ``n<arm>i_post``."""
+    return first_num(dv, f"n{arm}i", f"n{arm}i_post")
+
+
 def _clamp_r(r):
     return max(min(r, 0.999999), -0.999999)
 
@@ -986,18 +997,126 @@ def _d_to_g(d, n1, n2, how):
     return g, vi, "g", how
 
 
+# ---------------------------------------------------------------------------
+# t / r -> Hedges' g: the ONE conversion both effect builders use
+# ---------------------------------------------------------------------------
+# t and r are converted to the SAME scale as the means/SD route (Hedges' g), not
+# to Fisher's z: z is about d/2, so pooling it beside g understated every t/r
+# effect by half (decision of 2026-11-08).
+def t_to_g(dv):
+    """``(g, vi, "t->g")`` from a two-group t, or None.
+
+    ``d = t * sqrt(1/n1 + 1/n2)`` with the arm sizes (else ``n_total`` or
+    ``df + 2`` split equally), Hedges-corrected.
+    """
+    t = num(dv.get("t_val"))
+    if np.isnan(t):
+        return None
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
+    if np.isnan(n1) or np.isnan(n2):
+        nt = num(dv.get("n_total"))
+        n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
+    if not (n1 > 0 and n2 > 0 and n1 + n2 > 2):
+        df = first_num(dv, "df", "df1")
+        if not df > 1:
+            return None
+        n1 = n2 = (df + 2) / 2       # equal arms are all the df allow us to assume
+    g, vi, _metric, how = _d_to_g(t * math.sqrt(1 / n1 + 1 / n2), n1, n2, "t->g")
+    return g, vi, how
+
+
+def effect_r_to_g(r, dv, how="r->g"):
+    """``(g, vi, how)`` from a two-group effect-size correlation, or None.
+
+    ``r`` is read as the point-biserial correlation of the outcome with the arm
+    (also phi of a 2x2 table, sqrt(partial eta2) of a one-df effect, or a
+    rank-test ``z / sqrt(N)``) - the only correlations that belong in a pool of
+    intervention-vs-control contrasts.  With the arm sizes
+    ``d = r * sqrt((N-2) * (1/n1 + 1/n2)) / sqrt(1-r^2)`` (the exact inverse of
+    the t route); otherwise ``d = 2r / sqrt(1-r^2)`` (equal arms; Borenstein et
+    al. 2009).  Arms that add up to far more than ``n_total`` are the same people
+    measured twice and are ignored.
+    """
+    if np.isnan(r) or not abs(r) < 1:
+        return None
+    r = _clamp_r(r)
+    n1, n2, n = arm_n(dv, 1), arm_n(dv, 2), num(dv.get("n_total"))
+    if n1 > 0 and n2 > 0 and n1 + n2 > 4 and not n1 + n2 > 1.5 * n:
+        d = r * math.sqrt((n1 + n2 - 2) * (1 / n1 + 1 / n2)) / math.sqrt(1 - r * r)
+        g, vi, _metric, how = _d_to_g(d, n1, n2, how)
+        return g, vi, how
+    if not n > 4:
+        return None
+    d = 2 * r / math.sqrt(1 - r * r)
+    vd = 4 / ((n - 1) * (1 - r * r))
+    J = 1 - 3 / (4 * (n - 2) - 1)
+    return d * J, vd * J * J, how
+
+
+def r_to_g(dv):
+    """:func:`effect_r_to_g` of the coded ``r_val``."""
+    return effect_r_to_g(num(dv.get("r_val")), dv)
+
+
+_FISHER_NOTE = __import__("re").compile(
+    r"fisher|atanh|0\.5\s*\*\s*ln\(\(1\s*\+\s*r", __import__("re").I)
+
+
+def coded_yi_is_fisher_z(dv):
+    """True when the coded ``yi`` is a Fisher z of the row's own r, t or F.
+
+    Some codings stored ``atanh(r)`` in ``yi`` (about half of g).  Both signs of
+    evidence are required: the conversion note names Fisher's z AND ``|yi|``
+    equals ``atanh`` of the correlation the row's statistic implies.
+    """
+    yi = num(dv.get("yi"))
+    if np.isnan(yi) or not _FISHER_NOTE.search(conversion_text(dv)):
+        return False
+    candidates = [num(dv.get("r_val"))]
+    t = num(dv.get("t_val"))
+    df = arm_n(dv, 1) + arm_n(dv, 2) - 2
+    for dfree in (df, num(dv.get("df_den"))):
+        if not np.isnan(t) and dfree > 0:
+            candidates.append(t / math.sqrt(t * t + dfree))
+    f, df_den = num(dv.get("F_val")), num(dv.get("df_den"))
+    if num(dv.get("df_num")) == 1 and f >= 0 and df_den > 0:
+        candidates.append(math.sqrt(f / (f + df_den)))
+    return any(abs(r) < 1 and abs(abs(math.atanh(r)) - abs(yi)) < 1e-3 for r in candidates)
+
+
+def coded_yi(dv):
+    """``(yi, vi, how)`` of the coded ``yi``/``vi`` if it can be pooled, else None.
+
+    A standardised value is taken as it is.  A Fisher z is turned back into its
+    correlation (keeping the coded sign) and converted with the shared r -> g
+    rule (``how = "z->g"``); without a coded sample size the n behind its
+    variance ``1/(n-3)`` is used.
+    """
+    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
+    if np.isnan(yi) or not vi > 0:
+        return None
+    if coded_yi_is_fisher_z(dv):
+        r = math.tanh(yi)
+        return (effect_r_to_g(r, dv, "z->g")
+                or effect_r_to_g(r, {"n_total": 1 / vi + 3}, "z->g"))
+    if source_is_standardised("yi/vi", dv.get("effect_size_type_reported"), conversion_text(dv)):
+        return yi, vi, "yi/vi"
+    return None
+
+
 def meta_effect(dv):
     """Return (yi, vi, metric, how) for one coded DV contrast."""
-    yi, vi = num(dv.get("yi")), num(dv.get("vi"))
     reported = str(dv.get("effect_size_type_reported") or "").lower()
-    if (not np.isnan(yi) and not np.isnan(vi) and vi > 0
-            and source_is_standardised("yi/vi", reported, conversion_text(dv))):
-        metric = "beta" if any(k in reported for k in
-                               ("beta", "log", "odds", "or", "coef", "b")) else "yi"
-        return yi, vi, metric, "yi/vi"
+    coded = coded_yi(dv)
+    if coded:
+        metric = "g"
+        if coded[2] == "yi/vi":
+            metric = "beta" if any(k in reported for k in
+                                   ("beta", "log", "odds", "or", "coef", "b")) else "yi"
+        return coded[0], coded[1], metric, coded[2]
     g = num(dv.get("g_val"))
     if not np.isnan(g):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if np.isnan(n1) or np.isnan(n2):
             nt = num(dv.get("n_total"))
             n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -1006,7 +1125,7 @@ def meta_effect(dv):
             return g, vi, "g", "g"
     d = num(dv.get("d_val"))
     if not np.isnan(d):
-        n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+        n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
         if np.isnan(n1) or np.isnan(n2):
             nt = num(dv.get("n_total"))
             n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
@@ -1036,33 +1155,13 @@ def meta_effect(dv):
             # instead of quietly pooling a fabricated variance.
             # Set ALLOW_BETA_N_VARIANCE=1 only to reproduce the pre-fix numbers.
             return b, 1.0 / max(nt - 3, 1), "beta", "beta/n"
-    t = num(dv.get("t_val"))
-    n1, n2 = num(dv.get("n1i")), num(dv.get("n2i"))
+    converted = t_to_g(dv) or r_to_g(dv)
+    if converted:
+        return converted[0], converted[1], "g", converted[2]
+    n1, n2 = arm_n(dv, 1), arm_n(dv, 2)
     if np.isnan(n1) or np.isnan(n2):
         nt = num(dv.get("n_total"))
         n1 = n2 = nt / 2 if not np.isnan(nt) else np.nan
-    # t and r are converted to the SAME scale as the means/SD route (Hedges' g),
-    # not to Fisher's z: z is about d/2, so pooling it beside g understated every
-    # t/r-derived effect by half (decision of 2026-11-08).  Variances follow
-    # Borenstein et al. (2009): d = t*sqrt(1/n1+1/n2), r -> d = 2r/sqrt(1-r^2).
-    if not np.isnan(t):
-        if not np.isnan(n1) and not np.isnan(n2) and n1 > 0 and n2 > 0 and n1 + n2 > 2:
-            return _d_to_g(t * math.sqrt(1 / n1 + 1 / n2), n1, n2, "t->g")
-        df = num(dv.get("df"))
-        if np.isnan(df):
-            df = num(dv.get("df1"))
-        if not np.isnan(df) and df > 1:
-            half = (df + 2) / 2          # equal arms are all the df allow us to assume
-            return _d_to_g(t * math.sqrt(2 / half), half, half, "t->g")
-    r = num(dv.get("r_val"))
-    n = num(dv.get("n_total"))
-    if not np.isnan(r) and not np.isnan(n) and abs(r) < 1 and n > 4:
-        r = _clamp_r(r)
-        d = 2 * r / math.sqrt(1 - r * r)
-        vr = (1 - r * r) ** 2 / (n - 1)
-        vd = 4 * vr / (1 - r * r) ** 3
-        J = 1 - 3 / (4 * (n - 2) - 1)
-        return d * J, vd * J * J, "g", "r->g"
     m1, m2 = first_num(dv, "m1i_post", "m1i"), first_num(dv, "m2i_post", "m2i")
     s1, s2 = first_num(dv, "sd1i_post", "sd1i"), first_num(dv, "sd2i_post", "sd2i")
     if not any(np.isnan(v) for v in (m1, m2, s1, s2, n1, n2)) and s1 > 0 and s2 > 0 and n1 + n2 > 2:
@@ -1093,12 +1192,13 @@ def hedges_g(m1, s1, n1, m2, s2, n2):
 
 def meta_did(dv, r=0.5):
     """DiD from a coded DV: (post_IG - pre_IG) - (post_CG - pre_CG)."""
-    def arm(pref_m, pref_s, pref_n, postf_m, postf_s, postf_n):
-        return (num(dv.get(pref_m)), num(dv.get(pref_s)), num(dv.get(pref_n)),
-                num(dv.get(postf_m)), num(dv.get(postf_s)), num(dv.get(postf_n)))
+    def arm(i):
+        return (num(dv.get(f"m{i}i_pre")), num(dv.get(f"sd{i}i_pre")),
+                num(dv.get(f"n{i}i_pre")), first_num(dv, f"m{i}i_post", f"m{i}i"),
+                first_num(dv, f"sd{i}i_post", f"sd{i}i"),
+                first_num(dv, f"n{i}i_post", f"n{i}i"))
 
-    a1 = arm("m1i_pre", "sd1i_pre", "n1i_pre", "m1i_post", "sd1i_post", "n1i_post")
-    a2 = arm("m2i_pre", "sd2i_pre", "n2i_pre", "m2i_post", "sd2i_post", "n2i_post")
+    a1, a2 = arm(1), arm(2)
     src = "coded m/sd pre-post"
     if any(np.isnan(v) for v in a1 + a2):
         cells = dv.get("cell_descriptives") or []
@@ -1108,7 +1208,7 @@ def meta_did(dv, r=0.5):
                 continue
             g = str(c.get("group") or "").strip()
             tp = str(c.get("timepoint") or "").strip().lower()
-            mm, ss, nn = num(c.get("mean", c.get("m"))), num(c.get("sd")), num(c.get("n"))
+            mm, ss, nn = first_num(c, "mean", "m"), num(c.get("sd")), num(c.get("n"))
             if g and tp and not np.isnan(mm):
                 rec.setdefault(g, {})[tp] = (mm, ss, nn)
         g1, g2 = str(dv.get("group1_label") or "").strip(), str(dv.get("group2_label") or "").strip()
@@ -1146,14 +1246,14 @@ def meta_did(dv, r=0.5):
     if any(v <= 0 for v in (s1pre, s1post, s2pre, s2post)):
         return None
     if np.isnan(n1) or np.isnan(n2):
-        # Arm sizes: the pre-measurement n, else the post n of the SAME arm, else
+        # Arm sizes: the pre-measurement n, else the post/plain n of the SAME arm, else
         # half of the total.  (This used `num(a) or num(b)`, which never falls
         # through because NaN is truthy, and halved an arm size as if it were a
         # total; 21 DiD rows were silently dropped.)
         if np.isnan(n1):
-            n1 = num(dv.get("n1i_post"))
+            n1 = first_num(dv, "n1i_post", "n1i")
         if np.isnan(n2):
-            n2 = num(dv.get("n2i_post"))
+            n2 = first_num(dv, "n2i_post", "n2i")
         nt = num(dv.get("n_total"))
         if np.isnan(n1) and np.isnan(n2) and not np.isnan(nt):
             n1 = n2 = nt / 2

@@ -83,6 +83,7 @@ sys.path.insert(0, SCRIPTS)
 import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
+import contract as CT  # noqa: E402  (canonical timepoint terms)
 import analysis_log as AL  # noqa: E402  (durable drop log, Results/analysis_log.jsonl)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 
@@ -294,7 +295,7 @@ def time_bucket(tp):
     t = "" if tp is None else str(tp).strip().lower()
     if t in ("", "nan", "none", "nat"):
         return "post"                       # single-timepoint study -> primary = posttest
-    if "follow" in t or t.startswith("fu") or "wave" in t or "month" in t or "week" in t:
+    if CT.says_followup(t) or "wave" in t or "month" in t or "week" in t:
         return "followup"
     b = SC.classify_timepoint(tp)
     if b == "post_assumed":
