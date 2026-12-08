@@ -67,3 +67,41 @@ def test_r_of_a_within_design_does_not_count_people_twice():
 def test_converted_effects_pass_the_standardisation_guard(source):
     for reported_type in ("beta", "none", "other"):
         assert SC.source_is_standardised(source, reported_type)
+
+
+# ------------------------------------------------- a coded yi that is a Fisher z
+Z = {"yi": math.atanh(0.226306), "vi": 1 / 77, "r_val": 0.226306, "n1i": 33, "n2i": 47,
+     "n_total": 80, "conversion_method": "yi = Fisher z = atanh(phi), vi = 1/(N-3)."}
+
+
+def test_a_stored_fisher_z_is_converted_to_g():
+    g, v, how = both(Z)
+    assert how == "z->g"
+    assert (g, v) == pytest.approx(SC.r_to_g(Z)[:2])
+    assert g == pytest.approx(0.466 * (1 - 3 / 311), abs=2e-3)       # about twice z
+
+
+def test_the_coded_sign_wins_and_a_missing_n_comes_from_the_variance():
+    flipped = both({**Z, "yi": -Z["yi"]})
+    assert flipped[0] == pytest.approx(-both(Z)[0])
+    bare = {"yi": math.atanh(0.3), "vi": 1 / 97, "r_val": 0.3,
+            "conversion_method": "converted via Fisher z"}
+    assert both(bare)[:2] == pytest.approx(SC.r_to_g({"r_val": 0.3, "n_total": 100})[:2])
+
+
+def test_a_stored_fisher_z_from_a_t():
+    t, df = 4.606, 17140
+    dv = {"yi": math.atanh(t / math.sqrt(t * t + df)), "vi": 1 / 17139, "t_val": t,
+          "n1i": 8571, "n2i": 8571, "effect_size_type_reported": "meta-analytic b with z",
+          "conversion_method": "converts to Fisher z, vi=1/(n1+n2-3)"}
+    g, _, how = both(dv)
+    assert how == "z->g" and g == pytest.approx(t * math.sqrt(2 / 8571), rel=1e-4)
+
+
+@pytest.mark.parametrize("change", [
+    {"conversion_method": "Reported simple-slope b and Cohen's d"},   # no Fisher note
+    {"yi": 0.5},                                                      # not atanh(r)
+])
+def test_other_coded_effects_stay_as_they_are(change):
+    dv = {**Z, **change}
+    assert both(dv) == (dv["yi"], dv["vi"], "yi/vi")
