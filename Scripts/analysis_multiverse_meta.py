@@ -1178,8 +1178,8 @@ def pool(yi, vi, study, scope_label, cluster=None):
     cr = cluster_robust(yi, vi, study, r["_tau2"], r["est"])
     out.update({"cr_se": cr, "cr_lo": r["est"] - 1.96 * cr if not np.isnan(cr) else np.nan,
                 "cr_hi": r["est"] + 1.96 * cr if not np.isnan(cr) else np.nan})
-    # Dependence-aware pool (DEPENDENT_EFFECTS / Option C): 3-level model and RVE
-    # clustered by cluster_id, with the rho = 0.5 / 0.8 sensitivity.  The plain DL
+    # Dependence-aware pool (DEPENDENT_EFFECTS / Option C): 3-level model (contrasts
+    # in cluster_id in studies) and RVE clustered by study, rho = 0.5 / 0.8.  The plain DL
     # estimate above is kept as the comparison column.
     if cluster is not None:
         dep = SC.pool_dependence(np.asarray(yi, float), np.asarray(vi, float),
@@ -2160,13 +2160,12 @@ def write_note(results, moderator, egger_df, pp_df, tf_df, cov_df, tidy, skipped
                  "within experiments within studies, REML, with `tau2_study`, `tau2_cluster` "
                  "(experiments of one study) and `tau2_effect` (contrasts of one experiment)), "
                  "and **robust variance estimation** (`rve_*`, correlated-effects weights, CR2 with "
-                 "Satterthwaite df) clustered by "
-                 "`cluster_id` (study x experiment x shared control arm x DV family), at rho = 0.5 "
-                 "and rho = 0.8 (`rve_rho80_*`); rho enters only the between-cluster tau2. "
-                 "`max_weight_share_dl` / `max_weight_share_rve` report the inverse-variance weight "
-                 "share of the largest contributing experiment/cluster per spec x domain, so a "
-                 "single large experiment (e.g. Biddlestone et al. 2026) can be shown not to "
-                 "dominate.\n")
+                 "Satterthwaite df) clustered by **study**, at rho = 0.5 and rho = 0.8 "
+                 "(`rve_rho80_*`); rho enters only the between-study tau2. The multilevel model's "
+                 "experiment level is `cluster_id` (study x experiment x shared control arm). "
+                 "`max_weight_share_dl` is the weight share of the largest experiment cluster and "
+                 "`max_weight_share_rve` that of the largest study, per spec x domain, so a single "
+                 "large source (e.g. Biddlestone et al. 2026) can be shown not to dominate.\n")
     lines.append("- **Family rule (primary composite / secondary components)**: the meta layer and "
                  "the SDT re-analysis are separate products and are never mixed. In the meta layer "
                  "the primary pool is the **composite**: when a cell codes both `separate_true` and "

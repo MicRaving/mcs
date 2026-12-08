@@ -828,7 +828,13 @@ def max_weight_share(yi, vi, cluster, tau2=0.0):
 
 
 def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
-    """All dependence-aware pooled estimates for one pool, with the DL comparison."""
+    """All dependence-aware pooled estimates for one pool, with the DL comparison.
+
+    The multilevel model nests contrasts in experiments (``cluster``) in studies.
+    RVE clusters by ``study`` (owner decision): experiments of one paper are not
+    treated as independent, so ``rve_n_clusters`` counts studies and
+    ``max_weight_share_rve`` is the largest study's share.
+    """
     y = np.asarray(yi, float)
     v = np.asarray(vi, float)
     g = np.asarray([str(c) for c in cluster])
@@ -850,7 +856,7 @@ def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
     }
     for rho in rho_values:
         tag = "rve" if float(rho) == 0.5 else f"rve_rho{int(round(float(rho) * 100))}"
-        r = rve_intercept(y, v, g, rho=rho)
+        r = rve_intercept(y, v, s, rho=rho)
         out.update({
             f"{tag}_est": r["est"], f"{tag}_se": r["se"],
             f"{tag}_lo": r["lo"], f"{tag}_hi": r["hi"],

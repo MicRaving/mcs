@@ -118,9 +118,9 @@ def block(specs, layer, spec, exclusions):
         "clus_est": clus["est"], "clus_se": clus["se"], "clus_lo": clus["lo"],
         "clus_hi": clus["hi"], "n_clusters": clus["n_clusters"],
     })
-    # Dependence-aware pool (DEPENDENT_EFFECTS / Option C): 3-level model + RVE
-    # clustered by cluster_id, rho = 0.5 / 0.8, with the largest-cluster weight
-    # share.  The DL estimate above stays as the comparison column.
+    # Dependence-aware pool (DEPENDENT_EFFECTS / Option C): 3-level model (contrasts
+    # in cluster_id in studies) + RVE clustered by study, rho = 0.5 / 0.8, with the
+    # largest weight share.  The DL estimate above stays as the comparison column.
     cluster = (d["cluster_id"].astype(str).to_numpy()
                if "cluster_id" in d.columns else study)
     dep = SC.pool_dependence(yi, vi, cluster, study)

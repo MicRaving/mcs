@@ -521,12 +521,12 @@
       ? "Δd′ is the intervention-minus-control difference in discrimination (probit units), from studies with true and false items. It is not comparable with the meta-analysis g."
       : "g is Hedges’ g (SD units) of the coded intervention-versus-control contrasts; higher is more desirable.";
     const explain =
-      `<p><b>Multilevel</b> (headline): variance within experiments and between studies is estimated ` +
-      `separately; each contrast is then weighted on its own, so the interval does not allow for ` +
-      `dependence between contrasts.</p>` +
+      `<p><b>Multilevel</b> (headline): contrasts in experiments in studies. The variance at each level is ` +
+      `estimated (REML), and the weights and interval allow for contrasts of one study belonging together.</p>` +
       `<p><b>DL</b>: single-level random effects, every contrast treated as independent.</p>` +
-      `<p><b>RVE</b>: weights use sampling variance only (correlation .5 assumed within a cluster), with ` +
-      `robust standard errors, so a few very precise studies can dominate it.</p>` +
+      `<p><b>RVE</b> (robust variance estimation): clustered by study. Each study is weighted by its mean ` +
+      `sampling variance plus the between-study variance (correlation .5 assumed within a study), with ` +
+      `small-sample corrected (CR2) standard errors.</p>` +
       `<p>${units}</p>` +
       `<p>“Studies” are the sources with at least one poolable contrast in this selection, fewer than the studies included in the review or coded.</p>`;
     const items = [];

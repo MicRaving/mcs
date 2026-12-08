@@ -593,8 +593,8 @@ def contrast_cluster_id(study_key, experiment_id, dv, family=None, control_arm=N
     """Cluster identity of one meta-layer contrast: study x experiment x shared control arm.
 
     Effects sharing all three are non-independent (same sample, same control arm,
-    possibly different outcome families) and are clustered together by the RVE /
-    3-level models.  Multi-arm studies that contrast several intervention arms
+    possibly different outcome families) and form one experiment-level cluster of the
+    3-level model (RVE clusters by study).  Multi-arm studies that contrast several intervention arms
     against one shared control therefore land in the *same* cluster (Option C)
     instead of being counted as independent.  ``dv_family`` is tracked as its own
     column and does NOT enter the cluster key: since the non-redundancy guard has
