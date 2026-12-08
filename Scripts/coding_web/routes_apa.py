@@ -1165,60 +1165,60 @@ def _timing_text(spec):
 
 
 _REFERENCES = {
-    "assink": "Assink, M., & Wibbelink, C. J. M. (2016). Fitting three-level meta-analytic "
-              "models in R: A step-by-step tutorial. The Quantitative Methods for Psychology, "
-              "12(3), 154–174. https://doi.org/10.20982/tqmp.12.3.p154",
-    "cheung": "Cheung, M. W.-L. (2014). Modeling dependent effect sizes with three-level "
-              "meta-analyses: A structural equation modeling approach. Psychological Methods, "
-              "19(2), 211–229. https://doi.org/10.1037/a0032968",
-    "dl": "DerSimonian, R., & Laird, N. (1986). Meta-analysis in clinical trials. Controlled "
-          "Clinical Trials, 7(3), 177–188. https://doi.org/10.1016/0197-2456(86)90046-2",
-    "duval": "Duval, S., & Tweedie, R. (2000). Trim and fill: A simple funnel-plot-based method "
-             "of testing and adjusting for publication bias in meta-analysis. Biometrics, 56(2), "
-             "455–463. https://doi.org/10.1111/j.0006-341X.2000.00455.x",
-    "egger": "Egger, M., Davey Smith, G., Schneider, M., & Minder, C. (1997). Bias in "
-             "meta-analysis detected by a simple, graphical test. BMJ, 315(7109), 629–634. "
-             "https://doi.org/10.1136/bmj.315.7109.629",
-    "gwet": "Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the "
-            "presence of high agreement. British Journal of Mathematical and Statistical "
-            "Psychology, 61(1), 29–48. https://doi.org/10.1348/000711006X126600",
-    "hautus": "Hautus, M. J. (1995). Corrections for extreme proportions and their biasing "
-              "effects on estimated values of d′. Behavior Research Methods, Instruments, & "
-              "Computers, 27(1), 46–51. https://doi.org/10.3758/BF03203619",
-    "hedges": "Hedges, L. V. (1981). Distribution theory for Glass's estimator of effect size "
-              "and related estimators. Journal of Educational Statistics, 6(2), 107–128. "
-              "https://doi.org/10.3102/10769986006002107",
-    "rve": "Hedges, L. V., Tipton, E., & Johnson, M. C. (2010). Robust variance estimation in "
-           "meta-regression with dependent effect size estimates. Research Synthesis Methods, "
-           "1(1), 39–65. https://doi.org/10.1002/jrsm.5",
-    "higgins": "Higgins, J. P. T., & Thompson, S. G. (2002). Quantifying heterogeneity in a "
-               "meta-analysis. Statistics in Medicine, 21(11), 1539–1558. "
-               "https://doi.org/10.1002/sim.1186",
-    "konst": "Konstantopoulos, S. (2011). Fixed effects and variance components estimation in "
-             "three-level meta-analysis. Research Synthesis Methods, 2(1), 61–76. "
-             "https://doi.org/10.1002/jrsm.35",
-    "morris": "Morris, S. B. (2008). Estimating effect sizes from pretest-posttest-control group "
-              "designs. Organizational Research Methods, 11(2), 364–386. "
-              "https://doi.org/10.1177/1094428106291059",
-    "prisma": "Page, M. J., McKenzie, J. E., Bossuyt, P. M., Boutron, I., Hoffmann, T. C., "
-              "Mulrow, C. D., Shamseer, L., Tetzlaff, J. M., Akl, E. A., Brennan, S. E., Chou, R., "
-              "Glanville, J., Grimshaw, J. M., Hróbjartsson, A., Lalu, M. M., Li, T., Loder, "
-              "E. W., Mayo-Wilson, E., McDonald, S., . . . Moher, D. (2021). The PRISMA 2020 "
-              "statement: An updated guideline for reporting systematic reviews. BMJ, 372, "
-              "Article n71. https://doi.org/10.1136/bmj.n71",
-    "pcurve": "Simonsohn, U., Nelson, L. D., & Simmons, J. P. (2014). P-curve: A key to the "
-              "file-drawer. Journal of Experimental Psychology: General, 143(2), 534–547. "
-              "https://doi.org/10.1037/a0033242",
-    "stanley": "Stanley, T. D., & Doucouliagos, H. (2014). Meta-regression approximations to "
-               "reduce publication selection bias. Research Synthesis Methods, 5(1), 60–78. "
-               "https://doi.org/10.1002/jrsm.1095",
-    "tipton": "Tipton, E. (2015). Small sample adjustments for robust variance estimation with "
-              "meta-regression. Psychological Methods, 20(3), 375–393. "
-              "https://doi.org/10.1037/met0000011",
-    "wagen": "Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian "
-             "hypothesis testing for psychologists: A tutorial on the Savage-Dickey method. "
-             "Cognitive Psychology, 60(3), 158–189. "
-             "https://doi.org/10.1016/j.cogpsych.2009.12.001",
+    "assink": ("Assink, M., & Wibbelink, C. J. M. (2016). Fitting three-level meta-analytic models "
+        "in R: A step-by-step tutorial. *The Quantitative Methods for Psychology, 12*(3), "
+        "154–174. https://doi.org/10.20982/tqmp.12.3.p154"),
+    "cheung": ("Cheung, M. W.-L. (2014). Modeling dependent effect sizes with three-level "
+        "meta-analyses: A structural equation modeling approach. *Psychological Methods, "
+        "19*(2), 211–229. https://doi.org/10.1037/a0032968"),
+    "dl": ("DerSimonian, R., & Laird, N. (1986). Meta-analysis in clinical trials. *Controlled "
+        "Clinical Trials, 7*(3), 177–188. https://doi.org/10.1016/0197-2456(86)90046-2"),
+    "duval": ("Duval, S., & Tweedie, R. (2000). Trim and fill: A simple funnel-plot-based method of "
+        "testing and adjusting for publication bias in meta-analysis. *Biometrics, 56*(2), "
+        "455–463. https://doi.org/10.1111/j.0006-341X.2000.00455.x"),
+    "egger": ("Egger, M., Davey Smith, G., Schneider, M., & Minder, C. (1997). Bias in "
+        "meta-analysis detected by a simple, graphical test. *BMJ, 315*(7109), 629–634. "
+        "https://doi.org/10.1136/bmj.315.7109.629"),
+    "gwet": ("Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the "
+        "presence of high agreement. *British Journal of Mathematical and Statistical "
+        "Psychology, 61*(1), 29–48. https://doi.org/10.1348/000711006X126600"),
+    "hautus": ("Hautus, M. J. (1995). Corrections for extreme proportions and their biasing effects "
+        "on estimated values of d′. *Behavior Research Methods, Instruments, & Computers, "
+        "27*(1), 46–51. https://doi.org/10.3758/BF03203619"),
+    "hedges": ("Hedges, L. V. (1981). Distribution theory for Glass's estimator of effect size and "
+        "related estimators. *Journal of Educational Statistics, 6*(2), 107–128. "
+        "https://doi.org/10.3102/10769986006002107"),
+    "rve": ("Hedges, L. V., Tipton, E., & Johnson, M. C. (2010). Robust variance estimation in "
+        "meta-regression with dependent effect size estimates. *Research Synthesis Methods, "
+        "1*(1), 39–65. https://doi.org/10.1002/jrsm.5"),
+    "higgins": ("Higgins, J. P. T., & Thompson, S. G. (2002). Quantifying heterogeneity in a "
+        "meta-analysis. *Statistics in Medicine, 21*(11), 1539–1558. "
+        "https://doi.org/10.1002/sim.1186"),
+    "konst": ("Konstantopoulos, S. (2011). Fixed effects and variance components estimation in "
+        "three-level meta-analysis. *Research Synthesis Methods, 2*(1), 61–76. "
+        "https://doi.org/10.1002/jrsm.35"),
+    "morris": ("Morris, S. B. (2008). Estimating effect sizes from pretest-posttest-control group "
+        "designs. *Organizational Research Methods, 11*(2), 364–386. "
+        "https://doi.org/10.1177/1094428106291059"),
+    "prisma": ("Page, M. J., McKenzie, J. E., Bossuyt, P. M., Boutron, I., Hoffmann, T. C., Mulrow, "
+        "C. D., Shamseer, L., Tetzlaff, J. M., Akl, E. A., Brennan, S. E., Chou, R., "
+        "Glanville, J., Grimshaw, J. M., Hróbjartsson, A., Lalu, M. M., Li, T., Loder, E. W., "
+        "Mayo-Wilson, E., McDonald, S., . . . Moher, D. (2021). The PRISMA 2020 statement: An "
+        "updated guideline for reporting systematic reviews. *BMJ, 372*, Article n71. "
+        "https://doi.org/10.1136/bmj.n71"),
+    "pcurve": ("Simonsohn, U., Nelson, L. D., & Simmons, J. P. (2014). P-curve: A key to the "
+        "file-drawer. *Journal of Experimental Psychology: General, 143*(2), 534–547. "
+        "https://doi.org/10.1037/a0033242"),
+    "stanley": ("Stanley, T. D., & Doucouliagos, H. (2014). Meta-regression approximations to reduce "
+        "publication selection bias. *Research Synthesis Methods, 5*(1), 60–78. "
+        "https://doi.org/10.1002/jrsm.1095"),
+    "tipton": ("Tipton, E. (2015). Small sample adjustments for robust variance estimation with "
+        "meta-regression. *Psychological Methods, 20*(3), 375–393. "
+        "https://doi.org/10.1037/met0000011"),
+    "wagen": ("Wagenmakers, E.-J., Lodewyckx, T., Kuriyal, H., & Grasman, R. (2010). Bayesian "
+        "hypothesis testing for psychologists: A tutorial on the Savage-Dickey method. "
+        "*Cognitive Psychology, 60*(3), 158–189. "
+        "https://doi.org/10.1016/j.cogpsych.2009.12.001"),
 }
 
 

@@ -10,6 +10,7 @@ import csv
 import pytest
 
 import analysis_lib as AL
+import apa_export as APA
 import routes_apa as RA
 import stat_core as SC
 from studio_state import S, configure, refresh_keys
@@ -250,3 +251,34 @@ def test_the_chosen_priors_reach_the_bayesian_estimate(project):
     note = _table(tight, "Bayesian Random")["note"]
     assert "N(0, 1\u00b2)" in note, note
     assert len(est) == 2
+
+def test_statistical_symbols_are_italic_and_greek_letters_are_not():
+    text = "k = 11, p < .001, t(9) = 3.00, Q(10) = 4.00, I\u00b2 = 5%, \u03c4\u00b2 = -0.01, d\u2032"
+    pieces = APA.runs(text)
+    assert [s for s, italic in pieces if italic] == ["k", "p", "t", "Q", "I", "d"]
+    assert "".join(s for s, _ in pieces) == text.replace("-0.01", "\u22120.01")
+    assert APA.runs("p", header=True) == [("p", True)]
+    assert [s for s, italic in APA.runs("COVID-19 accuracy prompt, 2000-2027") if italic] == []
+
+
+def test_both_writers_number_note_and_cite_every_table(project, tmp_path):
+    import docx
+
+    ctx = _context()
+    md = APA.build_markdown(ctx)
+    path = tmp_path / "report.docx"
+    assert APA.build_docx(ctx, str(path))
+    assert APA.build_markdown(ctx) == md          # writing the docx changes nothing
+    document = docx.Document(str(path))
+    text = "\n".join(p.text for p in document.paragraphs)
+    n = len(document.tables)
+    for i in range(1, n + 1):
+        assert f"Table {i}" in md and f"Table {i}" in text
+    assert "See Table" in text
+    assert "*Note.* The multilevel model is the primary estimate." in md
+    assert "## Method" in md and "## References" in md
+    assert str(project) not in md
+    body = [p for p in document.paragraphs if p.text.startswith("Of the total variance")]
+    assert body == [] or body[0].alignment != 3     # never justified
+    normal = document.styles["Normal"].paragraph_format
+    assert normal.line_spacing == 2.0 and normal.alignment == 0
