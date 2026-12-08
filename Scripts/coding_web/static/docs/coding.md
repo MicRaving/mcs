@@ -132,8 +132,11 @@ for you and opens the next one.
 ## Coder mode and blind mode
 
 * **Coder mode** (the keyboard button) keeps your hands on the keyboard: `Tab` and
-  `Shift+Tab` step through variables, `1`–`9` pick a level of a closed field,
-  and the form scrolls to whatever has focus. Use it once you know the form.
+  `Shift+Tab` step through variables and typing an option's number picks it. With
+  ten or more options, type both digits quickly ("1" then "2" is option 12; a
+  single "1" counts after 0.6 s, or at once when you press `Tab`). In a
+  multi-line box `Enter` adds a line and `Ctrl+Enter` moves on. The form scrolls
+  to whatever has focus. Use it once you know the form.
 * **Blind mode** hides the reference coding and every other coder's answers.
   Use it when your coding must not be influenced by what someone else wrote —
   in particular when you are the second coder and agreement is being measured.

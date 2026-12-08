@@ -81,6 +81,16 @@
       "in papers with at least 5 matched outcomes and 60% coverage. Unmatched rows are left out, never guessed.",
   };
 
+  /* The abstract stage compares records, and its decisions go into no coding file. */
+  const INFO_ABSTRACT = {
+    about: INFO.about.replace("the same paper", "the same record"),
+    coders: INFO.coders.replace("how many papers", "how many records"),
+    resolve: "Click the value that is right, or choose another one and press Settle. The decision is recorded as " +
+      "the screening consensus; the coders' own decisions stay as they are. Undo is offered right afterwards and " +
+      "stays available on the settled card. In Fast resolve, keys 1\u20139 pick a value, Enter settles a value " +
+      "chosen from the list and Tab moves on.",
+  };
+
   let pop = null;
   function closeInfo() { if (pop) { pop.remove(); pop = null; } }
   function showInfo(btn) {
@@ -90,7 +100,8 @@
     pop = document.createElement("div");
     pop.className = "ag-pop";
     pop.dataset.for = btn.dataset.info;
-    pop.textContent = btn.dataset.text || INFO[btn.dataset.info] || "";
+    const id = btn.dataset.info;
+    pop.textContent = btn.dataset.text || (S.scope === "abstract" && INFO_ABSTRACT[id]) || INFO[id] || "";
     if (btn.dataset.info === "coders" && S.defaultOff.length) {
       pop.textContent += " Off by default here: " +
         S.defaultOff.map((d) => d.rater + (d.why ? ` (${d.why})` : "")).join(", ") + ".";

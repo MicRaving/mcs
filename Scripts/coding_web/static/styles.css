@@ -461,6 +461,9 @@ body.rationale-collapsed .gutter-h { display: none; }
   color: var(--faint);
 }
 .mini-box-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+/* many interventions: their strip scrolls instead of running under the controls */
+.ts-left .mini-box:last-child { flex: 0 1 auto; min-width: 0; }
+#interventions-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .cb-num {
   position: relative;
   min-width: 22px; height: 22px; padding: 0 6px;
@@ -604,13 +607,15 @@ body.view-analysis #coder-mode { display: none !important; }
 
 .toolstrip {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(210px, 1fr) auto minmax(0, max-content);
   align-items: center; gap: 8px;
   padding: 0 10px; border-bottom: 1px solid var(--line);
   background: var(--panel-2); flex: none; min-width: 0;
 }
 .ts-left { display: flex; align-items: center; min-width: 0; }
-.ts-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; min-width: 0; }
+.ts-right { display: flex; align-items: center; gap: 8px; justify-content: flex-end; min-width: 0; flex-wrap: wrap; row-gap: 4px; }
+/* a narrow pane wraps the controls onto a second line instead of stacking them */
+.pane .toolstrip { height: auto; min-height: var(--bar-h); padding-block: 2px; }
 .ts-mid { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .ts-mid .var-search { width: min(320px, 36vw); }
 .toolstrip .lab { flex: none; font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
@@ -851,7 +856,6 @@ body.view-analysis #coder-mode { display: none !important; }
 .res-nums { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
 .res-reports { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 8px 8px; }
 .res-reports-lab { font-size: 12.5px; font-weight: 700; }
-.res-reports .seg button.active { background: var(--accent-soft); color: var(--accent-ink); }
 .res-more-family { width: auto; min-width: 0; max-width: 220px; }
 .res-more-family.active { border-color: var(--accent); color: var(--accent-ink); }
 .res-nums .cells { margin: 0 0 8px; table-layout: fixed; }
@@ -1260,7 +1264,8 @@ body:not(.view-home):not(.view-summary):not(.view-screening):not(.view-agreement
 /* ------------------------------------------------ compact coding controls */
 /* the paper search collapses to an icon and expands ready-to-type */
 .var-search { display: flex; align-items: center; gap: 6px; }
-.var-search-field { width: 210px; }
+.var-search-field { width: 210px; min-width: 90px; flex: 0 1 210px; }
+.ts-right .var-search { min-width: 0; }
 .var-search-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-ink); }
 /* the full-text-excluded filter is an icon to the left of the paper filters */
 .ft-chip.icon-only { padding: 4px 7px; }

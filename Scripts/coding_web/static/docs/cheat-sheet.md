@@ -70,7 +70,8 @@ analysis need the codings to be finished first.
 | `Ctrl+Enter` or `Insert` | next paper |
 | `Ctrl+B` | blind mode on / off |
 | `Tab` / `Shift+Tab` | in coder mode, next / previous variable |
-| `1`–`9` | in coder mode, pick that level of a closed field |
+| `1`–`9`, then a second digit | in coder mode, pick that option of a closed field; for 10 and up type both digits within 0.6 s |
+| `Ctrl+Enter` in a multi-line box | in coder mode, next variable (`Enter` adds a line) |
 | `Y` / `N` / `U` | in screening: yes / no / unsure, then next criterion |
 | `Tab` in screening | accept the pre-filled answer and go to the next criterion |
 

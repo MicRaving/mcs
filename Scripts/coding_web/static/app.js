@@ -1373,6 +1373,7 @@
     const row = e.target.closest("#form .field");
     if (!row) return false;
     e.preventDefault();
+    flushCoderDigits();
     state.coderEl = row;
     state.coderField = row.dataset.field;
     coderAdvance();
@@ -2669,12 +2670,21 @@
       form.appendChild(sec);
     }
 
+    [groupsSection(rec, q), outcomesSection(rec, q)].forEach((sec) => { if (sec) form.appendChild(sec); });
+
+    const dvSec = dvSection(rec, q);
+    if (dvSec) form.appendChild(dvSec);
+    const checkSec = checkSection(rec, q);
+    if (checkSec) form.appendChild(checkSec);
+
+    // values the coding carries that the scheme has no field for
     const extras = Object.keys(view.obj).filter(
       (k) => k !== "DV_Metrics" && k !== "Interventions" && !fieldIndex.has(k) && !commonNames.has(k)
         && fieldMatches(guessDef(k, view.obj[k]), q)
     );
     if (extras.length) {
-      const { sec, body } = makeSection("extra-fields", "Additional fields (not in schema)");
+      const { sec, body } = makeSection("stored", "Other stored values");
+      sec.open = sectionStates().stored === true;      // closed until asked for
       forceSection(sec, q);
       setProgress(sec, () => ({ done: 0, total: 0, missing: false, text: String(extras.length) }));
       extras.forEach((k) => {
@@ -2683,13 +2693,6 @@
       });
       form.appendChild(sec);
     }
-
-    [groupsSection(rec, q), outcomesSection(rec, q)].forEach((sec) => { if (sec) form.appendChild(sec); });
-
-    const dvSec = dvSection(rec, q);
-    if (dvSec) form.appendChild(dvSec);
-    const checkSec = checkSection(rec, q);
-    if (checkSec) form.appendChild(checkSec);
 
     if (q && !form.querySelector(".field, #ft-block, .grp-table, .out-table, .res-table")) {
       const empty = el("div", "empty");
@@ -3129,18 +3132,6 @@
       });
       made.tools.appendChild(toggle);
     }
-    const add = el("button", "btn ghost res-add");
-    add.type = "button";
-    add.appendChild(icon("i-plus", 13));
-    add.appendChild(el("span", null, "Add result"));
-    add.title = "Add a result; outcome, groups and time are copied from the open row";
-    add.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      addResult(rec);
-    });
-    made.tools.appendChild(add);
-
     const body = made.body;
     const shown = (!q && state.missingsOnly)
       ? rows.filter((r) => dvStatus(r.dv).cls !== "ok" || rowMissing(r.dv).length)
@@ -3164,6 +3155,7 @@
       empty.appendChild(el("b", null, title));
       empty.appendChild(el("p", null, text));
       body.appendChild(empty);
+      if (!q) body.appendChild(addResultButton(rec));
       return section;
     }
 
@@ -3200,6 +3192,7 @@
     });
     table.appendChild(tbody);
     body.appendChild(table);
+    if (!q) body.appendChild(addResultButton(rec));
     return section;
   }
 
@@ -3353,6 +3346,18 @@
       const next = rows[rows.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
       if (next) { e.preventDefault(); next.focus(); }
     }
+  }
+
+  function addResultButton(rec) {
+    const wrap = el("div", "derived-add");
+    const add = el("button", "btn ghost res-add");
+    add.type = "button";
+    add.appendChild(icon("i-plus", 13));
+    add.appendChild(el("span", null, "Add result"));
+    add.title = "Add a result; outcome, groups and time are copied from the open row";
+    add.addEventListener("click", () => addResult(rec));
+    wrap.appendChild(add);
+    return wrap;
   }
 
   function addResult(rec) {
@@ -3721,10 +3726,11 @@
     };
     const row = el("div", "res-reports");
     row.appendChild(el("span", "res-reports-lab", "Paper reports"));
-    const seg = el("div", "seg");
+    const seg = el("div", "choice-row");
     seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Paper reports");
     FAMILY_BUTTONS.forEach(([k, label]) => {
-      const b = el("button", k === fam ? "active" : null, label);
+      const b = el("button", "choice-btn", label);
       b.type = "button";
       b.setAttribute("aria-pressed", k === fam ? "true" : "false");
       b.addEventListener("click", () => choose(k));
@@ -4155,11 +4161,13 @@
 
   function valueText(def, v) {
     if (isEmptyVal(v)) return "—";
-    const opt = (def && def.options || []).find((o) => String(o.value) === String(v));
-    if (opt) return opt.label;
-    const labels = (def && def.vocab_labels) || {};
-    if (Array.isArray(v)) return v.map((x) => labels[x] || x).join(", ");
-    return String(v);
+    const choices = def ? choicesOf(def) : [];
+    const one = (x) => {
+      if (!choices.length) return String(x);
+      const hit = choices.find((c) => String(c.value) === String(x));
+      return hit ? hit.label : `${x} (not in list)`;
+    };
+    return Array.isArray(v) ? v.map(one).join(", ") : one(v);
   }
 
   /* The outcome's value of a field, as its summary line shows it. */
@@ -4914,7 +4922,7 @@
     } else if (t.kind === "field" && t.name) {
       rec.source_spans = rec.source_spans || {};
       rec.source_spans[t.name] = { page: span.page, rects: span.rects, text: span.text };
-      label = t.name;
+      label = (fieldIndex.get(t.name) || {}).label || t.name;
     } else {
       toast("Focus a variable first", "err");
       return;
@@ -6262,7 +6270,7 @@
 
   function coderVisibleFields() {
     return $$("#form .field:not(.manual), #form .dv-grid-input, #form .dv-tp")
-      .filter(coderLandable);
+      .filter((r) => coderLandable(r) && !r.closest("[hidden]"));
   }
 
   /* Leaving the open result's editor with Tab / arrows opens the neighbouring
@@ -6294,7 +6302,7 @@
     coderShowSectionFor(row);
     const choice = row.querySelector(".cs-choice");
     const ctl = row.matches("input, select") ? row
-      : row.querySelector("select, input[type=number], input[type=text]");
+      : row.querySelector("select, input[type=number], input[type=text], textarea");
     if (choice) {
       choice.csChoice.focus();
     } else if (ctl && typeof ctl.focus === "function") {
@@ -6384,7 +6392,37 @@
     });
   }
 
-  function coderApplyNumber(n) {
+  /* Number keys pick an option by its number.  With ten or more options a first
+     digit that could still grow ("1" of "12") waits CODER_DIGIT_MS for the
+     second one; Tab, Enter or an arrow takes it at once, Esc drops it. */
+  const CODER_DIGIT_MS = 600;
+  let coderDigits = null;                      // {row, text, timer, note}
+
+  function dropCoderDigits() {
+    const held = coderDigits;
+    if (!held) return null;
+    coderDigits = null;
+    clearTimeout(held.timer);
+    held.note.remove();
+    return held;
+  }
+
+  function coderPick(row, n, advance) {
+    const choice = choiceOf(row);
+    if (!choice || !row.isConnected || n < 1 || n > choice.choices.length) return false;
+    const value = choice.choices[n - 1].value;
+    if (choice.multi) { choice.toggle(value); return true; }
+    if (!advance) { choice.set(value); return true; }
+    return coderSelectRow(row, value, true);
+  }
+
+  /* Take a waiting digit now, without moving: the key that follows moves. */
+  function flushCoderDigits() {
+    const held = dropCoderDigits();
+    if (held) coderPick(held.row, Number(held.text), false);
+  }
+
+  function coderDigit(digit) {
     const name = state.coderField;
     if (!name) return false;
     // the focused row itself: DV cards repeat the same field names
@@ -6392,10 +6430,29 @@
       && state.coderEl.classList.contains("field");
     const row = own ? state.coderEl : $(`#form .field[data-field="${name.replace(/"/g, '\\"')}"]`);
     const choice = choiceOf(row);
-    if (!choice || n < 1 || n > Math.min(9, choice.choices.length)) return false;
-    const value = choice.choices[n - 1].value;
-    if (choice.multi) { choice.toggle(value); return true; }
-    return coderSelectRow(row, value, true);
+    if (!choice) return false;
+    if (coderDigits && coderDigits.row !== row) flushCoderDigits();
+    const held = dropCoderDigits();
+    const text = (held ? held.text : "") + digit;
+    const n = Number(text);
+    const total = choice.choices.length;
+    if (n < 1) return false;
+    if (n > total) {
+      if (!held) return false;
+      toast(`There is no option ${text}`, "err");
+      return true;
+    }
+    if (n * 10 > total) return coderPick(row, n, true);
+    const note = el("span", "coder-pending", `${text}…`);
+    (row.querySelector(".control") || row).appendChild(note);
+    coderDigits = {
+      row, text, note,
+      timer: setTimeout(() => {
+        const now = dropCoderDigits();
+        if (now) coderPick(now.row, Number(now.text), state.coderEl === now.row);
+      }, CODER_DIGIT_MS),
+    };
+    return true;
   }
 
   function coderSelectRow(row, val, advance) {
@@ -6453,14 +6510,14 @@
     const choice = choiceOf(row);
     if (!choice || choice.choices.length < 2 || row.querySelector(".coder-key")) return;
     if (choice.buttons) {
-      choice.buttons().slice(0, 9).forEach((b, i) => {
+      choice.buttons().forEach((b, i) => {
         b.insertBefore(el("span", "coder-key", String(i + 1)), b.firstChild);
       });
       return;
     }
     const host = row.querySelector(".control") || row;
     const box = el("div", "coder-choice");
-    choice.choices.slice(0, 9).forEach((o, i) => {
+    choice.choices.forEach((o, i) => {
       const b = el("button", "num-opt");
       b.type = "button";
       b.tabIndex = -1;
@@ -6477,9 +6534,8 @@
       box.appendChild(b);
     });
     host.appendChild(box);
-    const more = choice.choices.length - 9;
-    if (more > 0) {
-      host.appendChild(el("div", "coder-more", `${more} more: press Space or type to search`));
+    if (choice.choices.length > 9) {
+      host.appendChild(el("div", "coder-more", "10 and up: type both digits quickly"));
     }
     coderRefreshChoice(row);
   }
@@ -6564,7 +6620,8 @@
     const form = $("#form");
     if (form) {
       const h = el("div", "coder-hint",
-        "Coder mode · 1–9 choose an option · Tab / Shift+Tab move between variables · ↑/↓ move · the paper follows the field.");
+        "Coder mode · type an option's number to choose it · Tab / Shift+Tab move between variables · "
+        + "↑/↓ move · Ctrl+Enter leaves a multi-line box · the paper follows the field.");
       form.insertBefore(h, form.firstChild);
     }
     // Focus a field inside the active category (never the first field anywhere) so
@@ -7685,6 +7742,19 @@
       if (mine && mine.exclude) saveFulltext(true);
     });
     const formEl = $("#form");
+    // Coder mode, multi-line box: Enter adds a line, Ctrl+Enter moves on (it
+    // must not reach the "next paper" shortcut behind it).
+    formEl.addEventListener("keydown", (e) => {
+      if (!state.coderMode || e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+      const row = e.target.matches("textarea") && e.target.closest(".field");
+      if (!row) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      state.coderEl = row;
+      state.coderField = row.dataset.field;
+      coderAdvance();
+    });
     // Keep the compare badges' match/mismatch colouring in step with edits.
     let compareRefreshTimer = null;
     const scheduleCompareRefresh = () => {
@@ -7782,19 +7852,22 @@
       if (view && view.dataset.view !== "coding") return;
       if (document.querySelector("dialog[open]")) return;   // Tab belongs to the dialog
       const tag = (e.target.tagName || "").toLowerCase();
-      if (tag === "textarea") return;
+      // a multi-line box keeps Enter and the arrows; Tab still moves on
+      if (tag === "textarea" && !(e.key === "Tab" && e.target.closest(".coder-focus"))) return;
       // the paper search, coder name and field search sit outside the form:
       // their arrows and Tab move the caret / focus, not the coding variable
       if ((tag === "input" || tag === "select") && e.target.closest && !e.target.closest("#form")) return;
       if (e.target.closest && e.target.closest("[data-native-tab], .derived-add")) return;
       // Tab / Shift+Tab step to the next / previous variable (like the paper screen);
       // number keys pick a level, arrows move, Shift+Tab goes back.
+      if (e.key === "Escape" && dropCoderDigits()) { e.preventDefault(); return; }
+      if (e.key === "Tab" || e.key.startsWith("Arrow")) flushCoderDigits();
       if (e.key === "Tab") { e.preventDefault(); if (e.shiftKey) coderMove(-1); else coderAdvance(); return; }
       if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); coderMove(1); return; }
       if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); coderMove(-1); return; }
-      if (/^[1-9]$/.test(e.key)) {
+      if (/^[0-9]$/.test(e.key)) {
         if (tag === "input" && ["text", "number"].includes(e.target.type)) return;
-        if (coderApplyNumber(Number(e.key))) e.preventDefault();
+        if (coderDigit(e.key)) e.preventDefault();
       }
     });
     const fsToggle = $("#field-search-toggle");
@@ -7904,8 +7977,12 @@
         const i = Number(card.dataset.dv);
         setActiveDv(i);
         state.coderTarget = { kind: "dv", index: i };
-      } else if (e.target && e.target.dataset && e.target.dataset.field) {
-        state.coderTarget = { kind: "field", name: e.target.dataset.field };
+      } else {
+        // an experiment field: "Mark" must not stay on the last opened result
+        const row = e.target && e.target.closest ? e.target.closest(".field[data-field]") : null;
+        if (!row) return;
+        state.coderTarget = !row.closest(".out-card") && fieldIndex.get(row.dataset.field)
+          ? { kind: "field", name: row.dataset.field } : null;
       }
     });
 
