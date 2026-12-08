@@ -1174,12 +1174,13 @@ def meta_effect(dv, change=False):
     reported = str(dv.get("effect_size_type_reported") or "").lower()
     halved = None                 # a stored value that rests on a wrong half split
     if not np.isnan(yi) and not np.isnan(vi) and vi > 0:
+        usable = source_is_standardised("yi/vi", reported, conversion_text(dv))
         if is_halved_larger_n(dv, yi, vi):
             halved = yi
-            redone = _redo_halved(dv, yi)
+            redone = _redo_halved(dv, yi) if usable else None
             if redone:
                 return redone[0], redone[1], "g", redone[2]
-        elif source_is_standardised("yi/vi", reported, conversion_text(dv)):
+        elif usable:
             return yi, vi, "yi", "yi/vi"
     for metric in ("g", "d"):
         value = num(dv.get(f"{metric}_val"))

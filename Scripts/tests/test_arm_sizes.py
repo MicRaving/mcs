@@ -65,6 +65,13 @@ def test_a_stored_half_split_is_redone_when_the_arms_are_equal():
         assert (y, v) == pytest.approx(g_of(3.0, 250)) and how == "t->g"
 
 
+def test_redoing_does_not_admit_a_value_that_was_refused_for_its_type():
+    assert eff(halved(3.0, 1000, t_val=3.0, effect_size_type_reported="odds_ratio"),
+               {"n_arms": 2})[2] == "t->g"          # two arms: the t itself is a route
+    dv = halved(3.0, 1000, beta_val=0.6, beta_se=0.2, effect_size_type_reported="beta")
+    assert eff(dv, EQUAL)[2] == "none"
+
+
 def test_a_stored_effect_with_its_own_variance_is_kept():
     assert eff({"yi": 0.3, "vi": 0.02, "n_total": 1000, "effect_size_type_reported": "d"},
                K4)[:2] == (0.3, 0.02)
