@@ -341,8 +341,9 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     check(0 <= grown <= extra,
           f"meta specs: persistence_all changes only by uncontrolled within-person rows "
           f"({spec_n(d0, 'persistence_all')} -> {spec_n(d1, 'persistence_all')}, {extra} such rows)")
-    check(spec_n(d1, "did_all", 0.5) > spec_n(d0, "did_all", 0.5),
-          f"meta specs: did_all grows ({spec_n(d0, 'did_all', 0.5)} -> {spec_n(d1, 'did_all', 0.5)})")
+    r0 = SC.CT.DEFAULT_PREPOST_R
+    check(spec_n(d1, "did_all", r0) > spec_n(d0, "did_all", r0),
+          f"meta specs: did_all grows ({spec_n(d0, 'did_all', r0)} -> {spec_n(d1, 'did_all', r0)})")
     fw_did = d1[fw_pair_mask(d1, fw_records) & (d1["spec"] == "did_all")]
     check(len(fw_did) > 0 and set(fw_did["source"].astype(str)) <= {"did:reported"},
           f"meta specs: fully-within opt-in rows are DiD reported-change rows ({len(fw_did)})")

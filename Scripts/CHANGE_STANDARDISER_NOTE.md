@@ -60,7 +60,12 @@ Counting the 18 unclear rows as change rows too: RVE .467 (r = .3), .398 (r = .7
 Dropping the affected rows is no way out: without them the estimate is DL .64,
 RVE .51 (k = 151), because those studies report much smaller effects.
 
-## Recommendation (not implemented; needs a decision)
+## Recommendation (implemented 2026-12-09)
+
+Implemented as the fields `effect_standardiser` and `prepost_r` and one default,
+r = .6 (`contract.DEFAULT_PREPOST_R`), used for conversions and for the variance of
+derived differences in differences; r = .3 / .7 are in the sensitivity table. Rows
+are converted once their coding states the SD. What was recommended:
 
 1. Convert reported change statistics with the study's own r where data allow,
    otherwise r = .6, and report r = .3 and .7 beside it.

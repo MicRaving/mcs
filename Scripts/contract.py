@@ -107,6 +107,51 @@ def is_uncontrolled_within(dv):
 
 
 # ---------------------------------------------------------------------------
+# change effects: raw-score standardiser and the pre-post correlation
+# ---------------------------------------------------------------------------
+#: Pre-post correlation assumed where a study's own is not coded - THE one place.
+#: Median of the per-study correlations in this project's participant data (157
+#: pre/post pairs, 45 studies): .63; see Scripts/CHANGE_STANDARDISER_NOTE.md.
+DEFAULT_PREPOST_R = 0.6
+#: The values the sensitivity tables set instead of the default.
+PREPOST_R_SENSITIVITY = (0.3, 0.7)
+EFFECT_STANDARDISERS = ("raw_pre", "raw_post_pooled", "change_score", "model_residual",
+                        "unknown")
+
+
+def effect_standardiser(dv):
+    """The row's coded ``effect_standardiser``, or ``""``."""
+    value = str(dv.get("effect_standardiser") or "").strip().lower()
+    return value if value in EFFECT_STANDARDISERS else ""
+
+
+def prepost_r(dv, default=None):
+    """``(r, own)``: the study's coded pre-post correlation, else the default."""
+    try:
+        r = float(dv.get("prepost_r"))
+    except (TypeError, ValueError):
+        r = None
+    if r is not None and -1 < r < 1:
+        return r, True
+    return DEFAULT_PREPOST_R if default is None else default, False
+
+
+def raw_scale_variance_factor(dv, default_r=None):
+    """What converting this row's coded effect to the raw-score SD multiplies its
+    variance by (the effect by the square root), or None when it stays as it is.
+
+    A change-score SD is ``SD * sqrt(2 (1 - r))``, the residual SD of a model
+    with the pretest as covariate ``SD * sqrt(1 - r^2)`` (equal pretest and
+    posttest SDs; Morris & DeShon, 2002).
+    """
+    kind = effect_standardiser(dv)
+    if kind not in ("change_score", "model_residual"):
+        return None
+    r = prepost_r(dv, default_r)[0]
+    return 2 * (1 - r) if kind == "change_score" else 1 - r * r
+
+
+# ---------------------------------------------------------------------------
 # outcome scope / the transfer switch
 # ---------------------------------------------------------------------------
 #: ``outcome_scope`` of a DV row; empty means "not judged", which counts as before.

@@ -12,6 +12,7 @@ import re
 import statistics
 from agreement_lib import _agreement_index, reliability_rows
 from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_metric, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
+from contract import DEFAULT_PREPOST_R
 from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance, _chi2_sf, dl_random as _dl_full
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
@@ -1141,6 +1142,8 @@ def _cluster_text(layer, dep):
     return f"{unit} (G = {_n(g)})"
 
 
+_R_DEFAULT_TEXT = "r = " + f"{DEFAULT_PREPOST_R:g}".lstrip("0")
+
 # what each base specification measures, and what it never mixes in
 _SPEC_TIMING = {
     "post": "Only effects measured at the immediate posttest were pooled. Follow-up "
@@ -1150,8 +1153,11 @@ _SPEC_TIMING = {
     "did": "Effects are pretest-corrected differences in differences: the pre-to-post change "
            "of the intervention arm minus that of the control arm, divided by the pooled "
            "pretest standard deviation (Morris, 2008). The sampling variance assumes a "
-           "pre–post correlation of r = .5. Where only a reported pre-to-post contrast "
-           "was available, it was used. Values with |d| > 3 were excluded as implausible.",
+           "pre–post correlation of " + _R_DEFAULT_TEXT + " where the study's own is not "
+           "coded. Where only a reported pre-to-post contrast was available, it was used; "
+           "contrasts coded as standardised by a change-score or model residual standard "
+           "deviation were converted to the raw-score scale with the same correlation. "
+           "Values with |d| > 3 were excluded as implausible.",
 }
 _SPEC_MIXED = ("This specification combines two measurement types (the preferred one where a "
                "contrast has it, the immediate posttest otherwise). It is a sensitivity "
@@ -1765,8 +1771,11 @@ def _apa_context(payload):
                  for r in with_r]
             sub_tables.append({"title": "Sensitivity to the Assumed Pretest–Posttest Correlation",
                                "columns": ["r", "k", "Estimate", "95% CI"], "rows": t,
-                               "note": dl_note + " Only derived differences in differences "
-                                                 "depend on r."})
+                               "note": dl_note + " The primary value is " + _R_DEFAULT_TEXT
+                                       + ". The variances of derived differences in differences "
+                                         "and the contrasts converted from a change-score or "
+                                         "model residual standard deviation depend on r; studies "
+                                         "with their own coded value keep it."})
         else:
             sub_paras.append("Sensitivity to the assumed pretest–posttest correlation is not "
                              "reported: the stored tables hold only one value of r.")

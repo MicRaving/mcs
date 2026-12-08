@@ -61,7 +61,7 @@ _NAMES_BY_LAYER = {
         "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
         "n1i_post", "m1i_post", "sd1i_post", "n2i_post", "m2i_post", "sd2i_post",
         "n_total", "t_val", "F_val", "df_num", "df_den", "r_val",
-        "fisher_z", "fisher_z_se", "yi", "vi",
+        "fisher_z", "fisher_z_se", "prepost_r", "yi", "vi",
         "sei", "d_val", "g_val", "d_ci_low", "d_ci_high", "g_ci_low",
         "g_ci_high", "d_se", "g_se", "log_odds", "odds_ratio", "or_ci_low",
         "or_ci_high", "risk_ratio", "beta_val", "beta_se", "z_val", "eta2_p",
@@ -70,7 +70,8 @@ _NAMES_BY_LAYER = {
     ),
     # everything else that documents the row
     "detail": (
-        "effect_size_type_reported", "effect_favors", "effect_direction_meaning",
+        "effect_size_type_reported", "effect_standardiser", "effect_favors",
+        "effect_direction_meaning",
         "conversion_method", "conversion_inputs", "cell_descriptives",
         "source_location", "source_quote", "source_span",
     ),
@@ -85,6 +86,7 @@ LAYER_BY_NAME = {
 
 #: The DV fields used in under 10 % of rows: the form folds them away.
 ADVANCED = frozenset({
+    "prepost_r",
     "discernment_defined_as",
     "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
     "sd1i_post", "m2i_post", "sd2i_post",
@@ -112,6 +114,8 @@ FIELD_LABELS = {
     "contrast_type": "Type of comparison",
     "eligible_primary": "Primary result",
     "outcome_scope": "Outcome scope",
+    "effect_standardiser": "Standardised by",
+    "prepost_r": "Pre-post correlation",
     "timepoint_1": "Time",
     "timepoint_2": "Second time",
     "posttest_type": "Posttest timing",

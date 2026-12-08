@@ -747,7 +747,7 @@ fisher_z_to_g = _sc.fisher_z_to_g
 with_arm_context = _sc.with_arm_context
 
 
-def meta_effect(dv, change=False):
+def meta_effect(dv, change=False, r=None):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 
     Thin adapter over :func:`stat_core.meta_effect` (identical derivation), with
@@ -757,10 +757,10 @@ def meta_effect(dv, change=False):
     """
     if is_omnibus_eligible(dv):
         return np.nan, np.nan, "none", ""
-    return _sc.meta_effect(dv, change)
+    return _sc.meta_effect(dv, change, r)
 
 
-def _meta_did(dv, r=0.5):
+def _meta_did(dv, r=CT.DEFAULT_PREPOST_R):
     """DiD from a coded DV: (post_IG - pre_IG) - (post_CG - pre_CG).
 
     Thin adapter over :func:`stat_core.meta_did`.
@@ -1691,7 +1691,7 @@ def build_meta_specs(r_values=(0.3, 0.5, 0.7)):
     parity test flagged.
 
     ``r_values`` is kept for signature compatibility.  The canonical table
-    carries the r = 0.5 primary DiD; the r = 0.30 / 0.70 sensitivity is reported
+    carries the DiD at ``contract.DEFAULT_PREPOST_R``; the r = .3 / .7 sensitivity is reported
     in the suite workbook's ``r_sensitivity`` sheet (``analysis_multiverse_meta``).
 
     The import is lazy because ``analysis_multiverse_meta`` imports this module.

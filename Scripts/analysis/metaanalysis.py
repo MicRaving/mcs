@@ -92,7 +92,7 @@ def polarity_sign(dv):
     return SC.polarity_sign(dv)
 
 
-def effect(dv, change=False):
+def effect(dv, change=False, r=None):
     """Return (yi, vi, how) for one DV contrast (stat_core.meta_effect).
 
     W7-STRUCT: refuses a multi-df omnibus / ``contrast_type == 11`` eligible row
@@ -101,7 +101,7 @@ def effect(dv, change=False):
     """
     if SC.is_omnibus_eligible(dv):
         return np.nan, np.nan, "omnibus_eligible"
-    yi, vi, _metric, how = SC.meta_effect(dv, change)
+    yi, vi, _metric, how = SC.meta_effect(dv, change, r)
     return yi, vi, how
 
 
@@ -157,7 +157,7 @@ def dv_bucket(dv):
     return "other"
 
 
-def did_effect(dv, r=0.5):
+def did_effect(dv, r=CT.DEFAULT_PREPOST_R):
     """(yi, vi, how) for the pretest-corrected DiD of one contrast, or (nan, nan, '').
 
     Preference: a DiD derived from the coded pre/post means (the paper's own data),
@@ -166,7 +166,7 @@ def did_effect(dv, r=0.5):
     d = SC._meta_did(dv, r=r)
     if d is not None and np.isfinite(d.get("effect", np.nan)) and d.get("var", 0) > 0:
         return d["effect"], d["var"], "did:derived"
-    yi, vi, how = effect(dv, change=True)
+    yi, vi, how = effect(dv, change=True, r=r)
     if np.isfinite(yi) and np.isfinite(vi) and vi > 0 and how != "means/sd":
         return yi, vi, "did:reported"
     return np.nan, np.nan, ""
@@ -625,6 +625,10 @@ def main():
         # the run's audit, so record why they are missing.
         AL.log("am_import_failed", error=f"{type(e).__name__}: {e}")
         print(f"  ! canonical guard diagnostics unavailable: {type(e).__name__}: {e}")
+    print(f"raw-score standardiser: {len(AM.CONVERTED)} value(s) converted "
+          f"(default r = {CT.DEFAULT_PREPOST_R}); {len(AM.STANDARDISER_UNKNOWN)} coded 'unknown' "
+          f"and {len(AM.STANDARDISER_NOT_STATED)} reported change(s) without the field are used "
+          f"as reported (Results/analysis_log.jsonl kind=standardiser_*)")
     print("eligible rows refused from the pools (sheet 'Refused_Rows', "
           "Results/analysis_log.jsonl kind=rows_refused):")
     for (question, reason), n in refused_counts.items():
