@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import dv_row_layout as DRL
 import scheme_legacy
@@ -191,3 +192,16 @@ def test_the_stored_scheme_round_trips():
     with open(STORED_SCHEME_PATH, encoding="utf-8") as fh:
         stored = json.load(fh)
     assert SL.normalise_scheme(stored) == stored
+
+
+def test_the_form_schema_keeps_the_columns_of_table_fields():
+    import scheme_lib
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "coding_web"))
+    import studio_lib
+
+    scheme = scheme_lib.normalise_scheme({"fields": [
+        {"name": "factor_levels", "type": "list", "editor": "objectlist",
+         "columns": [{"name": "factor", "type": "string"},
+                     {"name": "levels", "type": "list"}]}]})
+    field = studio_lib.legacy_schema_view(scheme)["common_fields"][0]
+    assert [c["name"] for c in field["columns"]] == ["factor", "levels"]

@@ -1033,6 +1033,9 @@ def legacy_schema_view(scheme):
             "options": options,
             "vocab": vocab,
             "vocab_labels": vocab_labels,
+            # the sub-columns of a table field (factor / levels, ...): without
+            # them the form draws each stored entry as an empty row
+            "columns": list(field.get("columns") or []),
             "role": field.get("role"),
             # Optional result-row display properties (see dv_row_layout): where
             # the field sits in a result row and whether the form folds it away
