@@ -730,6 +730,17 @@ _add("contrast", {
         "descriptives and arm-vs-arm contrasts. Never code an omnibus term or "
         "a decomposition more than once as eligible."
     ),
+    "outcome_scope": (
+        "core = misinformation susceptibility (belief, credibility or accuracy "
+        "judgements, discernment, sharing of (mis)information, verification "
+        "behaviour). transfer = related but peripheral (metacognition or "
+        "confidence, attitudes or intentions the misinformation targets, "
+        "media-literacy self-efficacy, related knowledge): code eligible_primary "
+        "0, set dv_polarity, and use it only for a comparison that would "
+        "otherwise qualify (intervention vs control, not a part of a total). "
+        "unrelated = anything else (well-being, screen time, favourability, "
+        "manipulation checks, mediators). Empty = not judged yet."
+    ),
 })
 
 _add("dv_rules", {

@@ -174,6 +174,7 @@ def did_effect(dv, r=0.5):
 
 def main():
     SC.include_fully_within_cli()
+    CT.include_transfer_cli()
     SC.announce_fully_within("metaanalysis")
     AL.reset("metaanalysis")
     study_rows, dv_rows = [], []
@@ -265,6 +266,7 @@ def main():
                     "experiment_id": o.get("Study_ID"),
                     "contrast": i + 1,
                     "dv_name": dv.get("dv_name"), "dv_domain": dom,
+                    "outcome_scope": CT.outcome_scope(dv),
                     "contrast_type": dv.get("contrast_type"), "eligible_primary": dv.get("eligible_primary"),
                     "comparison": dv.get("comparison_label"), "veracity": SC.dv_veracity(dv),
                     "group1_label": dv.get("group1_label"), "group2_label": dv.get("group2_label"),
@@ -343,6 +345,7 @@ def main():
                            & analysis_dvs["vi"].notna()].copy()
     # The pooled analysis set: eligible, assigned to a question, with a usable effect.
     pool = analysis_dvs[(analysis_dvs["eligible_primary"] == 1)
+                        & ~analysis_dvs["outcome_scope"].isin(["transfer", "unrelated"])
                         & analysis_dvs["question"].notna()
                         & analysis_dvs["q_yi"].notna() & analysis_dvs["q_vi"].notna()
                         & (analysis_dvs["q_vi"] > 0)].copy()
@@ -547,6 +550,8 @@ def main():
     refused_counts = AM.log_refusals(refused, "metaanalysis")
     refused_tbl = pd.DataFrame(refused).drop(columns=["row_id"], errors="ignore")
     excluded_tbl = pd.DataFrame(SE.table())
+    transfer_tbl, transfer_rows = (AM.transfer_results() if CT.include_transfer()
+                                   else (None, None))
     ft_tbl = pd.DataFrame({
         "study_key": ft_dropped_studies,
         "criterion": ["Full-text exclusion (the eight criteria)"] * len(ft_dropped_studies),
@@ -590,6 +595,9 @@ def main():
             safe(excluded_tbl).to_excel(xl, sheet_name="Excluded_Experiments", index=False)
         if len(ft_tbl):
             safe(ft_tbl).to_excel(xl, sheet_name="Fulltext_Excluded", index=False)
+        if transfer_tbl is not None:
+            safe(transfer_tbl).to_excel(xl, sheet_name="Transfer", index=False)
+            safe(transfer_rows).to_excel(xl, sheet_name="Transfer_Rows", index=False)
     SC.publish_output(_partial, OUT)
     print(f"studies: {len(studies)} | dv rows: {len(dvs)} | analysis dv rows: {len(analysis_dvs)} "
           f"| excluded experiments: {len(excluded_tbl)} | eligible contrasts with effects: {len(effects)} "
@@ -625,6 +633,12 @@ def main():
         print(res[res["group"] == "ALL"].to_string(index=False))
     if len(res_restricted):
         print(res_restricted.to_string(index=False))
+    if transfer_tbl is not None:
+        print(f"transfer outcomes (own pool, sheet 'Transfer'): {len(transfer_rows)} effects"
+              + ("; no row is coded outcome_scope = transfer" if not len(transfer_tbl) else ""))
+        if len(transfer_tbl):
+            print(transfer_tbl[["question", "group", "dl_k", "n_studies", "three_est",
+                                "rve_est"]].to_string(index=False))
     print("wrote", OUT)
 
 

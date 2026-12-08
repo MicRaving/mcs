@@ -94,6 +94,7 @@ CLASSIFICATION: dict[str, str] = {
     "analysis.api_analysis_run_status": ALLOW,        # reading the result is fine
     "analysis.api_analysis_subgroup": ALLOW,
     "analysis.api_analysis_table": ALLOW,
+    "analysis.api_analysis_transfer": ALLOW,          # reads one product
     "apa.api_analysis_apa": ALLOW,                    # heavy lane, §7
     "apa.api_analysis_prisma_counts": ALLOW,
     "apa.api_analysis_prisma_png": ALLOW,

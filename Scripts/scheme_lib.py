@@ -127,7 +127,7 @@ STUDY_ROLES = (
 METRIC_ROLES = (
     "dv_name", "dv_domain", "score_types", "discernment", "polarity",
     "veracity", "scale_type", "scale_points", "scale_min", "scale_max",
-    "contrast_type", "contrast_role", "eligible_primary",
+    "contrast_type", "contrast_role", "eligible_primary", "outcome_scope",
     "comparison_label", "group1_label", "group2_label",
     "timepoint_1", "timepoint_2", "posttest_type", "delay_weeks",
     "n1", "n2", "n_total", "m1", "m2", "sd1", "sd2",
@@ -243,6 +243,7 @@ LEGACY_ROLE_ALIASES = {
     "group2_label": "group2_label",
     "contrast_type": "contrast_type",
     "eligible_primary": "eligible_primary",
+    "outcome_scope": "outcome_scope",
     "timepoint_1": "timepoint_1",
     "timepoint_2": "timepoint_2",
     "posttest_type": "posttest_type",

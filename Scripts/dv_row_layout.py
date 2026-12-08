@@ -46,7 +46,8 @@ _NAMES_BY_LAYER = {
     # what was measured
     "outcome": (
         "dv_name", "dv_domain", "score_types", "discernment_defined_as",
-        "dv_polarity", "scale_type", "scale_points", "scale_min", "scale_max",
+        "dv_polarity", "outcome_scope", "scale_type", "scale_points", "scale_min",
+        "scale_max",
     ),
     # which arms and timepoints the row compares
     "contrast": (
@@ -110,6 +111,7 @@ FIELD_LABELS = {
     "group2_label": "Group 2",
     "contrast_type": "Type of comparison",
     "eligible_primary": "Primary result",
+    "outcome_scope": "Outcome scope",
     "timepoint_1": "Time",
     "timepoint_2": "Second time",
     "posttest_type": "Posttest timing",

@@ -522,6 +522,8 @@ def bayes_rows(specs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force-specs", action="store_true")
+    ap.add_argument("--include-transfer", action="store_true",
+                    help="also write the transfer-outcomes pool (temp/pb_transfer.csv)")
     ap.add_argument("--include-fully-within", action="store_true",
                     help="Include fully-within (single-arm, no-control) studies "
                          "in the pooled specifications (default: excluded).")
@@ -532,6 +534,11 @@ def main():
     if args.include_fully_within:
         os.environ["INCLUDE_FULLY_WITHIN"] = "1"
     SC.announce_fully_within("publication bias")
+    if args.include_transfer:
+        os.environ["INCLUDE_TRANSFER"] = "1"
+    import analysis_multiverse_meta as AM
+    if AM.write_transfer_product(TMP) is not None:
+        print("transfer outcomes (own pool): temp/pb_transfer.csv")
     SC.ensure_specs(force=args.force_specs)
     specs = SC.load_specs()
     specs["study_key"] = specs["study_key"].astype(str)

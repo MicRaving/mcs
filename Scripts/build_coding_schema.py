@@ -309,6 +309,38 @@ def ensure_fisher_z(payload):
             field["description"] = "\n".join(lines)
 
 
+# 2026-12-09 (owner): which outcome family a result row measures.  Peripheral
+# outcomes are pooled on their own, behind the transfer switch, never with core.
+OUTCOME_SCOPE_FIELD = {
+    "name": "outcome_scope", "label": "Outcome scope", "group": "Other",
+    "type": "string|null", "base_type": "string",
+    "description": (
+        "Which outcome family this result measures.\n"
+        "core - misinformation susceptibility: belief, credibility or accuracy "
+        "judgements, discernment, sharing of (mis)information, verification behaviour\n"
+        "transfer - related but peripheral: metacognition or confidence, attitudes or "
+        "intentions the misinformation targets, media-literacy self-efficacy, related "
+        "knowledge. Code Primary result 0, and use it only for a comparison that would "
+        "otherwise qualify (intervention vs control, not a part of a total)\n"
+        "unrelated - not an outcome of the question: well-being, screen time, "
+        "favourability, language skills, manipulation checks, mediators\n"
+        "(empty = not judged yet: the row counts as before)"),
+    "required": False, "derived": False, "module": None, "editor": "select",
+    "options": [{"value": "core", "label": "Core"}, {"value": "transfer", "label": "Transfer"},
+                {"value": "unrelated", "label": "Unrelated"}],
+}
+
+
+def ensure_outcome_scope(payload):
+    """Add the ``outcome_scope`` DV field after ``dv_polarity``."""
+    fields = payload.get("dv_fields") or []
+    if any(f.get("name") == OUTCOME_SCOPE_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "dv_polarity"), len(fields) - 1)
+    fields.insert(at + 1, dict(OUTCOME_SCOPE_FIELD,
+                               options=[dict(o) for o in OUTCOME_SCOPE_FIELD["options"]]))
+
+
 def ensure_source_fields(payload):
     """Append the D8 ``source_location``/``source_quote`` DV fields when missing."""
     dv = payload.setdefault("dv_fields", [])
@@ -632,6 +664,7 @@ def apply_campaign_overrides(payload):
     # Schema v3.1 (D8): every coded variable carries its provenance.
     ensure_source_fields(payload)
     ensure_fisher_z(payload)
+    ensure_outcome_scope(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind
