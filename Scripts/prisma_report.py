@@ -432,10 +432,11 @@ def _match_master(df: pd.DataFrame, idx: dict, doi: str, title: str):
 # --------------------------------------------------------------------------- #
 # the flow
 # --------------------------------------------------------------------------- #
-def prisma_flow(df: pd.DataFrame | None = None, root: str | None = None) -> dict:
-    """The flow of one project; ``root`` defaults to the folder the code sits in."""
+def prisma_flow(df: pd.DataFrame | None = None, project: str | None = None) -> dict:
+    """The flow of one project; ``project`` defaults to the folder the code sits in."""
     if df is None:
-        df = load_master(os.path.join(root, "master_dataset.xlsx")) if root else load_master()
+        df = (load_master(os.path.join(project, "master_dataset.xlsx")) if project
+              else load_master())
 
     roots = report_ids(df)
     stages = report_stages(df, roots)
@@ -467,7 +468,7 @@ def prisma_flow(df: pd.DataFrame | None = None, root: str | None = None) -> dict
     included_rows = int((df["Effective_Verdict"].str.strip() == "Include").sum())
 
     # reconciliation against the coded corpus
-    papers = coded_papers(os.path.join(root, "Extraction") if root else None)
+    papers = coded_papers(os.path.join(project, "Extraction") if project else None)
     match_idx = _build_match_index(df)
     coded_reached_roots = set()
     paper_roots: dict = {}
@@ -495,7 +496,7 @@ def prisma_flow(df: pd.DataFrame | None = None, root: str | None = None) -> dict
     # master workbook's excluded reports are counted above and are kept here
     # only as the reconciliation figures.
     coded_ft = coded_fulltext_excluded(
-        papers, os.path.join(root, "Screening", "fulltext_agreed.json") if root else None)
+        papers, os.path.join(project, "Screening", "fulltext_agreed.json") if project else None)
     ft_keys = coded_ft["keys"]
     coded_ft_in_excluded_reports = sum(
         1 for k in ft_keys

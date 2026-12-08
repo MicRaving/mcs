@@ -303,8 +303,10 @@ def _prisma_counts():
         except Exception:  # noqa: BLE001 - fall back to the counter's own path
             master_df = None
     try:
-        flow = _PRISMA.flow(master_df, root=S.ROOT)
-    except Exception:
+        flow = _PRISMA.flow(master_df, project=S.ROOT)
+    except Exception as exc:  # noqa: BLE001 - reported, never counted as zero
+        from studio_state import log as _log
+        _log(f"prisma counts failed: {exc!r}")
         return None
     if not flow:
         return None
@@ -1319,12 +1321,18 @@ def _apa_context(payload):
     tracks = counts.get("tracks") or {}
     db, oth = tracks.get("database") or {}, tracks.get("other") or {}
     other_sources = "; ".join(f"{k.lower()}: {v:,}" for k, v in (oth.get("sources") or {}).items())
-    method("Search strategy",
-           f"Database searches yielded {db.get('records', counts.get('total', 0)):,} records and "
-           f"other methods a further {oth.get('records', 0):,}"
-           + (f" ({other_sources})" if other_sources else "")
-           + ". No language or date restriction was applied beyond the eligibility criteria "
-             "below. The review is reported following PRISMA 2020 (Page et al., 2021).")
+    # a failed count is stated as missing: never printed as zeros
+    no_prisma = ("The PRISMA counts could not be computed from this project's screening "
+                 "workbook (master_dataset.xlsx), so they are not reported.")
+    if counts:
+        method("Search strategy",
+               f"Database searches yielded {db.get('records', counts.get('total', 0)):,} records and "
+               f"other methods a further {oth.get('records', 0):,}"
+               + (f" ({other_sources})" if other_sources else "")
+               + ". No language or date restriction was applied beyond the eligibility criteria "
+                 "below. The review is reported following PRISMA 2020 (Page et al., 2021).")
+    else:
+        method("Search strategy", no_prisma)
     method("Eligibility criteria",
            "Records were eligible when the title/abstract indicated that (C1) the study tested an "
            "intervention aimed at reducing susceptibility to misinformation; (C2) the study "
@@ -1334,14 +1342,15 @@ def _apa_context(payload):
            "records were retained. At full text, reports were additionally excluded when no copy "
            "could be obtained, no eligible contrast was reported, the report duplicated an "
            "included study, or the outcome lay outside misinformation susceptibility.")
-    method("Selection process",
-           "After removal of duplicate records, reports were screened on title and abstract "
-           "against C1–C4 and the remaining reports were assessed at full text. Studies that "
-           f"failed a criterion at full text were still coded: {counts.get('coded', 0):,} papers "
-           f"carry a full coding, of which {counts.get('coded_excluded', 0):,} carry a full-text "
-           f"exclusion ({_coded_excl_txt(counts)}; a paper can fail several criteria). "
-           f"{_ft_src(counts, 'in_master_excluded_reports'):,} of these are also excluded at full "
-           "text in the screening list. Excluded studies are not pooled.")
+    if counts:
+        method("Selection process",
+               "After removal of duplicate records, reports were screened on title and abstract "
+               "against C1–C4 and the remaining reports were assessed at full text. Studies that "
+               f"failed a criterion at full text were still coded: {counts.get('coded', 0):,} papers "
+               f"carry a full coding, of which {counts.get('coded_excluded', 0):,} carry a full-text "
+               f"exclusion ({_coded_excl_txt(counts)}; a paper can fail several criteria). "
+               f"{_ft_src(counts, 'in_master_excluded_reports'):,} of these are also excluded at full "
+               "text in the screening list. Excluded studies are not pooled.")
 
     if layer == "sdt":
         refs.add("hautus")
@@ -1497,27 +1506,33 @@ def _apa_context(payload):
 
     # ---------------- Results ----------------
     results = []
-    fig = _prisma_figure()
-    sel_txt = (
-        f"Of {counts.get('total', 0):,} records identified, {counts.get('duplicates', 0):,} "
-        f"duplicates were removed, leaving {counts.get('screened', 0):,} reports. "
-        f"{counts.get('abstract_excluded', 0):,} reports were excluded on title and abstract "
-        f"({db.get('abstract_excluded', 0):,} from database searches, "
-        f"{oth.get('abstract_excluded', 0):,} from other methods). Of the "
-        f"{counts.get('fulltext_assessed', 0):,} reports assessed at full text, "
-        f"{counts.get('fulltext_excluded', 0):,} were excluded ({_excl_types_txt(counts)}), and "
-        f"{counts.get('included', 0):,} studies were included in the review.")
-    prisma_sec = {"heading": "Study selection", "paragraphs": [sel_txt], "tables": []}
-    if fig:
-        prisma_sec["figures"] = [{"title": "PRISMA 2020 Flow Diagram", "path": fig}]
-    results.append(prisma_sec)
+    if counts:
+        fig = _prisma_figure()
+        sel_txt = (
+            f"Of {counts.get('total', 0):,} records identified, {counts.get('duplicates', 0):,} "
+            f"duplicates were removed, leaving {counts.get('screened', 0):,} reports. "
+            f"{counts.get('abstract_excluded', 0):,} reports were excluded on title and abstract "
+            f"({db.get('abstract_excluded', 0):,} from database searches, "
+            f"{oth.get('abstract_excluded', 0):,} from other methods). Of the "
+            f"{counts.get('fulltext_assessed', 0):,} reports assessed at full text, "
+            f"{counts.get('fulltext_excluded', 0):,} were excluded ({_excl_types_txt(counts)}), and "
+            f"{counts.get('included', 0):,} studies were included in the review.")
+        prisma_sec = {"heading": "Study selection", "paragraphs": [sel_txt], "tables": []}
+        if fig:
+            prisma_sec["figures"] = [{"title": "PRISMA 2020 Flow Diagram", "path": fig}]
+        results.append(prisma_sec)
+    else:
+        results.append({"heading": "Study selection", "paragraphs": [no_prisma]})
 
     desc_tables = _apa_descriptive_tables(descriptives, records, rows) \
         + _apa_moderator_descriptives(moderator_names, _pool_studies)
     characteristics = (
-        f"The analysis of '{spec_label}' ({excl_label}) comprised {size_txt}. These are the "
-        "studies with at least one poolable eligible contrast for this specification, not all "
-        f"{counts.get('included', 0):,} studies included in the review.")
+        f"The analysis of '{spec_label}' ({excl_label}) comprised {size_txt}.")
+    if counts:
+        characteristics += (
+            " These are the studies with at least one poolable eligible contrast for this "
+            f"specification, not all {counts.get('included', 0):,} studies included in the "
+            "review.")
     if records:
         characteristics += (
             f" The study characteristics below describe {len(records):,} coded experiments of "

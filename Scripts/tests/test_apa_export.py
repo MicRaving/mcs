@@ -282,3 +282,44 @@ def test_both_writers_number_note_and_cite_every_table(project, tmp_path):
     assert body == [] or body[0].alignment != 3     # never justified
     normal = document.styles["Normal"].paragraph_format
     assert normal.line_spacing == 2.0 and normal.alignment == 0
+
+
+def test_prisma_counts_come_from_the_open_project(project):
+    from openpyxl import Workbook
+
+    import prisma
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Search"
+    columns = ["an", "title", "doi", "Duplicate_Of", "Curation_Note", "Effective_Verdict",
+               "Fulltext_Exclusion_Criterion", "Fulltext_Reason", "Hit_Source",
+               "C1_verdict", "C2_verdict", "C3_verdict", "C4_verdict"]
+    ws.append(columns)
+    rows = [("1", "Kept", "Include", "ebsco_export"),
+            ("2", "Kept", "Include", "ebsco_export"),
+            ("3", "Dropped at abstract", "Abstract excluded", "zotero_screening"),
+            ("4", "Hand added", "Include", "zotero_screening")]
+    for an, title, verdict, source in rows:
+        row = dict.fromkeys(columns, "")
+        row.update(an=an, title=title, Effective_Verdict=verdict, Hit_Source=source,
+                   C1_verdict="No" if verdict == "Abstract excluded" else "Yes")
+        ws.append([row[c] for c in columns])
+    wb.save(str(project / "master_dataset.xlsx"))
+    (project / "Extraction" / "Study A.json").write_text(
+        '[{"Title": "Kept", "Fulltext_Exclusion_Criterion": ""}]', encoding="utf-8")
+    assert prisma.flow(project=str(project))["extraction"]["distinct_coded_papers"] == 1
+
+    RA._APA_PRISMA_CACHE.update(mtime=None, data=None)
+    counts = RA._prisma_counts()
+    assert (counts["total"], counts["duplicates"], counts["coded"]) == (4, 1, 1)
+    assert counts["tracks"]["other"]["abstract_excluded"] == 1
+    text = _section(_context(), "Study selection")["paragraphs"][0]
+    assert "1 reports were excluded on title and abstract (0 from database searches, 1 from "         "other methods)" in text
+    RA._APA_PRISMA_CACHE.update(mtime=None, data=None)
+
+
+def test_a_missing_screening_workbook_is_stated_not_counted_as_zero(project):
+    RA._APA_PRISMA_CACHE.update(mtime=None, data=None)
+    text = _section(_context(), "Study selection")["paragraphs"][0]
+    assert "could not be computed" in text and "0 records" not in text
