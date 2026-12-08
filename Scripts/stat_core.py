@@ -550,11 +550,19 @@ def _exchangeable_inverse(v, rho):
 
 
 def rve_intercept(yi, vi, cluster, rho=0.5):
-    """Single-intercept meta-regression with cluster-robust (RVE) sandwich SEs.
+    """Intercept-only robust variance estimation, correlated-effects model.
 
-    Hedges, Tipton & Johnson (2010): exchangeable working covariance within a
-    cluster (``rho``), working-GLS intercept, ``G/(G-1)`` correction and a
-    ``t(G-1)`` interval.
+    * **Weights** (Hedges, Tipton & Johnson 2010, as in ``robumeta`` with
+      ``modelweights="CORR"``): every effect of cluster ``j`` gets
+      ``w_j = 1 / (k_j * (mean v_j + tau2))``, so a cluster's total weight is
+      ``1 / (mean v_j + tau2)`` whatever its number of effects.
+    * **tau2**: their method-of-moments estimator from the residuals under the
+      preliminary weights ``1 / (k_j * mean v_j)``.  ``rho`` (the assumed
+      within-cluster correlation of the sampling errors) enters here only.
+    * **Inference** (Tipton 2015): CR2 bias-reduced linearisation with the
+      inverse weights as working model, Satterthwaite degrees of freedom and a
+      ``t(df)`` interval (``clubSandwich``'s ``CR2`` / ``coef_test``).  With
+      ``df < 4`` the interval is not trustworthy (Tipton 2015).
     """
     y = np.asarray(yi, float)
     v = np.asarray(vi, float)
@@ -564,8 +572,10 @@ def rve_intercept(yi, vi, cluster, rho=0.5):
     k = len(y)
     clusters = _cluster_seq(g)
     G = len(clusters)
+    estimator = "CE-CR2"
     nan = dict(k=k, n_clusters=G, est=np.nan, se=np.nan, lo=np.nan, hi=np.nan,
-               max_weight_share=np.nan, max_weight_cluster="", df=np.nan)
+               max_weight_share=np.nan, max_weight_cluster="", df=np.nan,
+               tau2=np.nan, estimator=estimator)
     if k < 2 or G < 1:
         return nan
     if G < 2:
@@ -574,56 +584,188 @@ def rve_intercept(yi, vi, cluster, rho=0.5):
         se = float(math.sqrt(1.0 / np.sum(w)))
         return dict(k=k, n_clusters=1, est=est, se=se, lo=est - 1.96 * se,
                     hi=est + 1.96 * se, max_weight_share=1.0,
-                    max_weight_cluster=clusters[0], df=0)
-    cw, sy = {}, {}
-    den = 0.0
-    for c in clusters:
-        idx = g == c
-        vc, yc = v[idx], y[idx]
-        a, b = _exchangeable_inverse(vc, rho)
-        if len(vc) == 1:
-            Dg = a
-            Sy = a * yc[0]
-        else:
-            s = np.sqrt(vc)
-            inv_s = 1.0 / s
-            Dg = a * np.sum(inv_s ** 2) + b * (np.sum(inv_s)) ** 2
-            Sy = a * np.sum(yc / vc) + b * np.sum(yc / s) * np.sum(inv_s)
-        den += Dg
-        cw[c] = Dg
-        sy[c] = Sy
-    est = sum(sy.values()) / den
-    meat = 0.0
-    for c in clusters:
-        idx = g == c
-        vc, yc = v[idx], y[idx]
-        a, b = _exchangeable_inverse(vc, rho)
-        e = yc - est
-        if len(vc) == 1:
-            ui = a * e[0]
-        else:
-            s = np.sqrt(vc)
-            inv_s = 1.0 / s
-            ui = a * np.sum(e / vc) + b * np.sum(e / s) * np.sum(inv_s)
-        meat += float(ui) ** 2
-    var = meat / den ** 2
-    if G > 1:
-        var *= G / (G - 1.0)
-    se = math.sqrt(max(var, 0.0))
-    if bool(_st) and G > 1:
-        tc = float(_st.t.ppf(0.975, G - 1))
-    else:
-        tc = 1.96
-    shares = {c: cw[c] / den for c in clusters}
-    top = max(shares, key=shares.get)
+                    max_weight_cluster=clusters[0], df=0, tau2=0.0, estimator=estimator)
+    code = {c: j for j, c in enumerate(clusters)}
+    j = np.array([code[c] for c in g])
+    kj = np.bincount(j).astype(float)
+    vbar = np.bincount(j, weights=v) / kj
+    ybar = np.bincount(j, weights=y) / kj
+    rho = min(max(float(rho), 0.0), 1.0)
+    # method-of-moments tau2 under the preliminary weights w0 = 1/(k_j vbar_j)
+    W0 = 1.0 / vbar                       # cluster totals k_j * w0_j
+    w0 = W0 / kj
+    S0 = float(np.sum(W0))
+    b0 = float(np.sum(W0 * ybar)) / S0
+    q = float(np.sum(w0[j] * (y - b0) ** 2))
+    null_q = G - float(np.sum(w0 * (1.0 + rho * (kj - 1.0)))) / S0   # E[Q | tau2=0]
+    slope = S0 - float(np.sum(W0 ** 2)) / S0
+    tau2 = max(0.0, (q - null_q) / slope) if slope > 0 else 0.0
+    # estimate, CR2 variance and Satterthwaite df (closed forms for an intercept
+    # with weights constant within cluster)
+    W = 1.0 / (vbar + tau2)
+    p = W / float(np.sum(W))
+    est = float(np.sum(p * ybar))
+    one_minus = np.maximum(1.0 - p, 1e-12)
+    se = math.sqrt(max(float(np.sum((p * (ybar - est)) ** 2 / one_minus)), 0.0))
+    a2 = p ** 2 / one_minus
+    denom = float(np.sum(p ** 2) + np.sum(a2) ** 2 - np.sum(a2 ** 2))
+    df = 1.0 / denom if denom > 0 else float(G - 1)
+    tc = float(_st.t.ppf(0.975, df)) if bool(_st) else 1.96
+    top = int(np.argmax(p))
     return dict(k=k, n_clusters=G, est=est, se=se, lo=est - tc * se, hi=est + tc * se,
-                max_weight_share=shares[top], max_weight_cluster=top, df=G - 1)
+                max_weight_share=float(p[top]), max_weight_cluster=clusters[top],
+                df=df, tau2=tau2, estimator=estimator)
 
 
-def three_level_re(yi, vi, cluster, study):
-    """Three-level random-effects model (effects within experiment within study).
+def _nested_eval(theta, y, v, cl, st, cl_study, derivs=False):
+    """REML log-likelihood of the nested intercept model at ``theta``.
 
-    Method-of-moments variance components (see the pipeline note).
+    ``theta = (tau2_effect, tau2_cluster, tau2_study)``; ``cl``/``st`` index the
+    cluster and study of every effect and ``cl_study`` the study of every
+    cluster.  The marginal covariance is block diagonal by study,
+    ``diag(v + t_e) + t_c * [same cluster] + t_s * [same study]``, and is
+    inverted exactly by applying Sherman-Morrison twice, in O(k).
+    """
+    t_e, t_c, t_s = theta
+    nc, ns = len(cl_study), int(st.max()) + 1
+    d = v + t_e
+    inv_d = 1.0 / d
+    a = np.bincount(cl, weights=inv_d, minlength=nc)
+    qc = 1.0 + t_c * a
+    ac = a / qc                                    # 1' A_cluster^-1 1
+    b = np.bincount(cl_study, weights=ac, minlength=ns)
+    qs = 1.0 + t_s * b
+
+    def solve(z):
+        """V^-1 z."""
+        zc = np.bincount(cl, weights=z * inv_d, minlength=nc)
+        u = (z - (t_c * zc / qc)[cl]) * inv_d      # A^-1 z
+        us = np.bincount(cl_study, weights=zc / qc, minlength=ns)
+        return u - inv_d / qc[cl] * (t_s * us / qs)[st]
+
+    x = solve(np.ones_like(y))
+    xtx = float(np.sum(x))                         # 1' V^-1 1
+    mu = float(np.dot(x, y)) / xtx
+    e = y - mu
+    r = solve(e)                                   # = P y
+    logdet = float(np.sum(np.log(d)) + np.sum(np.log(qc)) + np.sum(np.log(qs)))
+    ll = -0.5 * (logdet + math.log(xtx) + float(np.dot(e, r)))
+    out = dict(ll=ll, mu=mu, var=1.0 / xtx)
+    if not derivs:
+        return out
+
+    def csum(z):
+        return np.bincount(cl, weights=z, minlength=nc)
+
+    def ssum(z):
+        return np.bincount(st, weights=z, minlength=ns)
+
+    h = inv_d / qc[cl]                             # A^-1 1
+    cs = t_s / qs
+    tr = np.array([
+        np.sum(inv_d - (t_c / qc)[cl] * inv_d ** 2 - cs[st] * h ** 2),
+        np.sum(ac - cs[cl_study] * ac ** 2),
+        np.sum(b / qs)])
+    rr = np.array([np.dot(r, r), np.sum(csum(r) ** 2), np.sum(ssum(r) ** 2)])
+    xx = np.array([np.dot(x, x), np.sum(csum(x) ** 2), np.sum(ssum(x) ** 2)])
+    out["grad"] = 0.5 * (rr - tr + xx / xtx)
+    work = [r, csum(r)[cl], ssum(r)[st]]
+    pw = [solve(w) - x * float(np.dot(x, w)) / xtx for w in work]
+    out["ai"] = 0.5 * np.array([[float(np.dot(wk, pl)) for pl in pw] for wk in work])
+    return out
+
+
+def _nested_reml(y, v, cl, st, cl_study, free):
+    """REML variance components (average-information Newton, kept >= 0).
+
+    ``free`` flags the components that are estimated; the rest stay 0.  Returns
+    ``(theta, converged)``.
+    """
+    theta = np.zeros(3)
+    if not free.any():
+        return theta, True
+    start = max(float(np.var(y, ddof=1)) - float(np.median(v)), 0.01)
+    theta[free] = start / int(free.sum())
+    for _ in range(200):
+        cur = _nested_eval(theta, y, v, cl, st, cl_study, derivs=True)
+        grad, ai = cur["grad"], cur["ai"]
+        act = free & ((theta > 0) | (grad > 0))
+        if not act.any():
+            return theta, True
+        diag = np.maximum(np.diag(ai)[act], 1e-12)
+        try:
+            newton = np.linalg.solve(ai[np.ix_(act, act)], grad[act])
+        except np.linalg.LinAlgError:
+            newton = grad[act] / diag
+        new = None
+        for step in (newton, grad[act] / diag):    # Newton, else scaled gradient
+            for halving in range(50):
+                cand = theta.copy()
+                cand[act] = np.maximum(theta[act] + step * 0.5 ** halving, 0.0)
+                if _nested_eval(cand, y, v, cl, st, cl_study)["ll"] > cur["ll"]:
+                    new = cand
+                    break
+            if new is not None:
+                break
+        if new is None:                            # no uphill step left
+            break
+        moved = float(np.max(np.abs(new - theta)))
+        theta = new
+        if moved < 1e-10 * (1.0 + float(np.max(theta))):
+            break
+    else:
+        return theta, False
+    return _nested_polish(theta, y, v, cl, st, cl_study, free), True
+
+
+def _nested_polish(theta, y, v, cl, st, cl_study, free):
+    """Newton steps judged by the score, past the log-likelihood's rounding noise.
+
+    Keeps the result independent of row order to well within the 1e-9 parity
+    tolerance between the app and the published tables.
+    """
+    def score(t):
+        r = _nested_eval(t, y, v, cl, st, cl_study, derivs=True)
+        act = free & ((t > 0) | (r["grad"] > 0))
+        return r, act, float(np.max(np.abs(r["grad"][act]))) if act.any() else 0.0
+
+    cur, act, size = score(theta)
+    for _ in range(30):
+        if size == 0.0:
+            break
+        try:
+            step = np.linalg.solve(cur["ai"][np.ix_(act, act)], cur["grad"][act])
+        except np.linalg.LinAlgError:
+            break
+        cand = theta.copy()
+        cand[act] = np.maximum(theta[act] + step, 0.0)
+        nxt, nxt_act, nxt_size = score(cand)
+        if not nxt_size < size:
+            break
+        theta, cur, act, size = cand, nxt, nxt_act, nxt_size
+    return theta
+
+
+def three_level_re(yi, vi, cluster, study, effect_level=True):
+    """Multilevel random-effects model: effects in experiments in studies (REML).
+
+    ``y = mu + u_study + u_experiment + u_effect + sampling error``, i.e.
+    ``metafor::rma.mv(yi, vi, random = ~ 1 | study/cluster/effect)``.  The
+    estimate is GLS under the block-structured marginal covariance and
+    ``se = sqrt(1 / 1'V^-1 1)`` with a normal 95% interval, so dependent
+    contrasts of one study are not counted as independent.
+
+    ``effect_level=False`` drops the contrast-level component
+    (``~ 1 | study/cluster``), which assumes that all contrasts of one
+    experiment share one true effect.
+
+    A component the data cannot separate from the level above it (no study with
+    two experiments, no experiment with two contrasts, a single study) is fixed
+    at 0 and its variance is carried by the level above.
+
+    ``tau2_study`` / ``tau2_cluster`` / ``tau2_effect`` are the variances
+    between studies, between experiments of one study and between contrasts of
+    one experiment; ``i2`` is the share of all three in the total variance.
     """
     y = np.asarray(yi, float)
     v = np.asarray(vi, float)
@@ -633,39 +775,39 @@ def three_level_re(yi, vi, cluster, study):
     y, v, g, s = y[m], v[m], g[m], s[m]
     k = len(y)
     nan = dict(k=k, n_clusters=0, n_studies=0, est=np.nan, se=np.nan, lo=np.nan,
-               hi=np.nan, tau2_cluster=np.nan, tau2_study=np.nan, i2=np.nan)
+               hi=np.nan, tau2_cluster=np.nan, tau2_study=np.nan,
+               tau2_effect=np.nan, i2=np.nan, estimator="REML", converged=False)
     if k == 0:
         return nan
-    clusters, studies = _cluster_seq(g), _cluster_seq(s)
-    num = den = 0.0
-    for c in clusters:
-        idx = g == c
-        if idx.sum() < 2:
-            continue
-        w = 1.0 / v[idx]
-        yc = y[idx]
-        W = float(np.sum(w))
-        ybar = float(np.sum(w * yc)) / W
-        q = float(np.sum(w * (yc - ybar) ** 2))
-        cg = W - float(np.sum(w ** 2)) / W
-        num += q - (idx.sum() - 1)
-        den += cg
-    tau2_c = max(0.0, num / den) if den > 0 else 0.0
-    thetas, vs = [], []
-    for st in studies:
-        idx = s == st
-        w = 1.0 / (v[idx] + tau2_c)
-        thetas.append(float(np.sum(w * y[idx]) / np.sum(w)))
-        vs.append(float(1.0 / np.sum(w)))
-    r = dl_random(thetas, vs)
-    tau2_s = float(r["tau2"]) if np.isfinite(r["tau2"]) else 0.0
-    w = 1.0 / (v + tau2_c + tau2_s)
-    est = float(np.sum(w * y) / np.sum(w))
-    se = float(math.sqrt(1.0 / np.sum(w)))
-    return dict(k=k, n_clusters=len(clusters), n_studies=len(studies),
+    studies = _cluster_seq(s)
+    study_code = {x: i for i, x in enumerate(studies)}
+    st = np.array([study_code[x] for x in s])
+    # experiments are nested in studies: key them by (study, cluster)
+    pairs = {}
+    cl = np.array([pairs.setdefault(key, len(pairs)) for key in zip(s, g)])
+    cl_study = np.array([study_code[key[0]] for key in pairs])
+    free = np.array([
+        effect_level and k > len(pairs),            # an experiment with 2+ contrasts
+        len(pairs) > len(studies),                  # a study with 2+ experiments
+        len(studies) > 1])
+    if k > 1:
+        theta, converged = _nested_reml(y, v, cl, st, cl_study, free)
+    else:
+        theta, converged = np.zeros(3), True
+    fit = _nested_eval(theta, y, v, cl, st, cl_study)
+    est, se = fit["mu"], math.sqrt(fit["var"])
+    total = float(np.sum(theta))
+    i2 = 0.0
+    if k > 1:
+        w = 1.0 / v
+        spread = float(np.sum(w) ** 2 - np.sum(w ** 2))
+        typical = (k - 1) * float(np.sum(w)) / spread
+        i2 = 100.0 * total / (total + typical)
+    return dict(k=k, n_clusters=len(_cluster_seq(g)), n_studies=len(studies),
                 est=est, se=se, lo=est - 1.96 * se, hi=est + 1.96 * se,
-                tau2_cluster=tau2_c, tau2_study=tau2_s, i2=r["i2"])
-
+                tau2_cluster=float(theta[1]), tau2_study=float(theta[2]),
+                tau2_effect=float(theta[0]), i2=i2, estimator="REML",
+                converged=bool(converged))
 
 def max_weight_share(yi, vi, cluster, tau2=0.0):
     """Largest cluster share of inverse-variance weight ``1/(vi + tau2)``."""
@@ -703,6 +845,7 @@ def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
         "three_k": tl["k"], "three_est": tl["est"], "three_se": tl["se"],
         "three_lo": tl["lo"], "three_hi": tl["hi"], "tau2_cluster": tl["tau2_cluster"],
         "tau2_study": tl["tau2_study"], "three_i2": tl["i2"],
+        "tau2_effect": tl["tau2_effect"], "three_converged": tl["converged"],
         "n_clusters": tl["n_clusters"], "n_studies": tl["n_studies"],
     }
     for rho in rho_values:
@@ -712,6 +855,7 @@ def pool_dependence(yi, vi, cluster, study, rho_values=(0.5, 0.8)):
             f"{tag}_est": r["est"], f"{tag}_se": r["se"],
             f"{tag}_lo": r["lo"], f"{tag}_hi": r["hi"],
             f"{tag}_df": r["df"], f"{tag}_n_clusters": r["n_clusters"],
+            f"{tag}_tau2": r["tau2"],
             f"max_weight_share_{tag}": r["max_weight_share"],
             f"max_weight_cluster_{tag}": r["max_weight_cluster"],
         })

@@ -746,9 +746,16 @@
       ["k", "Studies", ...EST_COLS, "I² (%)", "τ² (DL)"],
       [{ k: head.k, Studies: head.n_studies, ...estCells(head), "I² (%)": fmt(head.dl_i2, 0),
          "τ² (DL)": fmt(head.dl_tau2, 3) }]) : "";
+    // Tables published before the contrast-level component existed carry no
+    // tau2_effect; their tau2_cluster was the spread between contrasts.
+    const hasEffectLevel = head && num(head.tau2_effect) !== null;
     const varBlock = head && num(head.tau2_study) !== null
       ? summaryBlock("Variance components (multilevel model)", ["Level", "τ²"], [
-          { Level: "Between contrasts of one experiment", "τ²": fmt(head.tau2_cluster, 3) },
+          { Level: "Between contrasts of one experiment",
+            "τ²": fmt(hasEffectLevel ? head.tau2_effect : head.tau2_cluster, 3) },
+          ...(hasEffectLevel
+            ? [{ Level: "Between experiments of one study", "τ²": fmt(head.tau2_cluster, 3) }]
+            : []),
           { Level: "Between studies", "τ²": fmt(head.tau2_study, 3) },
         ])
       : "";

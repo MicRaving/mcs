@@ -1159,9 +1159,11 @@ def _apa_context(payload):
     else:
         methods.append({"heading": "Statistical analysis", "paragraphs": [
             f"Random-effects models were fitted for the {layer_label} under the specification "
-            f"'{spec_label}' ({excl_label}). Dependent contrasts are handled with a three-level "
-            f"random-effects model (effects within experiments within studies) and cluster-robust "
-            f"(RVE) standard errors clustered on the experiment × control-arm unit; the "
+            f"'{spec_label}' ({excl_label}). Dependent contrasts are handled with a multilevel "
+            f"random-effects model (effects within experiments within studies; variance "
+            f"components by REML, generalised least squares) and with robust variance "
+            f"estimation (correlated-effects weights, ρ = .5, CR2 correction with "
+            f"Satterthwaite degrees of freedom) clustered on the experiment × control-arm unit; the "
             f"DerSimonian–Laird, two-level (effects nested in studies) and fixed-effect "
             f"study-clustered (CR1) estimates are reported as comparisons. Meta-regression "
             f"coefficients use the cluster-robust covariance with a t(G−1) reference. "
