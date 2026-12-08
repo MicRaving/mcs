@@ -1819,6 +1819,7 @@
         inp.placeholder = "—";
         inp.setAttribute("aria-label", def.label || def.name);
         inp.addEventListener("input", () => commit(emptyAsNull(def) ? (inp.value.trim() || null) : inp.value));
+        inp.addEventListener("keydown", coderEnter);
         return inp;
       }
     }
@@ -3290,10 +3291,17 @@
     afterEditorBuilt();
   }
 
+  /* Coder mode: a result or outcome editor built after the form numbers its
+     choices like the rest of the form. */
+  function numberEditorChoices() {
+    if (state.coderMode) $$("#form .dv-card .field, #form .out-card .field").forEach(coderChoiceFor);
+  }
+
   function afterEditorBuilt() {
     if (state.coderMode) {
       $$("#form .dv-card .field").forEach((r) => { if (!fieldIndex.get(r.dataset.field)) r.classList.remove("manual"); });
     }
+    numberEditorChoices();
     refreshMarkButtons();
     renderCompareGutter();
   }
@@ -3508,9 +3516,13 @@
         const def = dvDef(field);
         if (row && def && !row.contains(document.activeElement)) {
           const fresh = resultField(rec, i, def);
-          if (fresh) row.replaceWith(fresh);
+          if (fresh) {
+            row.replaceWith(fresh);
+            if (state.coderEl === row) { state.coderEl = fresh; fresh.classList.add("coder-focus"); }
+          }
         }
       });
+      numberEditorChoices();
       paintEditorState(card, rec, i);
     }
     const tr = resultRowEl(i);
@@ -3578,6 +3590,7 @@
       sel.replaceWith(inp);
       inp.focus();
     });
+    sel.addEventListener("keydown", coderEnter);   // Space still opens the list
     wrap.appendChild(sel);
     return wrap;
   }
@@ -3647,6 +3660,7 @@
       if (tr) paintResultRow(tr, rec, i);
     });
     inp.addEventListener("change", () => rowEdited(rec, i, name));
+    inp.addEventListener("keydown", coderEnter);
     const wrap = el("div");
     wrap.append(inp, list);
     return wrap;
@@ -4349,6 +4363,7 @@
     };
     redraw("groups", (body) => fillGroups(rec, body));
     redraw("outcomes", (body) => fillOutcomes(rec, body, currentFieldQuery()));
+    numberEditorChoices();
     renderCompareGutter();
   }
 
@@ -5592,7 +5607,7 @@
       if (!shown(theirs)) return null;
       const same = valuesEqual(pick(mineRec, elm, name), theirs);
       const s = el("span", "compare-val " + (same ? "match" : "mismatch"),
-        fmtCompareVal(theirs, fieldIndex.get(name)));
+        fmtCompareVal(theirs, elm.closest(".dv-card, .out-card") ? dvDef(name) : fieldIndex.get(name)));
       s.title = "Compare (" + (state.compareCoder || "") + ")" +
         (title ? ": " + title : "") + (same ? " — matches your value" : " — differs from your value");
       return s;
@@ -5612,14 +5627,14 @@
     });
     // DV metric cells: left of the input
     $$("#form .dv-grid-input[data-field]").forEach((inp) => {
-      const b = badge(inp, inp.dataset.field, inp.dataset.field);
+      const b = badge(inp, inp.dataset.field, (dvDef(inp.dataset.field) || {}).label);
       if (!b) return;
       if (inp.parentElement) inp.parentElement.classList.add("has-compare");
       if (inp.parentNode) inp.parentNode.insertBefore(b, inp);
     });
     // DV timepoint inputs (flex row)
     $$("#form .dv-tp[data-field]").forEach((inp) => {
-      const b = badge(inp, inp.dataset.field, inp.dataset.field);
+      const b = badge(inp, inp.dataset.field, (dvDef(inp.dataset.field) || {}).label);
       if (b && inp.parentNode) inp.parentNode.insertBefore(b, inp);
     });
   }
@@ -6370,7 +6385,7 @@
 
   function coderApplyNumber(n) {
     const name = state.coderField;
-    if (!name || !fieldIndex.get(name)) return false;
+    if (!name) return false;
     // the focused row itself: DV cards repeat the same field names
     const own = state.coderEl && state.coderEl.isConnected && state.coderEl.dataset.field === name
       && state.coderEl.classList.contains("field");
@@ -6435,7 +6450,7 @@
      buttons beneath a list. */
   function coderChoiceFor(row) {
     const choice = choiceOf(row);
-    if (!choice || choice.choices.length < 2) return;
+    if (!choice || choice.choices.length < 2 || row.querySelector(".coder-key")) return;
     if (choice.buttons) {
       choice.buttons().slice(0, 9).forEach((b, i) => {
         b.insertBefore(el("span", "coder-key", String(i + 1)), b.firstChild);
@@ -6499,7 +6514,11 @@
     if (on) {
       rows.forEach((r) => {
         const def = fieldIndex.get(r.dataset.field);
-        if (!def) { r.classList.remove("manual"); return; }  // result / outcome fields stay visible
+        if (!def) {                              // result / outcome fields stay visible
+          r.classList.remove("manual");
+          if (r.closest(".dv-card, .out-card")) coderChoiceFor(r);
+          return;
+        }
         const inDv = !!r.closest(".dv-card");
         // A field that carries a saved (green) source location stays codable in
         // coder mode, even if it would otherwise be manual (e.g. a free-text
