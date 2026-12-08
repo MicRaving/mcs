@@ -1,0 +1,80 @@
+"""Timepoint terms are words; examples are labels that occur in the corpus."""
+import pytest
+
+import analysis_multiverse_meta as AM
+import contract as CT
+import metaanalysis as MA
+
+POST, PERSIST, BOTH, NONE = "posttest", "persistence", "posttest and pre->post", "none"
+
+
+def question(dv):
+    post, follow, spans = AM.timing(dv)
+    if follow:
+        return PERSIST
+    return (BOTH if spans else POST) if post else NONE
+
+
+@pytest.mark.parametrize("t1, t2, posttest_type, label, expected", [
+    # "follow" inside another word is not a follow-up
+    ("post", None, 1, "Warning vs control, accounts with many followers (post)", POST),
+    ("post", None, 5, "Intervention vs control on followers", POST),
+    ("pre", "post", 5, "Shares by the users' followers", BOTH),
+    ("post", None, 1, "Unfollow intentions: treatment vs control", POST),
+    ("post", None, 1, "Instruction to follow the source vs control", POST),
+    # follow-ups, in the fields or named in the label
+    ("followup_2w", None, 2, "Inoculation vs control", PERSIST),
+    ("follow-up", None, 2, "", PERSIST),
+    ("follow_up", None, None, "", PERSIST),
+    ("followup_78w", None, 2, "", PERSIST),
+    ("followup_next_academic_year", None, 2, "", PERSIST),
+    ("followup_2w_W3", None, 2, "", PERSIST),
+    ("post+followup_pooled", None, 3, "", PERSIST),
+    ("Time 2 (7-day)", None, 2, "", PERSIST),
+    ("T2_2weeks", None, 2, "", PERSIST),
+    ("post", None, 1, "Treatment vs control at the one-week follow-up", PERSIST),
+    ("T0", "T3", 3, "", PERSIST),
+    # waves are resolved by posttest_type
+    ("wave3", None, 2, "", PERSIST),
+    ("wave2", None, 1, "", POST),
+    # immediate posttests
+    ("post", None, 1, "posttest, 1 week after instruction began (14-week campaign)", POST),
+    ("T1_immediate", None, 1, "", POST),
+    ("Time 1 (immediate)", None, 1, "", POST),
+    ("post_w2", None, 1, "", POST),
+    ("first_endline_immediate", None, 1, "", POST),
+    ("post (time 2)", None, 1, "", POST),
+    ("T2", None, 1, "", POST),
+    (None, None, 1, "", POST),
+    ("cross_sectional", None, 4, "", POST),
+    # pre->post contrasts
+    ("pre", "post", 1, "", BOTH),
+    ("baseline", "endline (3-5 months)", 2, "", BOTH),
+    ("baseline_W1", "post_W2", 1, "", BOTH),
+    ("before_labeling", "after_labeling", 5, "", BOTH),
+    ("pre_verification", "post_verification", 1, "", BOTH),
+    ("change_post_pre", None, 1, "", BOTH),
+    ("change", None, 1, "", BOTH),
+    # nothing to assign
+    ("baseline_W1", None, 2, "", NONE),
+    ("change_T2_minus_T1", None, 2, "", NONE),
+])
+def test_corpus_labels(t1, t2, posttest_type, label, expected):
+    dv = {"timepoint_1": t1, "timepoint_2": t2, "posttest_type": posttest_type,
+          "comparison_label": label}
+    assert question(dv) == expected
+
+
+@pytest.mark.parametrize("label", ["followers", "unfollow", "following the news", "fuller",
+                                   "expressed", "prebunking"])
+def test_words_are_not_matched_inside_other_words(label):
+    assert not CT.says_followup(label)
+    assert not CT.says_pre(label)
+    assert CT.classify_timepoint(label) == "other"
+
+
+def test_the_workbook_router_agrees_about_followers():
+    dv = {"timepoint_1": "post", "comparison_label": "reach among followers"}
+    assert MA.dv_bucket(dv) == "posttest"
+    dv["comparison_label"] = "effect at follow up"
+    assert MA.dv_bucket(dv) == "followup"

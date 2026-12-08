@@ -64,6 +64,7 @@ import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
+import contract as CT  # noqa: E402  (canonical timepoint terms)
 from stat_core import arm_n, coded_yi, first_num, r_to_g, t_to_g  # noqa: E402  (shared rules)
 
 sys.path.insert(0, os.path.join(ROOT, "Scripts", "analysis"))
@@ -138,36 +139,37 @@ PRE_TOKENS = {"pre", "pretest", "baseline", "t1", "w1", "pre_t1", "pre_t1_t2_t3_
 POST_TOKENS = {"post", "posttest", "t2", "w2", "post_decision", "endline", "first_endline_immediate",
                "post_t4", "post_w2", "t1_immediate", "immediate_post", "post_intervention_1",
                "post-intervention", "post_test", "wave2", "endline_immediate"}
-FOLLOW_RE = re.compile(r"follow|_w\d|\bweek|month|\b\d+\s*w\b|\b\d+_?m\b|\b\d+_?d\b|\bday|"
-                       r"\d+mo\b|\d+month|\d+week|\d+_week|\d+w\b|\d+m\b", re.I)
+#: Delay words of a timepoint field that names no known measurement ("1_week").
+DELAY_RE = re.compile(r"_w\d|\bweek|month|\b\d+\s*w\b|\b\d+_?m\b|\b\d+_?d\b|\bday|"
+                      r"\d+mo\b|\d+month|\d+week|\d+_week|\d+w\b|\d+m\b", re.I)
 
 
 def timing(dv):
     """Classify a coded contrast's timepoint: (is_immediate_post, is_followup, spans_pre_post).
 
-    Follow-up detection reads the **timepoint fields** (``timepoint_1``/``timepoint_2``)
-    only.  The free-text ``comparison_label`` frequently names the timing of the
-    *immediate* posttest ("posttest, 1 week after instruction") or the *intervention
-    duration* ("14-week campaign"), so a duration word there must not mark a delayed
-    measurement -- only an explicit "follow" in the label does.  An explicit post
-    token in the timepoint fields also overrides a bare wave token
-    ("post_w2" is the immediate posttest, not a follow-up wave).
+    Each of ``timepoint_1``/``timepoint_2`` goes through the canonical classifier
+    (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
+    ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
+    marks a posttest.  The free-text ``comparison_label`` names the timing of the
+    immediate posttest or the length of an intervention as often as a delay, so
+    only the term "follow-up" itself counts there ("followers" does not).
     """
-    t1, t2 = norm_tp(dv.get("timepoint_1")), norm_tp(dv.get("timepoint_2"))
-    tt = (t1 + " " + t2).strip()
-    label = str(dv.get("comparison_label") or "").lower()
-    pre = any(tok and tok in t1 for tok in PRE_TOKENS) or any(tok and tok in t2 for tok in PRE_TOKENS)
-    pre = pre or bool(re.search(r"\bpre\b|baseline|pretest", tt))
-    post = (t1 in POST_TOKENS or t2 in POST_TOKENS) or ("post" in t1 or "post" in t2)
+    pre = post = follow = delayed = False
+    for slot in ("timepoint_1", "timepoint_2"):
+        raw = dv.get(slot)
+        text = str(raw).strip().lower() if raw is not None else ""
+        # a cross-sectional measurement is the study's posttest, not a pretest
+        if text in ("", "none", "nan", "cross_sectional", "cross-sectional"):
+            continue
+        bucket = SC.classify_timepoint(raw, dv=dv)
+        post = post or bucket == "post" or CT.says_post(text)
+        follow = follow or bucket == "followup"
+        # a coded change starts at an earlier measurement
+        pre = pre or bucket in ("pre", "change") or CT.says_pre(text)
+        delayed = delayed or (bucket == "other" and bool(DELAY_RE.search(text)))
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
-    follow = "follow" in t1 or "follow" in t2 or bool(FOLLOW_RE.search(tt))
-    # A wave / duration token in the timepoint fields is a delayed measurement only
-    # when the same field does not also carry an explicit post marker ("post_w2").
-    if post and "follow" not in tt:
-        follow = False
-    # The free-text label signals a delayed measurement only via the explicit word.
-    follow = follow or ("follow" in label)
+    follow = follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
     return bool(post), bool(follow), bool(spans)
 

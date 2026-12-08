@@ -319,13 +319,36 @@ FOLLOWUP_EXACT = {
     "time 2 (7-day)", "peii", "peiii", "t2_2weeks",
 }
 PRE_EXACT = {
-    "cross_sectional", "cross-sectional", "label_present",
+    "cross_sectional", "cross-sectional", "label_present", "predifference",
 }
 T_LABEL_EXACT = {
     "T0": "pre", "T1": "pre", "T2": "post", "T3": "followup", "T4": "followup",
     "t0": "pre", "t1": "pre", "t2": "post", "t3": "post", "t4": "post",
 }
 TIMEPOINT_STUDY_OVERRIDES = {}
+
+# Timepoint terms are matched as WORDS ("_", "-" and digits separate words), so
+# "followers" or "unfollow" is not a follow-up and "expressed" is not a pretest.
+_FOLLOWUP_TERM = re.compile(r"(?<![a-z])(?:follow[\s_-]?ups?|fu)(?![a-z])", re.I)
+_PRE_TERM = re.compile(
+    r"(?<![a-z])(?:pre(?![a-z])|pre[\s_-]?(?:test|treat[a-z]*|training|intervention|exposure)"
+    r"|baseline|before(?![a-z]))", re.I)
+_POST_TERM = re.compile(r"(?<![a-z])post", re.I)
+
+
+def says_followup(text):
+    """True when ``text`` names a follow-up measurement ("follow-up", "followup_2w")."""
+    return bool(_FOLLOWUP_TERM.search(str(text or "")))
+
+
+def says_pre(text):
+    """True when ``text`` names a pretest / baseline measurement."""
+    return bool(_PRE_TERM.search(str(text or "")))
+
+
+def says_post(text):
+    """True when a word of ``text`` starts with "post" (posttest, post_w2, ...)."""
+    return bool(_POST_TERM.search(str(text or "")))
 
 
 def _wave_bucket(dv, label):
@@ -375,10 +398,9 @@ def classify_timepoint(label, dv=None, study_key=None):
         return "pre"
     if "wave" in s:
         return _wave_bucket(dv, s)
-    if "follow" in s or s.startswith("fu"):
+    if says_followup(s):
         return "followup"
-    if ("pre" in s or "baseline" in s or "pretreat" in s or "before" in s
-            or s in ("base", "cross_sectional")):
+    if says_pre(s) or s in ("base", "cross_sectional"):
         return "pre"
     if "change" in s or "minus" in s:
         return "change"

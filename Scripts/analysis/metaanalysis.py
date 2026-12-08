@@ -48,6 +48,7 @@ sys.path.insert(0, SCRIPTS)
 import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402
+import contract as CT  # noqa: E402  (canonical timepoint terms)
 import analysis_log as AL  # noqa: E402  (durable drop log, Results/analysis_log.jsonl)
 
 try:  # console-safe output for study names with non-cp1252 characters
@@ -120,7 +121,7 @@ def dv_timing(dv):
     label = str(dv.get("comparison_label") or "").lower()
     pre = c1 == "pre" or c2 == "pre" or "baseline" in label or "pretest" in label
     post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
-    follow = c1 == "followup" or c2 == "followup" or "follow" in label
+    follow = c1 == "followup" or c2 == "followup" or CT.says_followup(label)
     spans = bool(pre and post)
     return bool(pre), bool(post), bool(follow), spans
 
