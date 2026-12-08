@@ -530,25 +530,23 @@
   function interventionEditor(rec, inter, i) {
     const row = el("div", "iv-editor");
 
-    const typeSel = el("select", "select iv-type");
-    const cur = inter.Intervention_Type || "";
-    const vocab = interventionTypes();
-    const opts = vocab.includes(cur) || !cur ? vocab : vocab.concat([cur]);
-    // the arm type shows its human label (the stored value stays the token)
-    const itField = fieldIndex.get("Intervention_Type") || {};
-    const itLabels = (itField.vocab_labels && typeof itField.vocab_labels === "object") ? itField.vocab_labels : {};
-    if (!cur) typeSel.appendChild(new Option("— choose type —", ""));
-    opts.forEach((v) => typeSel.appendChild(new Option(itLabels[v] || v, v)));
-    typeSel.value = cur;
-    typeSel.title = "Intervention type";
-    typeSel.addEventListener("change", () => {
-      inter.Intervention_Type = typeSel.value;
+    // the same control as in the form: names on screen, the token is stored
+    const typeDef = Object.assign(
+      interventionTypeField(fieldIndex.get("Intervention_Type") || {}),
+      { name: "Intervention_Type", label: "Intervention type" });
+    const typeCtl = selectControl(typeDef, inter.Intervention_Type || "", (v) => {
+      inter.Intervention_Type = v === null ? "" : v;
       touch();
-      // Defer the rebuild to the next frame: destroying the <select> while its
-      // native popup is still closing orphans the popup/arrow mid-animation.
-      requestAnimationFrame(() => renderForm());
+      // the type decides which module fields show: rebuild on the next frame
+      // and put the focus back on this control
+      requestAnimationFrame(() => {
+        renderForm();
+        const again = $("#interventions-panel .iv-type");
+        if (again) again.csChoice.focus();
+      });
     });
-    row.appendChild(typeSel);
+    typeCtl.classList.add("iv-type");
+    row.appendChild(typeCtl);
 
     row.appendChild(el("span", "iv-id mono", inter.Intervention_ID || ""));
 
@@ -1201,22 +1199,439 @@
     return row;
   }
 
+  /* ------------------------------------------------------------ choice text */
+  /* The coding form shows a level by its name ("Lab"); the stored code lives in
+     the tooltip.  CS.optionText ("1 - Lab") stays for the scheme editor. */
+  const SEG_MAX = 6;           // more options than this become a searchable list
+  const SEG_LABEL_MAX = 32;    // longest label a button may carry
+  const SEG_TOTAL_MAX = 100;   // ...and all labels of one row together
+
+  const isBlankVal = (v) => v === null || v === undefined || v === "";
+  const dropRemark = (text) => text.replace(/\s*\(.*\)\s*$/, "") || text;
+
+  function plainLabel(value, full) {
+    let text = String(full);
+    // a bare token without a display name reads as words
+    if (text === String(value) && /^[a-z0-9]+(_[a-z0-9]+)+$/.test(text)) text = text.replace(/_/g, " ");
+    // instructions to the coder belong in the tooltip, not on the option
+    text = text.replace(/\s*\((?:specify|say)\b[^()]*\)\s*$/i, "");
+    return /^[a-z]{2}/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
+  }
+
+  /* Every level a field offers: [{value, label, title}], value as stored. */
+  function choicesOf(def) {
+    const names = def.vocab_labels && typeof def.vocab_labels === "object" ? def.vocab_labels : {};
+    const single = def.editor === "select";
+    let raw;
+    if (!single && def.vocab && def.vocab.length) raw = def.vocab;
+    else if (def.options && def.options.length) raw = def.options;
+    else raw = single ? [] : Object.keys(names);
+    return raw.map((o) => {
+      const isObj = !!o && typeof o === "object";
+      const value = isObj ? o.value : o;
+      const full = String(names[String(value)] || (isObj && o.label) || value);
+      return {
+        value,
+        label: plainLabel(value, full),
+        title: String(value) === full ? full : `${full} (saved as ${value})`,
+      };
+    });
+  }
+
+  /* Button texts for a short list, or null when it needs a searchable list. */
+  function shortLabels(choices) {
+    if (!choices.length || choices.length > SEG_MAX) return null;
+    const fits = (labels) => labels.every((l) => l.length <= SEG_LABEL_MAX)
+      && labels.reduce((n, l) => n + l.length, 0) <= SEG_TOTAL_MAX;
+    const full = choices.map((c) => c.label);
+    if (fits(full)) return full;
+    const cut = full.map(dropRemark);     // drop "(…)" when that stays unambiguous
+    return new Set(cut).size === cut.length && fits(cut) ? cut : null;
+  }
+
+  /* The two button texts of a two-level field. */
+  function pairLabels(choices) {
+    const full = choices.map((c) => c.label);
+    const [off, on] = full.map(dropRemark);
+    const low = off.toLowerCase();
+    if (low === "not" || low === "no" || (/^(not|no) /.test(low) && on.length > 28)) return ["No", "Yes"];
+    return off === on ? full : [off, on];
+  }
+
+  /* ------------------------------------------------------------ plumbing */
+  /* A custom control reports a pick like a native one: a bubbling "change"
+     from inside its row, with the value already written when the form's own
+     listeners (compare gutter, coder mode, derived effects) read it. */
+  function fireChange(root, write) {
+    root.addEventListener("change", write, { once: true });
+    root.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function rowKey(row) {
+    const card = row.closest(".dv-card");
+    return { field: row.dataset.field, dv: card ? card.dataset.dv : null };
+  }
+
+  function findRow(key) {
+    const sel = `.field[data-field="${String(key.field).replace(/"/g, '\\"')}"]`;
+    return $(key.dv === null ? `#form ${sel}` : `#form .dv-card[data-dv="${key.dv}"] ${sel}`);
+  }
+
+  /* Coder mode: a pick made with the mouse or from a list moves on, like a
+     number key.  Call BEFORE writing (the write may re-render the row), then
+     call the returned function. */
+  function coderAdvancer(root) {
+    const row = state.coderMode ? root.closest("#form .field") : null;
+    if (!row) return () => {};
+    const key = rowKey(row);
+    return () => setTimeout(() => {
+      const now = row.isConnected ? row : findRow(key);
+      if (!now) return;
+      state.coderEl = now;
+      state.coderField = key.field;
+      coderAdvance();
+    }, 40);
+  }
+
+  /* Coder mode: Enter accepts the variable and goes to the next one. */
+  function coderEnter(e) {
+    if (!state.coderMode || e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const row = e.target.closest("#form .field");
+    if (!row) return false;
+    e.preventDefault();
+    state.coderEl = row;
+    state.coderField = row.dataset.field;
+    coderAdvance();
+    return true;
+  }
+
+  /* A field other fields depend on re-renders the form: keep the focus (and an
+     open list) on the variable the coder is working on. */
+  function rerenderKeepingPlace() {
+    let row = document.activeElement && document.activeElement.closest
+      ? document.activeElement.closest("#form .field") : null;
+    let query = null;
+    if (picker) {
+      const open = picker.anchor.closest("#form .field");
+      if (open) { row = open; query = picker.query(); }
+    }
+    const key = row ? rowKey(row) : null;
+    closePicker();
+    renderForm();
+    const next = key && findRow(key);
+    if (!next) return;
+    const choice = next.querySelector(".cs-choice");
+    if (choice) {
+      if (query !== null && choice.csChoice.open) choice.csChoice.open(query);
+      else choice.csChoice.focus();
+    } else {
+      const inp = next.querySelector("input, textarea");
+      if (inp) inp.focus({ preventScroll: true });
+    }
+  }
+
+  /* ------------------------------------------------------------ floating layer */
+  /* Help texts and option lists float above the page (the section cards clip
+     their content) but stay inside the scrolling pane they belong to. */
+  function placeFloating(pop, anchor, minWidth, maxHeight) {
+    if (!anchor.isConnected || !anchor.getClientRects().length) return false;
+    const a = anchor.getBoundingClientRect();
+    const view = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const pane = anchor.closest(".pane-body");
+    const p = pane ? pane.getBoundingClientRect() : view;
+    const box = {
+      left: Math.max(p.left, 0), right: Math.min(p.right, innerWidth),
+      top: Math.max(p.top, 0), bottom: Math.min(p.bottom, innerHeight),
+    };
+    if (a.bottom < box.top || a.top > box.bottom) return false;
+    // a pane too short to hold it (phone layout): use the window instead
+    if (Math.max(box.bottom - a.bottom, a.top - box.top) < 170) Object.assign(box, view);
+    const width = Math.min(Math.max(a.width, minWidth), box.right - box.left - 8);
+    const below = box.bottom - a.bottom - 8, above = a.top - box.top - 8;
+    pop.style.width = `${width}px`;
+    pop.style.maxHeight = "";
+    const wanted = Math.min(pop.scrollHeight, maxHeight);
+    const up = below < wanted && above > below;
+    pop.style.maxHeight = `${Math.min(maxHeight, up ? above : below)}px`;
+    pop.style.left = `${Math.max(box.left + 4, Math.min(a.left, box.right - width - 4))}px`;
+    pop.style.top = up ? "auto" : `${a.bottom + 4}px`;
+    pop.style.bottom = up ? `${innerHeight - a.top + 4}px` : "auto";
+    return true;
+  }
+
+  /* Keeps a floating element with its anchor and closes it on outside clicks. */
+  function followAnchor(pop, anchor, minWidth, maxHeight, close) {
+    const place = () => { if (!placeFloating(pop, anchor, minWidth, maxHeight)) close(); };
+    const onScroll = (e) => { if (!pop.contains(e.target)) place(); };
+    const onDown = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) close(); };
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", place);
+    document.addEventListener("pointerdown", onDown, true);
+    const watch = new MutationObserver(() => { if (!anchor.isConnected) close(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return {
+      place,
+      stop() {
+        window.removeEventListener("scroll", onScroll, true);
+        window.removeEventListener("resize", place);
+        document.removeEventListener("pointerdown", onDown, true);
+        watch.disconnect();
+      },
+    };
+  }
+
+  let helpOpen = null;       // {btn, pop, follow, pinned}
+  let helpTimer = null;
+
+  function closeHelp() {
+    clearTimeout(helpTimer);
+    if (!helpOpen) return;
+    const { btn, pop, follow, onKey } = helpOpen;
+    helpOpen = null;
+    follow.stop();
+    document.removeEventListener("keydown", onKey, true);
+    btn.setAttribute("aria-expanded", "false");
+    pop.remove();
+  }
+
+  function openHelp(btn, text, pinned) {
+    if (helpOpen && helpOpen.btn === btn) { helpOpen.pinned = helpOpen.pinned || pinned; return; }
+    closeHelp();
+    const pop = el("div", "cs-pop help-pop", text);
+    pop.setAttribute("role", "tooltip");
+    (btn.closest("dialog") || document.body).appendChild(pop);
+    const follow = followAnchor(pop, btn, 320, 360, closeHelp);
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeHelp();
+    };
+    document.addEventListener("keydown", onKey, true);
+    pop.addEventListener("mouseenter", () => clearTimeout(helpTimer));
+    pop.addEventListener("mouseleave", () => leaveHelp());
+    helpOpen = { btn, pop, follow, onKey, pinned };
+    btn.setAttribute("aria-expanded", "true");
+    follow.place();
+  }
+
+  function leaveHelp() {
+    clearTimeout(helpTimer);
+    if (helpOpen && !helpOpen.pinned) helpTimer = setTimeout(closeHelp, 220);
+  }
+
+  /* The scheme's description, with "3 - Name:" level lines shown as "Name:". */
+  function helpText(def) {
+    const codes = new Set(choicesOf(def).map((c) => String(c.value)));
+    return String(def.description).split("\n").map((line) => {
+      const m = line.match(/^(\S+) - /);
+      return m && codes.has(m[1]) ? line.slice(m[0].length) : line;
+    }).join("\n");
+  }
+
+  function helpButton(def) {
+    const btn = el("button", "help-btn");     // the "i" is drawn by CSS
+    btn.type = "button";
+    btn.tabIndex = -1;                        // F1 on the field opens it
+    btn.setAttribute("aria-label", `About ${def.label || def.name}`);
+    btn.setAttribute("aria-expanded", "false");
+    btn.addEventListener("mouseenter", () => {
+      clearTimeout(helpTimer);
+      helpTimer = setTimeout(() => openHelp(btn, helpText(def), false), 150);
+    });
+    btn.addEventListener("mouseleave", leaveHelp);
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearTimeout(helpTimer);
+      if (helpOpen && helpOpen.btn === btn && helpOpen.pinned) closeHelp();
+      else openHelp(btn, helpText(def), true);
+    });
+    return btn;
+  }
+
+  /* ------------------------------------------------------------ option list */
+  let picker = null;         // the one open list
+  let pickerSeq = 0;
+
+  function closePicker(refocus) {
+    if (!picker) return;
+    const p = picker;
+    picker = null;
+    p.dispose();
+    if (refocus && p.focusBack.isConnected) p.focusBack.focus({ preventScroll: true });
+  }
+
+  /* cfg: anchor, focusBack, label, items(), isSelected(value), onPick(item),
+     multi, unsetLabel, isUnset(), allowCustom, onBackspace(), query */
+  function openPicker(cfg) {
+    closePicker();
+    closeHelp();
+    const id = `cs-list-${pickerSeq += 1}`;
+    const pop = el("div", "cs-pop combo-pop");
+    const input = el("input", "input combo-search");
+    input.type = "text";
+    input.placeholder = "Type to search…";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = cfg.query || "";
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-label", cfg.label);
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-controls", id);
+    const list = el("div", "combo-list");
+    list.id = id;
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", cfg.label);
+    if (cfg.multi) list.setAttribute("aria-multiselectable", "true");
+    pop.append(input, list);
+    (cfg.anchor.closest("dialog") || document.body).appendChild(pop);
+
+    let shown = [];
+    let at = 0;
+    const highlight = (i) => {
+      at = Math.max(0, Math.min(shown.length - 1, i));
+      $$(".combo-opt", list).forEach((o, k) => o.classList.toggle("hl", k === at));
+      const o = list.children[at];
+      if (shown.length && o) {
+        input.setAttribute("aria-activedescendant", o.id);
+        if (o.offsetTop < list.scrollTop) list.scrollTop = o.offsetTop;
+        else if (o.offsetTop + o.offsetHeight > list.scrollTop + list.clientHeight) {
+          list.scrollTop = o.offsetTop + o.offsetHeight - list.clientHeight;
+        }
+      } else input.removeAttribute("aria-activedescendant");
+    };
+    const isOn = (it) => (it.unset ? cfg.isUnset() : !it.custom && cfg.isSelected(it.value));
+    const choose = (i) => {
+      const it = shown[i];
+      if (!it) return;
+      if (!cfg.multi) {
+        closePicker(true);
+        cfg.onPick(it);
+        return;
+      }
+      cfg.onPick(it);
+      if (it.custom) input.value = "";
+      if (picker) render(i);
+    };
+    const render = (keep) => {
+      const typed = input.value.trim();
+      const q = typed.toLowerCase();
+      const items = cfg.items();
+      shown = items.filter((it) => !q || `${it.label} ${it.title} ${it.value}`.toLowerCase().includes(q));
+      if (!q && cfg.unsetLabel) shown.unshift({ unset: true, label: cfg.unsetLabel, title: "" });
+      if (q && cfg.allowCustom && !items.some((it) => String(it.value).toLowerCase() === q
+          || it.label.toLowerCase() === q)) {
+        shown.push({ custom: true, value: typed, label: `Add “${typed}”`, title: "Not in the list" });
+      }
+      list.innerHTML = "";
+      shown.forEach((it, i) => {
+        const o = el("div", "combo-opt" + (it.unset ? " unset" : ""));
+        o.id = `${id}-${i}`;
+        o.setAttribute("role", "option");
+        o.setAttribute("aria-selected", isOn(it) ? "true" : "false");
+        o.title = it.title;
+        o.append(el("span", "combo-tick"), el("span", "combo-text", it.label));
+        o.addEventListener("mousemove", () => { if (at !== i) highlight(i); });
+        o.addEventListener("mousedown", (e) => e.preventDefault());
+        o.addEventListener("click", () => choose(i));
+        list.appendChild(o);
+      });
+      if (!shown.length) list.appendChild(el("div", "combo-empty", "Nothing matches"));
+      const selected = shown.findIndex((it) => !it.unset && isOn(it));
+      highlight(keep !== undefined ? keep : (q || selected < 0 ? 0 : selected));
+    };
+
+    input.addEventListener("input", () => { render(); follow.place(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      e.stopPropagation();               // coder mode must not read typing here
+      if (e.key === "ArrowDown") { e.preventDefault(); highlight(at + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); highlight(at - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); choose(at); }
+      else if (e.key === "Escape") { e.preventDefault(); closePicker(true); }
+      else if (e.key === "Tab") {
+        closePicker(true);               // Tab then leaves from the control
+        if (state.coderMode) {
+          e.preventDefault();
+          if (e.shiftKey) coderMove(-1); else coderAdvance();
+        }
+      } else if (e.key === "Backspace" && !input.value && cfg.onBackspace) {
+        e.preventDefault();
+        cfg.onBackspace();
+        if (picker) render(at);
+      }
+    });
+    pop.addEventListener("focusout", (e) => {
+      const to = e.relatedTarget;
+      if (to && !pop.contains(to) && !cfg.anchor.contains(to)) closePicker();
+    });
+
+    const follow = followAnchor(pop, cfg.anchor, 280, 340, () => closePicker());
+    picker = {
+      anchor: cfg.anchor,
+      focusBack: cfg.focusBack,
+      query: () => input.value,
+      refresh: () => { render(at); follow.place(); },
+      dispose() {
+        follow.stop();
+        cfg.focusBack.setAttribute("aria-expanded", "false");
+        pop.remove();
+      },
+    };
+    cfg.focusBack.setAttribute("aria-expanded", "true");
+    render();
+    follow.place();
+    if (picker) {
+      input.focus({ preventScroll: true });
+      highlight(at);
+    }
+  }
+
+  /* Keys on a closed list button: type to search; arrows open it. */
+  function comboKeys(e, open) {
+    if (e.ctrlKey || e.metaKey || e.altKey || coderEnter(e)) return;
+    const letter = e.key.length === 1 && e.key !== " " && !(state.coderMode && /\d/.test(e.key));
+    // in coder mode the arrows move between variables (Space or typing opens)
+    const arrow = !state.coderMode && (e.key === "ArrowDown" || e.key === "ArrowUp");
+    if (!letter && !arrow) return;
+    e.preventDefault();
+    e.stopPropagation();
+    open(letter ? e.key : "");
+  }
+
+  /* ------------------------------------------------------------ field rows */
   function fieldRow(def, obj, opts = {}) {
     if (fieldHiddenFor(def, obj)) return null;
-    const row = el("div", "field");
+    const row = el("div", "field" + (opts.compact ? " compact" : ""));
     row.dataset.field = def.name;
     row.dataset.editor = def.editor || "";
     const lab = el("div", "field-label");
-    lab.appendChild(el("span", null, def.label || def.name));
+    lab.appendChild(el("span", "field-label-text", def.label || def.name));
     if (def.required) {
       const r = el("span", "req", "*");
       r.title = "required";
       lab.appendChild(r);
     }
-    if (opts.showName) lab.appendChild(el("span", "name", def.name));
+    if (opts.showName && def.name !== def.label) {
+      lab.classList.add("with-name");           // the stored name goes beneath
+      lab.appendChild(el("span", "name", def.name));
+    }
     if (def.description) {
-      lab.dataset.help = def.description;
-      lab.classList.add("has-help");
+      lab.appendChild(helpButton(def));
+      row.addEventListener("keydown", (e) => {
+        if (e.key !== "F1") return;
+        e.preventDefault();
+        const btn = lab.querySelector(".help-btn");
+        if (helpOpen && helpOpen.btn === btn) closeHelp();
+        else openHelp(btn, helpText(def), true);
+      });
+    }
+    let autoTag = null;
+    if (opts.auto) {
+      autoTag = el("span", "auto-tag", "auto");
+      autoTag.title = "Filled in automatically. Change it if the paper says otherwise.";
+      lab.appendChild(autoTag);
     }
 
     let resetBtn = null;
@@ -1248,12 +1663,22 @@
 
     const control = el("div", "control");
     const inner = Object.assign({}, opts);
-    if (opts.liveOverride) inner.onCommit = () => { paintOverridden(true); if (opts.onOverride) opts.onOverride(); };
+    inner.onCommit = (v) => {
+      if (autoTag) { autoTag.remove(); autoTag = null; }   // now the coder's value
+      if (opts.liveOverride) {
+        paintOverridden(true);
+        if (opts.onOverride) opts.onOverride();
+      }
+      if (opts.onCommit) opts.onCommit(v);
+    };
     control.appendChild(controlFor(def, obj, obj[def.name], inner));
     paintOverridden(!!opts.overridden);
     if (def.editor === "number" && def.hint_levels) {
-      const hint = Object.entries(def.hint_levels).map(([k, v]) => `${k}=${v}`).join(" · ");
-      control.appendChild(el("div", "field-hint", hint));
+      const levels = Object.entries(def.hint_levels);
+      const hint = el("div", "field-hint",
+        levels.map(([k, v]) => `${k} = ${dropRemark(String(v))}`).join(" · "));
+      hint.title = levels.map(([k, v]) => `${k} = ${v}`).join("\n");
+      control.appendChild(hint);
     }
     row.appendChild(control);
     return row;
@@ -1268,36 +1693,31 @@
       if (opts.onCommit) opts.onCommit(v);
       // A value other fields' visibility depends on: re-evaluate the form on
       // the next frame (never synchronously - the control being edited is
-      // still closing its popup).
+      // still handling its event).
       if (condTargets.has(def.name)) {
-        requestAnimationFrame(() => renderForm());
+        requestAnimationFrame(rerenderKeepingPlace);
       }
     };
     switch (def.editor) {
       case "module-select": {
-        const sel = el("select", "select");
-        sel.appendChild(new Option("— choose module —", ""));
-        (state.schema.vocabularies.modules || []).forEach((m) =>
-          sel.appendChild(new Option(moduleLabel(m), m)));
-        if (value && !(state.schema.modules[value] || state.schema.vocabularies.modules.includes(value))) {
-          sel.appendChild(new Option(`${value} (unlisted)`, value));
-        }
-        sel.value = value || "";
-        sel.addEventListener("change", () => {
-          commit(sel.value);
-          requestAnimationFrame(() => renderForm());
-        });
-        return sel;
+        const choices = (state.schema.vocabularies.modules || [])
+          .map((m) => ({ value: m, label: moduleLabel(m), title: m }));
+        return comboControl(def, value, (v) => {
+          commit(v === null ? "" : v);
+          requestAnimationFrame(rerenderKeepingPlace);
+        }, choices);
       }
       case "select":
         return isDichotomous(def) ? checkControl(def, value, commit) : selectControl(def, value, commit);
       case "number": {
-        const inp = el("input", "input mono-val");
+        const inp = el("input", "input mono-val num");
         inp.type = "number";
         inp.step = "any";
         inp.value = value === null || value === undefined ? "" : value;
         inp.placeholder = "—";
+        inp.setAttribute("aria-label", def.label || def.name);
         inp.addEventListener("input", () => commit(inp.value === "" ? null : Number(inp.value)));
+        inp.addEventListener("keydown", coderEnter);
         return inp;
       }
       case "textarea": {
@@ -1305,6 +1725,7 @@
         ta.rows = def.name === "Study_Description" ? 3 : 2;
         ta.value = value == null ? "" : String(value);
         ta.placeholder = "—";
+        ta.setAttribute("aria-label", def.label || def.name);
         ta.addEventListener("input", () => commit(emptyAsNull(def) ? (ta.value.trim() || null) : ta.value));
         return ta;
       }
@@ -1322,75 +1743,174 @@
         inp.type = "text";
         inp.value = value == null ? "" : String(value);
         inp.placeholder = "—";
+        inp.setAttribute("aria-label", def.label || def.name);
         inp.addEventListener("input", () => commit(emptyAsNull(def) ? (inp.value.trim() || null) : inp.value));
         return inp;
       }
     }
   }
 
+  /* ------------------------------------------------------------ one choice */
   function isDichotomous(def) {
     return def.editor === "select" && Array.isArray(def.options) && def.options.length === 2;
   }
 
-  /* A two-level variable is a checkbox: unchecked = first level, checked = second.
-     A never-touched field stays null (indeterminate) and is only committed on change. */
+  /* A two-level variable: two buttons, neither pressed while it is unset.  A
+     never-touched field stays null and is only written when a button is used. */
   function checkControl(def, value, commit) {
-    const [off, on] = def.options;
-    const isString = typeof off.value === "string";
-    const blank = value === null || value === undefined || value === "";
-    const known = blank || String(value) === String(off.value) || String(value) === String(on.value);
-    if (!known) return selectControl(def, value, commit);   // keep unlisted legacy values safe
-
-    const wrap = el("div");
-    const lab = el("label", "check");
-    const cb = el("input");
-    cb.type = "checkbox";
-    cb.checked = !blank && String(value) === String(on.value);
-    cb.indeterminate = blank;
-    cb.title = `${CS.optionText(on.value, on.label)} (checked) / `
-      + `${CS.optionText(off.value, off.label)} (unchecked)`;
-    cb.addEventListener("change", () => {
-      cb.indeterminate = false;
-      const v = cb.checked ? on.value : off.value;
-      commit(isString ? String(v) : Number(v));
-    });
-    lab.append(cb, el("span", null, on.label));
-    wrap.appendChild(lab);
-    wrap.appendChild(el("div", "field-hint", `checked = ${on.label} · unchecked = ${off.label}`));
-    return wrap;
+    const choices = choicesOf(def);
+    return segmentedControl(def, value, commit, choices, pairLabels(choices));
   }
 
   function selectControl(def, value, commit) {
-    const wrap = el("div", "control");
-    const sel = el("select", "select");
-    const options = def.options || [];
-    const isString = !!(options[0] && typeof options[0].value === "string");
-    sel.appendChild(new Option("— not set —", "__none__"));
-    let matched = false;
-    options.forEach((o) => {
-      /* a level shows its number and its name ("1 - Lab") - the same rule
-         the scheme editor uses, so the two can never disagree */
-      const text = optionText(o.value, o.label);
-      const opt = new Option(text, String(o.value));
-      if (value !== null && value !== undefined && String(value) === String(o.value)) {
-        opt.selected = true;
-        matched = true;
-      }
-      sel.appendChild(opt);
+    const choices = choicesOf(def);
+    const labels = shortLabels(choices);
+    return labels ? segmentedControl(def, value, commit, choices, labels)
+      : comboControl(def, value, commit, choices);
+  }
+
+  function segGroup(def, extra) {
+    const root = el("div", "choice-row cs-choice" + extra);
+    root.setAttribute("role", "group");
+    root.setAttribute("aria-label", def.label || def.name);
+    return root;
+  }
+
+  function segButton(c, text) {
+    const b = el("button", "choice-btn" + (c.unlisted ? " unlisted" : ""));
+    b.type = "button";
+    b.title = c.title;
+    b.appendChild(el("span", null, text));
+    return b;
+  }
+
+  /* One tab stop per row of buttons; arrows move inside it. */
+  function segKeys(root, buttons) {
+    root.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || state.coderMode) { coderEnter(e); return; }
+      const i = buttons().indexOf(e.target);
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (i < 0 || !step) return;
+      e.preventDefault();
+      const all = buttons();
+      const j = (i + step + all.length) % all.length;
+      all.forEach((b, k) => { b.tabIndex = k === j ? 0 : -1; });
+      all[j].focus();
     });
-    if (value !== null && value !== undefined && value !== "" && !matched) {
-      const opt = new Option(`${value} — (unlisted)`, String(value));
-      opt.selected = true;
-      sel.appendChild(opt);
+  }
+
+  function segmentedControl(def, value, commit, choices, labels) {
+    let current = isBlankVal(value) ? null : value;
+    const root = segGroup(def, "");
+    const list = choices.map((c, i) => Object.assign({ text: labels[i] }, c));
+    // a value from an older coding that is not an option stays visible as it is
+    if (current !== null && !list.some((c) => String(c.value) === String(current))) {
+      list.push({
+        value: current, unlisted: true, text: `${current} (not in list)`,
+        title: "Saved by an earlier coding. It is not one of the options.",
+      });
     }
-    if (value === null || value === undefined || value === "") sel.value = "__none__";
-    sel.addEventListener("change", () => {
-      const v = sel.value;
-      if (v === "__none__") commit(null);
-      else commit(isString ? v : Number(v));
+    const buttons = list.map((c) => segButton(c, c.text));
+    const same = (c) => current !== null && String(current) === String(c.value);
+    const paint = () => {
+      const stop = Math.max(0, list.findIndex(same));
+      buttons.forEach((b, i) => {
+        b.setAttribute("aria-pressed", same(list[i]) ? "true" : "false");
+        b.tabIndex = i === stop ? 0 : -1;
+      });
+    };
+    const set = (v) => {
+      current = v;
+      paint();
+      fireChange(root, () => commit(v));
+    };
+    buttons.forEach((b, i) => {
+      b.addEventListener("click", () => {
+        const c = list[i];
+        if (same(c)) {                          // click again to unset
+          if (!c.unlisted) set(null);
+          return;
+        }
+        const advance = coderAdvancer(root);
+        set(c.value);
+        advance();
+      });
+      root.appendChild(b);
     });
-    wrap.appendChild(sel);
-    return wrap;
+    segKeys(root, () => buttons);
+    paint();
+    root.csChoice = {
+      multi: false,
+      choices,
+      buttons: () => buttons.slice(0, choices.length),
+      current: () => current,
+      has: (v) => current !== null && String(current) === String(v),
+      set,
+      focus: () => (buttons.find((b) => b.tabIndex === 0) || buttons[0]).focus({ preventScroll: true }),
+    };
+    return root;
+  }
+
+  function comboControl(def, value, commit, choices) {
+    let current = isBlankVal(value) ? null : value;
+    const label = def.label || def.name;
+    const root = el("div", "combo cs-choice");
+    const btn = el("button", "select combo-btn");
+    btn.type = "button";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    const text = el("span", "combo-val");
+    btn.appendChild(text);
+    root.appendChild(btn);
+
+    const items = choices.slice();
+    if (current !== null && !items.some((c) => String(c.value) === String(current))) {
+      items.push({ value: current, label: `${current} (not in list)`, title: "Saved by an earlier coding." });
+    }
+    const paint = () => {
+      const c = current === null ? null : items.find((x) => String(x.value) === String(current));
+      text.textContent = current === null ? "Not set" : (c ? c.label : String(current));
+      btn.classList.toggle("unset", current === null);
+      btn.title = c ? c.title : "";
+      btn.setAttribute("aria-label", `${label}: ${text.textContent}`);
+    };
+    const set = (v) => {
+      current = v;
+      paint();
+      fireChange(root, () => commit(v));
+    };
+    const open = (query) => openPicker({
+      anchor: btn,
+      focusBack: btn,
+      label,
+      query,
+      items: () => items,
+      isSelected: (v) => current !== null && String(current) === String(v),
+      unsetLabel: "Not set",
+      isUnset: () => current === null,
+      onPick: (it) => {
+        if (it.unset) { if (current !== null) set(null); return; }
+        const advance = coderAdvancer(root);
+        set(it.value);
+        advance();
+      },
+    });
+    btn.addEventListener("click", () => {
+      if (picker && picker.anchor === btn) closePicker(true);
+      else open("");
+    });
+    btn.addEventListener("keydown", (e) => comboKeys(e, open));
+    paint();
+    root.csChoice = {
+      multi: false,
+      choices,
+      current: () => current,
+      has: (v) => current !== null && String(current) === String(v),
+      set,
+      open,
+      focus: () => btn.focus({ preventScroll: true }),
+    };
+    return root;
   }
 
   function miniBtn(iconId, title, onClick) {
@@ -1403,36 +1923,183 @@
     return b;
   }
 
+  /* ------------------------------------------------------------ many choices */
+  /* Several values: toggle buttons for a short list, a searchable list for a
+     long one, plain tokens when the scheme gives no list at all.  Values that
+     are not in the list can always be typed, and are kept. */
   function chipsControl(def, value, commit) {
-    const arr = Array.isArray(value) ? value.slice() : [];
+    const arr = Array.isArray(value) ? value.slice() : (isBlankVal(value) ? [] : [value]);
+    const choices = choicesOf(def);
+    if (!choices.length) return tokenControl(def, arr, commit);
+    const labels = shortLabels(choices);
+    return labels ? toggleControl(def, arr, commit, choices, labels)
+      : multiComboControl(def, arr, commit, choices);
+  }
+
+  function multiApi(root, arr, commit, paint) {
+    const index = (v) => arr.findIndex((x) => String(x) === String(v));
+    const write = () => {
+      paint();
+      fireChange(root, () => commit(arr.slice()));
+    };
+    return {
+      has: (v) => index(v) >= 0,
+      add: (v) => { if (index(v) < 0) { arr.push(v); write(); } },
+      remove: (v) => { const i = index(v); if (i >= 0) { arr.splice(i, 1); write(); } },
+      toggle: (v) => { const i = index(v); if (i < 0) arr.push(v); else arr.splice(i, 1); write(); },
+    };
+  }
+
+  function toggleControl(def, arr, commit, choices, labels) {
+    const root = segGroup(def, " multi");
+    const items = choices.map((c, i) => Object.assign({ text: labels[i] }, c));
+    let buttons = [];
+    let api = null;
+    const unlisted = (v) => ({ value: v, unlisted: true, text: String(v), title: "Typed in (not in the list)" });
+    arr.forEach((v) => {
+      if (!items.some((c) => String(c.value) === String(v))) items.push(unlisted(v));
+    });
+    const other = el("button", "choice-btn choice-add", "+ other");
+    other.type = "button";
+    other.tabIndex = -1;
+    other.title = "Type a value that is not in the list";
+    const paint = () => {
+      arr.forEach((v) => {
+        if (!items.some((c) => String(c.value) === String(v))) items.push(unlisted(v));
+      });
+      while (buttons.length < items.length) {
+        const c = items[buttons.length];
+        const b = segButton(c, c.text);
+        b.tabIndex = buttons.length ? -1 : 0;
+        b.addEventListener("click", () => api.toggle(c.value));
+        root.insertBefore(b, other);
+        buttons.push(b);
+      }
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", api.has(items[i].value) ? "true" : "false"));
+    };
+    root.appendChild(other);
+    api = multiApi(root, arr, commit, paint);
+    other.addEventListener("click", () => {
+      const inp = el("input", "input choice-input");
+      inp.type = "text";
+      inp.placeholder = "Type, then Enter";
+      let done = false;
+      const finish = (keep) => {
+        if (done) return;
+        done = true;
+        const v = inp.value.trim();
+        inp.replaceWith(other);
+        if (keep && v) api.add(v);
+      };
+      inp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        finish(e.key === "Enter");
+      });
+      inp.addEventListener("blur", () => finish(true));
+      other.replaceWith(inp);
+      inp.focus();
+    });
+    segKeys(root, () => buttons);
+    paint();
+    root.csChoice = {
+      multi: true,
+      choices,
+      buttons: () => buttons.slice(0, choices.length),
+      has: api.has,
+      toggle: api.toggle,
+      focus: () => buttons[0].focus({ preventScroll: true }),
+    };
+    return root;
+  }
+
+  function tokenSpan(text, title, onRemove) {
+    const t = el("span", "chip-token");
+    t.title = title;
+    t.appendChild(el("span", null, text));
+    const b = el("button");
+    b.type = "button";
+    b.tabIndex = -1;
+    b.title = "Remove";
+    b.setAttribute("aria-label", `Remove ${text}`);
+    b.appendChild(icon("i-x", 10));
+    b.addEventListener("click", (e) => { e.stopPropagation(); onRemove(); });
+    t.appendChild(b);
+    return t;
+  }
+
+  function multiComboControl(def, arr, commit, choices) {
+    const label = def.label || def.name;
+    const root = el("div", "combo multi cs-choice");
+    const box = el("div", "chips");
+    const add = el("button", "combo-add");
+    add.type = "button";
+    add.setAttribute("aria-haspopup", "listbox");
+    add.setAttribute("aria-expanded", "false");
+    add.setAttribute("aria-label", `${label}: choose`);
+    box.appendChild(add);
+    root.appendChild(box);
+
+    const find = (v) => choices.find((c) => String(c.value) === String(v));
+    let api = null;
+    const paint = () => {
+      $$(".chip-token", box).forEach((n) => n.remove());
+      arr.forEach((v) => {
+        const c = find(v);
+        box.insertBefore(tokenSpan(c ? c.label : String(v), c ? c.title : "Typed in (not in the list)",
+          () => { api.remove(v); if (picker && picker.anchor === box) picker.refresh(); }), add);
+      });
+      add.textContent = arr.length ? "+ Add" : "Choose…";
+    };
+    api = multiApi(root, arr, commit, paint);
+    const open = (query) => openPicker({
+      anchor: box,
+      focusBack: add,
+      label,
+      query,
+      multi: true,
+      allowCustom: true,
+      items: () => choices.concat(arr.filter((v) => !find(v))
+        .map((v) => ({ value: v, label: String(v), title: "Typed in (not in the list)" }))),
+      isSelected: api.has,
+      onPick: (it) => { if (it.custom) api.add(it.value); else api.toggle(it.value); },
+      onBackspace: () => { if (arr.length) api.remove(arr[arr.length - 1]); },
+    });
+    box.addEventListener("click", (e) => {
+      if (e.target !== box && e.target !== add) return;
+      if (picker && picker.anchor === box) closePicker(true);
+      else open("");
+    });
+    add.addEventListener("keydown", (e) => comboKeys(e, open));
+    paint();
+    root.csChoice = {
+      multi: true,
+      choices,
+      has: api.has,
+      toggle: api.toggle,
+      open,
+      focus: () => add.focus({ preventScroll: true }),
+    };
+    return root;
+  }
+
+  function tokenControl(def, arr, commit) {
     const wrap = el("div");
     const box = el("div", "chips");
     const input = el("input");
     input.type = "text";
     input.placeholder = "type and press Enter…";
-    /* the scheme's human display labels for the tokens (vocab_labels); the
-       stored value is what commits, the label is what the coder sees */
-    const labels = (def.vocab_labels && typeof def.vocab_labels === "object") ? def.vocab_labels : {};
-    const labelFor = (v) => labels[String(v)] || String(v);
+    input.setAttribute("aria-label", def.label || def.name);
 
     const paint = () => {
       $$(".chip-token", box).forEach((n) => n.remove());
       arr.forEach((v, i) => {
-        const t = el("span", "chip-token");
-        t.title = String(v);
-        t.appendChild(el("span", null, labelFor(v)));
-        const b = el("button");
-        b.type = "button";
-        b.tabIndex = -1;
-        b.title = "Remove";
-        b.appendChild(icon("i-x", 10));
-        b.addEventListener("click", () => {
+        box.insertBefore(tokenSpan(String(v), String(v), () => {
           arr.splice(i, 1);
           commit(arr.slice());
           paint();
-        });
-        t.appendChild(b);
-        box.insertBefore(t, input);
+        }), input);
       });
     };
     const addValue = (raw) => {
@@ -1459,22 +2126,6 @@
     box.appendChild(input);
     wrap.appendChild(box);
     paint();
-
-    const sugg = ((def.vocab && def.vocab.length) ? def.vocab : Object.keys(labels))
-      .filter((v) => !arr.includes(v));
-    if (sugg.length) {
-      const s = el("div", "chip-suggest");
-      sugg.slice(0, 24).forEach((v) => {
-        const b = el("button", "s");
-        b.type = "button";
-        b.tabIndex = -1;
-        b.title = String(v);
-        b.textContent = labelFor(v);
-        b.addEventListener("click", () => addValue(v));
-        s.appendChild(b);
-      });
-      wrap.appendChild(s);
-    }
     return wrap;
   }
 
@@ -3373,12 +4024,18 @@
 
   async function reloadCompare() { return loadCompare(compareKind()); }
 
-  function fmtCompareVal(v) {
+  function fmtCompareVal(v, def) {
     if (v === null || v === undefined || v === "") return "–";
     if (typeof v === "boolean") return v ? "yes" : "no";
-    if (Array.isArray(v)) return v.map((x) => String(x)).join("; ");
+    const choices = def ? choicesOf(def) : [];
+    const names = def && isDichotomous(def) ? pairLabels(choices) : choices.map((c) => c.label);
+    const one = (x) => {
+      const i = choices.findIndex((c) => String(c.value) === String(x));
+      return i < 0 ? String(x) : names[i];
+    };
+    if (Array.isArray(v)) return v.map(one).join("; ");
     if (typeof v === "object") return "{…}";
-    return String(v);
+    return one(v);
   }
 
   function fieldLabelOf(row, name) {
@@ -3430,7 +4087,8 @@
       const theirs = pick(theirsRec, elm, name);
       if (!shown(theirs)) return null;
       const same = valuesEqual(pick(mineRec, elm, name), theirs);
-      const s = el("span", "compare-val " + (same ? "match" : "mismatch"), fmtCompareVal(theirs));
+      const s = el("span", "compare-val " + (same ? "match" : "mismatch"),
+        fmtCompareVal(theirs, fieldIndex.get(name)));
       s.title = "Compare (" + (state.compareCoder || "") + ")" +
         (title ? ": " + title : "") + (same ? " — matches your value" : " — differs from your value");
       return s;
@@ -4054,8 +4712,11 @@
     if (state.view === "pdf") {
       const my = ++coderLocateToken;
       if (!pdfFind) initPdfFind();
-      if (pdfFindToggle) pdfFindToggle.open("");
+      // show the find box without focusing it: the keyboard stays on the
+      // variable being coded (number keys, Tab, Enter)
+      if (pdfFindToggle) pdfFindToggle.setOpen(true);
       const inp = $("#pdf-find");
+      if (inp) inp.value = "";
       let hit = "";
       for (const term of terms) {
         const n = pdfFind ? await pdfFind.search(term) : 0;
@@ -4183,9 +4844,12 @@
     state.coderField = row.dataset.field;
     state.coderEl = row;
     coderShowSectionFor(row);
+    const choice = row.querySelector(".cs-choice");
     const ctl = row.matches("input, select") ? row
-      : row.querySelector("select, input[type=checkbox], input[type=number], input[type=text]");
-    if (ctl && typeof ctl.focus === "function") {
+      : row.querySelector("select, input[type=number], input[type=text]");
+    if (choice) {
+      choice.csChoice.focus();
+    } else if (ctl && typeof ctl.focus === "function") {
       try { ctl.focus({ preventScroll: true }); } catch { ctl.focus(); }
     }
     row.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -4256,53 +4920,43 @@
     if (i + 1 < rows.length) coderSetFocus(rows[i + 1]);
   }
 
+  /* The choice control of a row (segmented buttons, toggles or a list). */
+  function choiceOf(row) {
+    const node = row && row.querySelector(".cs-choice");
+    return node ? node.csChoice : null;
+  }
+
   function coderRefreshChoice(row) {
-    if (!row) return;
-    const def = fieldIndex.get(row.dataset.field);
-    if (!def || !def.options) return;
-    const sel = row.querySelector("select");
-    const cb = row.querySelector('input[type="checkbox"]');
-    const cur = sel ? String(sel.value)
-      : (cb ? (cb.indeterminate ? "" : (cb.checked ? String(def.options[1].value) : String(def.options[0].value))) : "");
-    $$(".num-opt", row).forEach((b, i) => {
-      const o = def.options[i];
-      b.classList.toggle("active", o && cur === String(o.value));
+    const choice = choiceOf(row);
+    if (!choice) return;
+    $$(".coder-choice .num-opt", row).forEach((b) => {
+      b.classList.toggle("active", choice.has(b.dataset.value));
     });
   }
 
   function coderApplyNumber(n) {
     const name = state.coderField;
     if (!name || !fieldIndex.get(name)) return false;
-    const row = $(`#form .field[data-field="${name.replace(/"/g, '\\"')}"]`);
-    if (!row) return false;
-    const def = fieldIndex.get(name);
-    const sugg = $$(".chip-suggest button", row);
-    if (sugg.length && n >= 1 && n <= Math.min(9, sugg.length)) { sugg[n - 1].click(); return true; }
-    const opts = def.options || [];
-    if (n >= 1 && n <= Math.min(9, opts.length)) return coderSelectRow(row, opts[n - 1].value, true);
-    return false;
+    // the focused row itself: DV cards repeat the same field names
+    const own = state.coderEl && state.coderEl.isConnected && state.coderEl.dataset.field === name
+      && state.coderEl.classList.contains("field");
+    const row = own ? state.coderEl : $(`#form .field[data-field="${name.replace(/"/g, '\\"')}"]`);
+    const choice = choiceOf(row);
+    if (!choice || n < 1 || n > Math.min(9, choice.choices.length)) return false;
+    const value = choice.choices[n - 1].value;
+    if (choice.multi) { choice.toggle(value); return true; }
+    return coderSelectRow(row, value, true);
   }
 
   function coderSelectRow(row, val, advance) {
-    let ok = false;
-    const sel = row.querySelector("select");
-    if (sel) {
-      sel.value = String(val);
-      sel.dispatchEvent(new Event("change", { bubbles: true }));
-      ok = true;
-    } else {
-      const cb = row.querySelector('input[type="checkbox"]');
-      if (cb) {
-        cb.checked = !!val;
-        cb.indeterminate = false;
-        cb.dispatchEvent(new Event("change", { bubbles: true }));
-        ok = true;
-      }
-    }
-    if (ok && advance) {
+    const choice = choiceOf(row);
+    if (!choice || choice.multi) return false;
+    choice.set(val);
+    if (advance) {
+      state.coderEl = row;
       try { coderAdvance(); } catch (err) { if (window.console) console.error("coderAdvance", err); }
     }
-    return ok;
+    return true;
   }
 
   function coderCommitField(row) {
@@ -4314,12 +4968,8 @@
     const pend = row.querySelector(".coder-pending");
     if (pend) pend.remove();
     if (!def) return;
-    if (def.options && def.options.length) {
-      const sel = row.querySelector("select");
-      if (sel && sel.value === "__none__") { coderSelectRow(row, def.options[0].value); return; }
-      const cb = row.querySelector('input[type="checkbox"]');
-      if (cb && cb.indeterminate) { coderSelectRow(row, false); return; }
-    } else if (def.editor === "number") {
+    // an unset choice stays unset: only a number key or a pick writes a value
+    if (def.editor === "number") {
       const inp = row.querySelector("input[type='number']");
       if (inp && String(inp.value || "").trim() === "") {
         const host = row.querySelector(".control") || row;
@@ -4348,29 +4998,41 @@
     if (card) card.classList.add("coder-open");
   }
 
-  function coderChoiceFor(row, def) {
+  /* Number the options 1-9: on the control's own buttons, or as a row of
+     buttons beneath a list. */
+  function coderChoiceFor(row) {
+    const choice = choiceOf(row);
+    if (!choice || choice.choices.length < 2) return;
+    if (choice.buttons) {
+      choice.buttons().slice(0, 9).forEach((b, i) => {
+        b.insertBefore(el("span", "coder-key", String(i + 1)), b.firstChild);
+      });
+      return;
+    }
     const host = row.querySelector(".control") || row;
     const box = el("div", "coder-choice");
-    const sel = row.querySelector("select");
-    const cb = row.querySelector('input[type="checkbox"]');
-    def.options.slice(0, 9).forEach((o, i) => {
+    choice.choices.slice(0, 9).forEach((o, i) => {
       const b = el("button", "num-opt");
       b.type = "button";
-      b.appendChild(el("span", "k", String(i + 1)));
-      b.appendChild(el("span", null, CS.optionText(o.value, o.label)));
-      const cur = sel ? String(sel.value) : (cb ? (cb.checked ? String(o.value) : "") : "");
-      if (cur === String(o.value)) b.classList.add("active");
+      b.tabIndex = -1;
+      b.title = o.title;
+      b.dataset.value = String(o.value);
+      b.appendChild(el("span", "coder-key", String(i + 1)));
+      b.appendChild(el("span", null, o.label));
       b.addEventListener("click", (e) => {
         e.preventDefault();
-        coderSelectRow(row, o.value, true);
+        if (choice.multi) choice.toggle(o.value);
+        else coderSelectRow(row, o.value, true);
         coderRefreshChoice(row);
       });
       box.appendChild(b);
     });
     host.appendChild(box);
-    if (def.options.length > 9) {
-      host.appendChild(el("div", "coder-more", `${def.options.length - 9} more levels — use the dropdown`));
+    const more = choice.choices.length - 9;
+    if (more > 0) {
+      host.appendChild(el("div", "coder-more", `${more} more: press Space or type to search`));
     }
+    coderRefreshChoice(row);
   }
 
   function decorateCoderMode() {
@@ -4381,7 +5043,8 @@
     if (btn) btn.setAttribute("aria-pressed", on ? "true" : "false");
     const rows = $$("#form .field");
     rows.forEach((r) => r.classList.remove("manual", "coder-focus"));
-    $$("#form .coder-hint, #form .coder-opt-hint, #form .coder-choice, #form .coder-more, #form .coder-pending")
+    $$("#form .coder-hint, #form .coder-opt-hint, #form .coder-choice, #form .coder-key, "
+      + "#form .coder-more, #form .coder-pending")
       .forEach((n) => n.remove());
 
     // When a specific intervention arm is coded, keep only the arm-relevant
@@ -4418,15 +5081,7 @@
         const armGate = armFocus && !inDv && !isArmFocusAllowedField(def);
         const manual = armGate || (inDv ? isManualDvField(def) : (isManualField(def) && !hasMarkedLocation));
         r.classList.toggle("manual", manual);
-        // a coder-choice button row replaces the native dropdown for short option lists
-        if (def && !manual && def.options && def.options.length >= 2 && def.options.length <= 9
-            && !/^(text|textarea)$/i.test(def.editor || "")) {
-          coderChoiceFor(r, def);
-        }
-        // multiselect/chips: label the suggestion tokens with their number key
-        $$(".chip-suggest button", r).forEach((b, i) => {
-          if (i < 9 && b.dataset.k == null) { b.dataset.k = "1"; b.textContent = `${i + 1} ${b.textContent}`; }
-        });
+        if (!manual) coderChoiceFor(r);
       });
     }
 
@@ -4448,7 +5103,10 @@
     // mode never opens a category whose fields are all hidden.
     let active = $("#form .section.coder-open:not(.ft-section)");
     if (!openable(active)) {
-      active = $$("#form .section:not(.ft-section)").find(anchorable)
+      // a re-rendered form has no open category yet: keep the one being coded
+      const held = state.coderField && $$("#form .section:not(.ft-section)").find((s) =>
+        visibleRows(s).some((r) => r.dataset.field === state.coderField));
+      active = (openable(held) && held) || $$("#form .section:not(.ft-section)").find(anchorable)
         || $("#form .section.arm-keep") || $("#form .section:not(.ft-section)");
     }
     $$("#form .section").forEach((s) => s.classList.toggle("coder-open", s === active));
@@ -4464,7 +5122,9 @@
     }
     // Focus a field inside the active category (never the first field anywhere) so
     // focusing cannot re-open a different, empty category.
-    const first = anchorRows(active)[0] || visibleRows(active)[0] || coderVisibleFields()[0];
+    // after a re-render, stay on the variable that had the focus
+    const kept = visibleRows(active).find((r) => r.dataset.field === state.coderField);
+    const first = kept || anchorRows(active)[0] || visibleRows(active)[0] || coderVisibleFields()[0];
     if (first) coderSetFocus(first);
   }
 
