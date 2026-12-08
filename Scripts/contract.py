@@ -353,6 +353,26 @@ def says_post(text):
     return bool(_POST_TERM.search(str(text or "")))
 
 
+#: ``posttest_type`` values that mean "measured after a delay".
+DELAYED_POSTTEST = ("2", "2.0", "delayed")
+
+
+def is_delayed_posttest(dv):
+    """True when the coding says this posttest was a delayed one.
+
+    Owner decision (2026-12-08): such a row answers the follow-up question even
+    when its timepoint says "post".  ``posttest_type`` 3 ("both") is not listed:
+    there the timepoint text decides.  A row that only names a pretest or a
+    change between later measurements is not a delayed posttest.
+    """
+    if str(dv.get("posttest_type")).strip().lower() not in DELAYED_POSTTEST:
+        return False
+    named = [str(dv.get(k)).strip() for k in ("timepoint_1", "timepoint_2")
+             if str(dv.get(k) or "").strip().lower() not in ("", "none", "nan")]
+    return not named or any(says_post(s) or classify_timepoint(s, dv=dv) == "post"
+                            for s in named)
+
+
 def _wave_bucket(dv, label):
     """Resolve a ``wave*`` label for the study that emitted it (posttest_type)."""
     pt = dv.get("posttest_type") if isinstance(dv, dict) else None

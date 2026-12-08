@@ -184,7 +184,9 @@ organisational authors are expected non-"canonical" matches).
    contrast (reported `yi`/`vi`, `d`/`g`, `t`, `F`, `r`, or means/SDs), and runs a random-effects
    model on `eligible_primary == 1` contrasts, overall and per DV domain.
    **Three separate questions are reported, never pooled together:** (1) immediate posttest
-   (effectiveness), (2) follow-up only (persistence), (3) pretest-corrected DiD (pre→post). Never
+   (effectiveness), (2) follow-up only (persistence), (3) pretest-corrected DiD (pre→post). A row
+   coded `posttest_type` 2 (delayed) belongs to (2) even when its timepoint says "post" (owner
+   decision 2026-12-08); for `posttest_type` 3 (both) the timepoint text decides. Never
    pool follow-up with the immediate posttest and never treat a pretest/baseline row as an outcome.
    **The composite family rule** (`suite_common.build_primary_composite`): a DV that is
    veracity-differentiated is coded `separate_true` / `separate_false` and is a **component**; a DV

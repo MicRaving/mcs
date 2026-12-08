@@ -151,7 +151,8 @@ def timing(dv):
     Each of ``timepoint_1``/``timepoint_2`` goes through the canonical classifier
     (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
     ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
-    marks a posttest.  The free-text ``comparison_label`` names the timing of the
+    marks a posttest; 2 ("delayed") makes a posttest a follow-up
+    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` names the timing of the
     immediate posttest or the length of an intervention as often as a delay, so
     only the term "follow-up" itself counts there ("followers" does not).
     """
@@ -170,7 +171,8 @@ def timing(dv):
         delayed = delayed or (bucket == "other" and bool(DELAY_RE.search(text)))
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
-    follow = follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
+    follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
+              or CT.is_delayed_posttest(dv))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
     return bool(post), bool(follow), bool(spans)
 

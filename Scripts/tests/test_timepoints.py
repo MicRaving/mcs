@@ -49,12 +49,23 @@ def question(dv):
     ("cross_sectional", None, 4, "", POST),
     # pre->post contrasts
     ("pre", "post", 1, "", BOTH),
-    ("baseline", "endline (3-5 months)", 2, "", BOTH),
+    ("baseline", "endline (3-5 months)", 1, "", BOTH),
     ("baseline_W1", "post_W2", 1, "", BOTH),
     ("before_labeling", "after_labeling", 5, "", BOTH),
     ("pre_verification", "post_verification", 1, "", BOTH),
     ("change_post_pre", None, 1, "", BOTH),
     ("change", None, 1, "", BOTH),
+    # coded as delayed: follow-up even when the timepoint says "post"
+    ("post", None, 2, "", PERSIST),
+    ("post", None, "delayed", "", PERSIST),
+    ("post_w2", None, 2, "", PERSIST),
+    ("post", "pre", 2, "", PERSIST),
+    ("baseline", "endline (3-5 months)", 2, "", PERSIST),
+    (None, None, 2, "", PERSIST),
+    # "both": the timepoint text decides
+    ("post", None, 3, "", POST),
+    ("pre", "post", 3, "", BOTH),
+    ("followup_2w", None, 3, "", PERSIST),
     # nothing to assign
     ("baseline_W1", None, 2, "", NONE),
     ("change_T2_minus_T1", None, 2, "", NONE),
@@ -78,3 +89,10 @@ def test_the_workbook_router_agrees_about_followers():
     assert MA.dv_bucket(dv) == "posttest"
     dv["comparison_label"] = "effect at follow up"
     assert MA.dv_bucket(dv) == "followup"
+
+
+def test_the_workbook_router_follows_the_delayed_coding():
+    dv = {"timepoint_1": "post", "posttest_type": 2}
+    assert MA.dv_bucket(dv) == "followup"
+    assert MA.dv_bucket({**dv, "posttest_type": 1}) == "posttest"
+    assert MA.dv_bucket({"timepoint_1": "baseline", "posttest_type": 2}) != "followup"

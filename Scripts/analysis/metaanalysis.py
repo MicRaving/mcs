@@ -121,7 +121,8 @@ def dv_timing(dv):
     label = str(dv.get("comparison_label") or "").lower()
     pre = c1 == "pre" or c2 == "pre" or "baseline" in label or "pretest" in label
     post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
-    follow = c1 == "followup" or c2 == "followup" or CT.says_followup(label)
+    follow = (c1 == "followup" or c2 == "followup" or CT.says_followup(label)
+              or CT.is_delayed_posttest(dv))
     spans = bool(pre and post)
     return bool(pre), bool(post), bool(follow), spans
 
