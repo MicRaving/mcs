@@ -157,6 +157,17 @@ def expected_fw_datasets(fw_studies, datasets_dir):
             and not SC.SE.is_fulltext_excluded(k)}
 
 
+def switch_covered_did(effects, fw_records):
+    """Pre->post rows of the opt-in Effects sheet that the switch brought in.
+
+    Whole fully-within experiments and single within-person rows of other
+    experiments both carry ``fully_within``.
+    """
+    covered = (effects["fully_within"].fillna(False).astype(bool)
+               if "fully_within" in effects.columns else fw_pair_mask(effects, fw_records))
+    return int((covered & (effects["bucket"].astype(str) == "did")).sum())
+
+
 def set_switch(on):
     if on:
         os.environ[SC.FULLY_WITHIN_ENV] = "1"
@@ -379,10 +390,7 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     check(not bad, f"opt-in metaanalysis: every fully-within contrast is bucket='did' (found {bad})")
     n_fw_did = int((fw_eff["bucket"].astype(str) == "did").sum()) if "bucket" in fw_eff.columns else 0
     check(n_fw_did > 0, f"opt-in metaanalysis: {n_fw_did} fully-within DiD contrasts appear")
-    # the switch also covers single within-person rows of other experiments
-    flagged = (eff1["fully_within"].fillna(False).astype(bool) if "fully_within" in eff1.columns
-               else fw_pair_mask(eff1, fw_records))
-    n_switch_did = int((flagged & (eff1["bucket"].astype(str) == "did")).sum())
+    n_switch_did = switch_covered_did(eff1, fw_records)
     if default_did is not None and opt_did is not None:
         # The opt-in switch can add AT MOST one DiD contrast per fully-within row, and
         # it adds FEWER when a fully-within contrast is not poolable: a raw coefficient

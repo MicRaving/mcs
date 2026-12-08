@@ -47,3 +47,15 @@ def test_the_sdt_build_is_not_expected_to_skip_full_text_excluded_studies(monkey
     monkeypatch.setattr(V.SC.SE, "is_fulltext_excluded", lambda key: key == "Excluded (2020)")
     keys = {"Kept (2020)", "Excluded (2020)", "No dataset (2020)"}
     assert V.expected_fw_datasets(keys, str(tmp_path)) == {"Kept (2020)"}
+
+
+def test_the_opt_in_bound_counts_single_rows_of_other_experiments(monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
+    import validate_fully_within as V
+
+    effects = pd.DataFrame([
+        {"study_key": "A", "experiment_id": "A1", "bucket": "did", "fully_within": True},
+        {"study_key": "B", "experiment_id": "B1", "bucket": "did", "fully_within": True},   # one row
+        {"study_key": "B", "experiment_id": "B1", "bucket": "did", "fully_within": False},
+        {"study_key": "B", "experiment_id": "B1", "bucket": "followup", "fully_within": True}])
+    assert V.switch_covered_did(effects, {("A", "A1")}) == 2
