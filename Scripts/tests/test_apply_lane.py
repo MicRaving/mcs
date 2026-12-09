@@ -1,0 +1,244 @@
+"""The lane apply tool: approved changes only, canonical route only, stale-safe, idempotent."""
+import json
+import os
+
+import pytest
+
+import apply_lane_proposals as AP
+
+
+def dv(name, **extra):
+    row = {"dv_name": name, "eligible_primary": 1, "contrast_type": 1, "group1_label": "A",
+           "group2_label": "B", "timepoint_1": "post", "yi": 0.3, "vi": 0.02,
+           "comparison_label": f"{name} A vs B"}
+    row.update(extra)
+    return row
+
+
+def record(rows):
+    return {"Study_ID": "S1", "Title": "S", "N_Analyzed": 100, "Rationale_Notes": "old note",
+            "control_group_type": 1, "DV_Metrics": rows}
+
+
+def change(row, field, old, new, kind="rule", policy="", record_=0, why="", **extra):
+    c = {"record": record_, "row": row, "field": field, "old": old, "new": new, "kind": kind,
+         "why": why}
+    if policy:
+        c["policy"] = policy
+    c.update(extra)
+    return c
+
+
+ROWS = [dv("Index"), dv("Item 1"), dv("Item 2"), dv("Lonely"), dv("Remove me", yi=0.1)]
+
+CHANGES = [
+    change(0, "yi", 0.3, 0.35),                                              # rule
+    change(1, "n1i", None, 50, "policy", "P-data"),
+    change(2, "effect_standardiser", None, "change_score", "policy", "P-standardiser"),
+    change(0, "posttest_type", None, 1, "policy", "P-timing"),
+    change(0, "contrast_type", 1, 2, "policy", "P-control"),
+    change(None, "control_group_type", 1, 3),                                # record level
+    change(0, "eligible_primary", 1, 0, "policy", "P-scope"),                # held
+    change(0, "dv_domain", None, "trust", "judgement"),                      # held
+    change(None, "Fulltext_Exclusion_Criterion", None, "C1", "judgement"),   # held
+    change(0, "veracity_basis", None, "combined", "policy", "P-onesided"),   # held (own switch)
+    change(2, "eligible_primary", 1, 0, "policy", "P-double",
+           why="Item of the composite in row 0 (P-double keeps the total)."),
+    change(1, "eligible_primary", 1, 0, "policy", "P-double", why="Item of row 0."),
+    change(3, "eligible_primary", 1, 0, "policy", "P-double", why="Counterfactual policy."),
+    change(4, "yi", 0.9, 0.5),                                               # stale: file says 0.1
+    change(5, "<new row>", None, dv("Brand new", yi=0.2), "rule", record_=0),
+    change(4, "<remove row>", "Remove me", None, "rule"),
+]
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project"
+    (root / "Extraction").mkdir(parents=True)
+    (root / "Codings").mkdir()
+    text = json.dumps([record(json.loads(json.dumps(ROWS)))], indent=2, ensure_ascii=False)
+    (root / "Extraction" / "S (2020).json").write_text(text.replace("\n", "\r\n") + "\r\n",
+                                                       encoding="utf-8", newline="")
+    (root / "Codings" / "S (2020) - SB.json").write_text('[{"keep": "me"}]', encoding="utf-8")
+    proposals = tmp_path / "proposals"
+    proposals.mkdir()
+    (proposals / "S (2020).json").write_text(json.dumps(
+        {"key": "S (2020)", "round": 11, "changes": CHANGES, "rows": []}), encoding="utf-8")
+    (proposals / "judgements_remaining.json").write_text("{}", encoding="utf-8")
+    return root, proposals
+
+
+def read(root):
+    return json.loads((root / "Extraction" / "S (2020).json").read_text(encoding="utf-8"))
+
+
+def outcomes(result):
+    return {(r["field"], r["row"], r["policy"] or r["kind"]): r["outcome"] for r in result["log"]}
+
+
+def test_a_dry_run_writes_nothing(project, tmp_path):
+    root, proposals = project
+    before = (root / "Extraction" / "S (2020).json").read_bytes()
+    result = AP.run(str(proposals), str(root), apply=False)
+    assert (root / "Extraction" / "S (2020).json").read_bytes() == before
+    assert not (root / "archive").exists() and result["written"] == []
+    assert result["per_key"]["S (2020)"]["status"] == "changed"
+
+
+def test_only_the_approved_changes_are_applied(project):
+    root, proposals = project
+    result = AP.run(str(proposals), str(root), apply=True)
+    got = read(root)[0]
+    dvs = got["DV_Metrics"]
+    assert dvs[0]["yi"] == 0.35 and dvs[0]["posttest_type"] == 1 and dvs[0]["contrast_type"] == 2
+    assert dvs[1]["n1i"] == 50 and dvs[2]["effect_standardiser"] == "change_score"
+    assert got["control_group_type"] == 3
+    # held: scope, judgement, full-text exclusion, veracity_basis
+    assert dvs[0]["eligible_primary"] == 1 and "dv_domain" not in dvs[0] and "veracity_basis" not in dvs[0]
+    assert "Fulltext_Exclusion_Criterion" not in got
+    out = outcomes(result)
+    assert out[("eligible_primary", 0, "P-scope")] == "held"
+    assert out[("dv_domain", 0, "judgement")] == "held"
+    assert out[("Fulltext_Exclusion_Criterion", None, "judgement")] == "held"
+    assert out[("veracity_basis", 0, "P-onesided")] == "held"
+
+
+def test_the_veracity_basis_has_its_own_switch(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True, include_veracity_basis=True)
+    assert read(root)[0]["DV_Metrics"][0]["veracity_basis"] == "combined"
+
+
+def test_a_part_is_marked_never_set_to_zero(project):
+    root, proposals = project
+    result = AP.run(str(proposals), str(root), apply=True)
+    dvs = read(root)[0]["DV_Metrics"]
+    for j in (1, 2):
+        assert dvs[j]["eligible_primary"] == 1 and dvs[j]["aggregate_role"] == "part"
+    assert dvs[1]["part_of"] == dvs[2]["part_of"] == "Index"        # named in the explanation
+    assert "aggregate_role" not in dvs[3] and dvs[3]["eligible_primary"] == 1   # no total: held
+    held = [r for r in result["log"] if r["row"] == 3 and r["policy"] == "P-double"]
+    assert held[0]["outcome"] == "held" and "identifiable total" in held[0]["reason"]
+
+
+def test_a_row_without_a_total_can_be_marked_a_part_anyway(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True, without_total="part")
+    row = read(root)[0]["DV_Metrics"][3]
+    assert row["aggregate_role"] == "part" and "part_of" not in row and row["eligible_primary"] == 1
+
+
+def test_the_same_outcome_in_the_same_comparison_is_the_total_of_a_subgroup(tmp_path):
+    rows = [dv("Belief"), dv("Belief", comparison_label="Belief A vs B (women)")]
+    recs = [record(rows)]
+    study = AP.apply_study("S", recs, {"changes": [
+        change(1, "eligible_primary", 1, 0, "policy", "P-double", why="Subgroup of the full sample.")]})
+    assert recs[0]["DV_Metrics"][1]["part_of"] == "Belief" and study.log[0]["outcome"] == "applied"
+
+
+def test_the_total_of_a_part_comes_from_the_rows_the_explanation_names():
+    rows = [dv("Other outcome"), dv("Total score"), dv("Item"), dv("Item 2")]
+    recs = [record(rows)]
+    AP.apply_study("S", recs, {"changes": [
+        change(2, "eligible_primary", 1, 0, "policy", "P-double", why="Item of rows 1 and 2"),
+        change(3, "eligible_primary", 1, 0, "policy", "P-double", why="Item of row 1.")]})
+    assert recs[0]["DV_Metrics"][2]["part_of"] == "Total score"
+    assert recs[0]["DV_Metrics"][3]["part_of"] == "Total score"
+
+
+@pytest.mark.parametrize("why, record_, expect", [
+    ("subsets of rows 0-2", 0, {(0, 0), (0, 1), (0, 2)}),
+    ("parts of row 0 and row 3", 1, {(1, 0), (1, 3)}),
+    ("same arms as rows 3.0-3.2", 0, {(3, 0), (3, 1), (3, 2)}),
+    ("the overall accuracy row (1.6)", 0, set()),
+])
+def test_row_references_in_an_explanation(why, record_, expect):
+    assert AP.referenced_rows(why, record_) == expect
+
+
+def test_a_stale_change_is_listed_not_applied(project):
+    root, proposals = project
+    result = AP.run(str(proposals), str(root), apply=True)
+    assert outcomes(result)[("yi", 4, "rule")] == "stale"
+    assert not [r for r in result["log"] if r["outcome"] == "stale" and r["row"] != 4]
+
+
+def test_a_new_row_is_appended_once_and_a_removed_row_is_gone(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True)
+    names = [d["dv_name"] for d in read(root)[0]["DV_Metrics"]]
+    assert names.count("Brand new") == 1 and "Remove me" not in names
+
+
+def test_a_second_run_applies_nothing(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True)
+    once = (root / "Extraction" / "S (2020).json").read_bytes()
+    second = AP.run(str(proposals), str(root), apply=True)
+    assert (root / "Extraction" / "S (2020).json").read_bytes() == once
+    assert not [r for r in second["log"] if r["outcome"] == "applied"]
+    assert second["written"] == []
+
+
+def test_the_file_is_archived_first_and_keeps_its_format(project):
+    root, proposals = project
+    original = (root / "Extraction" / "S (2020).json").read_bytes()
+    AP.run(str(proposals), str(root), apply=True, stamp="2026-12-10")
+    archived = root / "archive" / "_lane_apply_2026-12-10" / "Extraction" / "S (2020).json"
+    assert archived.read_bytes() == original
+    raw = (root / "Extraction" / "S (2020).json").read_bytes()
+    assert b"\r\n" in raw and raw.endswith(b"\r\n") and b'\n  {' in raw.replace(b"\r\n", b"\n")
+
+
+def test_each_changed_record_says_where_its_changes_came_from(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True)
+    note = read(root)[0]["Rationale_Notes"]
+    assert note.startswith("old note\nLane corrections ") and "S (2020).json" in note
+    assert "P-double (aggregate_role part) 2" in note and note.count("Lane corrections") == 1
+
+
+def test_the_other_coders_and_routes_are_never_touched(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True)
+    assert (root / "Codings" / "S (2020) - SB.json").read_text(encoding="utf-8") == '[{"keep": "me"}]'
+
+
+def test_a_key_a_running_master_batch_holds_is_skipped(project):
+    root, proposals = project
+    route = root / "temp" / "mm_route"
+    (route / "master_batches").mkdir(parents=True)
+    (route / "master_state.json").write_text(json.dumps({"batches": {"b1": {"status": "running"}}}),
+                                             encoding="utf-8")
+    (route / "master_batches" / "b1.txt").write_text("Study key: S (2020)\n", encoding="utf-8")
+    result = AP.run(str(proposals), str(root), apply=True)
+    assert result["per_key"]["S (2020)"]["status"].startswith("skipped")
+    assert result["written"] == [] and result["busy"] == ["S (2020)"]
+    assert AP.run(str(proposals), str(root), apply=True, include_running=True)["written"] == ["S (2020)"]
+
+
+def test_a_policy_can_be_left_out(project):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True, skip_policies=("P-data", "rule"))
+    got = read(root)[0]
+    assert "n1i" not in got["DV_Metrics"][1] and got["DV_Metrics"][0]["yi"] == 0.3
+    assert got["DV_Metrics"][2]["effect_standardiser"] == "change_score"
+
+
+def test_the_log_is_written_where_asked(project, tmp_path):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "out"))
+    import csv
+    rows = list(csv.DictReader(open(tmp_path / "out" / "lane_apply_log.csv", encoding="utf-8-sig")))
+    assert {r["outcome"] for r in rows} == {"applied", "held", "stale"}
+
+
+def test_the_default_pools_do_not_move_when_a_part_is_marked(project, monkeypatch):
+    """A part left out by the pipeline equals the part set to eligible 0 (the approved result)."""
+    import contract as CT
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=True)
+    dvs = read(root)[0]["DV_Metrics"]
+    dropped = CT.aggregate_rows(dvs, prefer=False)[0]
+    assert set(dropped) == {1, 2}
