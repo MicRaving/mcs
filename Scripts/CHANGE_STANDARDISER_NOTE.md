@@ -81,3 +81,21 @@ are converted once their coding states the SD. What was recommended:
 
 Estimates are read-only recomputations on the codings of 2026-12-09; at r = .63
 the variance of the derived rows is approximated assuming equal pre/post SDs.
+
+## Which SD the conversion uses (2026-12-09)
+
+The equal-SD formula (`sqrt(2(1 - r))`, `sqrt(1 - r^2)`) is the last resort. When the row carries
+the arms' pretest SDs the pretest SD is the standardiser (policy `raw_pre`), by the first of:
+
+1. **pretest SD, change SD**: `k = SD_change / SD_pre`, both from the row (cells with a change
+   timepoint);
+2. **pretest SD, mean change** (change scores): the coded difference in mean change over the
+   pretest SD, accepted only when it is within 0.2-2 times the coded effect, of the same sign, and
+   the coded effect is at least 0.1;
+3. **pretest SD, posttest SD**: `SD_change = sqrt(s_pre^2 + s_post^2 - 2 r s_pre s_post)` (residual
+   SD `s_post sqrt(1 - r^2)` for a model), from `sd*_pre` / `sd*_post` or cells.
+
+A plain `sd1i` is never read as a posttest SD on such a row (it is often the change SD), and
+`m1i` / `m2i` that equal the cells' mean change are not read as posttest means by the derived
+difference in differences.  Basol et al. (2020), pretest SD 0.844 from the data: 0.598 on the
+change-score SD, 0.427 on the pretest SD, 0.36 under equal SDs.
