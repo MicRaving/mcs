@@ -359,3 +359,161 @@ def test_manipulativeness_ratings_are_core_but_confidence_stays_as_proposed():
         change(0, "outcome_scope", None, "transfer", "policy", "P-scope"),
         change(0, "eligible_primary", 1, 0, "policy", "P-scope")]})
     assert recs[0]["DV_Metrics"][0]["outcome_scope"] == "transfer"
+
+
+# ---------------------------------------------------------------- structure changes + the snapshot
+def move_change(row, target, record_=0):
+    return {"record": record_, "row": row, "field": "<move row to experiment>", "old": None,
+            "new": target, "kind": "policy", "policy": "P-double", "why": "separate samples"}
+
+
+def two_country_project(tmp_path, extra=None):
+    root = tmp_path / "proj"
+    (root / "Extraction").mkdir(parents=True)
+    (root / "Codings").mkdir()
+    rec = record([dv("A"), dv("A"), dv("B"), dv("B")])
+    rec["Study_ID"] = "X2020_Exp1"
+    rec["N_Analyzed"] = 461
+    (root / "Extraction" / "X (2020).json").write_text(json.dumps([rec], indent=2), encoding="utf-8")
+    (root / "Codings" / "X (2020) - SB.json").write_text(json.dumps([{"Study_ID": "X2020_Exp1"}]), encoding="utf-8")
+    props = tmp_path / "props"
+    props.mkdir()
+    changes = [move_change(0, "X2020_Exp1_GR"), move_change(1, "X2020_Exp1_GR"),
+               move_change(2, "X2020_Exp1_NL"), move_change(3, "X2020_Exp1_NL")]
+    changes += extra or []
+    (props / "X (2020).json").write_text(json.dumps({"key": "X (2020)", "round": 16, "changes": changes}),
+                                         encoding="utf-8")
+    return root, props
+
+
+def xread(root):
+    return json.loads((root / "Extraction" / "X (2020).json").read_text(encoding="utf-8"))
+
+
+def test_row_moves_are_held_and_listed_by_default(tmp_path):
+    root, props = two_country_project(tmp_path)
+    before = (root / "Extraction" / "X (2020).json").read_bytes()
+    result = AP.run(str(props), str(root), apply=True, snapshot=None)
+    assert (root / "Extraction" / "X (2020).json").read_bytes() == before
+    assert {r["outcome"] for r in result["log"]} == {"held"}
+    assert [(s["type"], s["target"], s["rows"], s["status"]) for s in result["structure"]] == \
+        [("move", "X2020_Exp1_GR", 2, "held"), ("move", "X2020_Exp1_NL", 2, "held")]
+    assert result["structure"][0]["source_rows_left"] == {0: 0}
+
+
+def test_row_moves_make_new_records_with_the_source_fields(tmp_path):
+    root, props = two_country_project(tmp_path)
+    AP.run(str(props), str(root), apply=True, move_rows=True)
+    recs = xread(root)
+    assert [r["Study_ID"] for r in recs] == ["X2020_Exp1", "X2020_Exp1_GR", "X2020_Exp1_NL"]
+    assert [len(r["DV_Metrics"]) for r in recs] == [0, 2, 2]
+    assert recs[1]["N_Analyzed"] == 461 and recs[1]["Title"] == "S" and recs[2]["control_group_type"] == 1
+    assert [d["dv_name"] for d in recs[2]["DV_Metrics"]] == ["B", "B"]
+    assert "Lane corrections" in recs[1]["Rationale_Notes"]
+
+
+def test_row_moves_use_the_rows_after_their_other_changes_and_are_idempotent(tmp_path):
+    fix = [change(0, "yi", 0.3, 0.9, "rule")]
+    root, props = two_country_project(tmp_path, fix)
+    AP.run(str(props), str(root), apply=True, move_rows=True)
+    assert xread(root)[1]["DV_Metrics"][0]["yi"] == 0.9
+    once = (root / "Extraction" / "X (2020).json").read_bytes()
+    second = AP.run(str(props), str(root), apply=True, move_rows=True)
+    assert (root / "Extraction" / "X (2020).json").read_bytes() == once and second["written"] == []
+    assert {s["status"] for s in second["structure"]} == {"already"}
+
+
+def test_a_move_target_used_by_another_key_is_refused(tmp_path):
+    root, props = two_country_project(tmp_path)
+    other = record([dv("Z")])
+    other["Study_ID"] = "X2020_Exp1_GR"
+    (root / "Extraction" / "Other (2021).json").write_text(json.dumps([other]), encoding="utf-8")
+    result = AP.run(str(props), str(root), apply=True, move_rows=True)
+    assert [s["status"] for s in result["structure"]] == ["stale", "applied"]
+    assert [r["Study_ID"] for r in xread(root)] == ["X2020_Exp1", "X2020_Exp1_NL"]
+
+
+def swap_project(tmp_path):
+    root = tmp_path / "proj"
+    (root / "Extraction").mkdir(parents=True)
+    (root / "Codings").mkdir()
+    a, b = record([dv("A")]), record([dv("B")])
+    a["Study_ID"], b["Study_ID"] = "F2026_Exp1", "F2026_Exp2"
+    (root / "Extraction" / "F (2026).json").write_text(json.dumps([a, b], indent=2), encoding="utf-8")
+    for coder in ("SB", "MM"):
+        (root / "Codings" / f"F (2026) - {coder}.json").write_text(json.dumps(
+            [{"Study_ID": "F2026_Exp1"}, {"Study_ID": "F2026_Exp2"}]), encoding="utf-8")
+    (root / "Codings" / "F (2026) - SB.md").write_text("notes", encoding="utf-8")
+    props = tmp_path / "props"
+    props.mkdir()
+    changes = [change(None, "Study_ID", "F2026_Exp1", "F2026_Exp2", record_=0),
+               change(None, "Study_ID", "F2026_Exp2", "F2026_Exp1", record_=1)]
+    (props / "F (2026).json").write_text(json.dumps({"key": "F (2026)", "round": 17, "changes": changes}),
+                                         encoding="utf-8")
+    return root, props
+
+
+def test_a_study_id_swap_is_held_listed_and_names_the_route_files(tmp_path):
+    root, props = swap_project(tmp_path)
+    before = (root / "Extraction" / "F (2026).json").read_bytes()
+    result = AP.run(str(props), str(root), apply=True)
+    assert (root / "Extraction" / "F (2026).json").read_bytes() == before
+    swap = result["structure"][0]
+    assert swap["type"] == "swap" and swap["status"] == "held"
+    assert set(swap["routes"]) == {"F (2026) - MM.json", "F (2026) - SB.json"}
+    assert swap["routes"]["F (2026) - SB.json"] == {"F2026_Exp1": 1, "F2026_Exp2": 1}
+
+
+def test_a_study_id_swap_is_atomic_and_never_touches_the_other_routes(tmp_path):
+    root, props = swap_project(tmp_path)
+    routes = {p.name: p.read_bytes() for p in (root / "Codings").iterdir()}
+    result = AP.run(str(props), str(root), apply=True, swap_study_ids=True)
+    got = json.loads((root / "Extraction" / "F (2026).json").read_text(encoding="utf-8"))
+    assert [r["Study_ID"] for r in got] == ["F2026_Exp2", "F2026_Exp1"]
+    assert result["structure"][0]["status"] == "applied"
+    assert {p.name: p.read_bytes() for p in (root / "Codings").iterdir()} == routes
+    again = AP.run(str(props), str(root), apply=True, swap_study_ids=True)
+    assert again["written"] == [] and again["structure"][0]["status"] == "already"
+
+
+def test_a_stale_swap_changes_nothing(tmp_path):
+    root, props = swap_project(tmp_path)
+    data = json.loads((root / "Extraction" / "F (2026).json").read_text(encoding="utf-8"))
+    data[1]["Study_ID"] = "F2026_Other"
+    (root / "Extraction" / "F (2026).json").write_text(json.dumps(data), encoding="utf-8")
+    before = (root / "Extraction" / "F (2026).json").read_bytes()
+    result = AP.run(str(props), str(root), apply=True, swap_study_ids=True)
+    assert (root / "Extraction" / "F (2026).json").read_bytes() == before
+    assert result["structure"][0]["status"] == "stale"
+    assert {r["outcome"] for r in result["log"]} == {"stale"}
+
+
+def test_a_dry_run_records_the_proposal_files_with_their_hashes(project, tmp_path):
+    root, proposals = project
+    result = AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "out"))
+    snap = json.loads((tmp_path / "out" / AP.SNAPSHOT_NAME).read_text(encoding="utf-8"))
+    assert [f["name"] for f in snap["files"]] == ["S (2020).json"]        # judgements_remaining is no proposal
+    assert len(snap["files"][0]["sha256"]) == 64 and snap["combined_sha256"] == result["snapshot"]["combined_sha256"]
+
+
+def test_apply_takes_exactly_the_snapshot(project, tmp_path):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "out"))
+    snapshot = AP.read_snapshot(str(tmp_path / "out" / AP.SNAPSHOT_NAME))
+    late = json.loads((proposals / "S (2020).json").read_text(encoding="utf-8"))
+    (proposals / "Late (2021).json").write_text(json.dumps({"key": "Late (2021)", "changes": []}), encoding="utf-8")
+    result = AP.run(str(proposals), str(root), apply=True, snapshot=snapshot)
+    assert result["written"] == ["S (2020)"] and result["frozen"]
+    assert any(n == "Late (2021).json" and "not in the snapshot" in why for n, why in result["notes"])
+    assert (root / "archive").exists()
+    # a file that changed after the snapshot is left out
+    late["changes"] = late["changes"][:1]
+    (proposals / "S (2020).json").write_text(json.dumps(late), encoding="utf-8")
+    again = AP.run(str(proposals), str(root), apply=True, snapshot=snapshot)
+    assert again["written"] == [] and any("changed since the snapshot" in why for _, why in again["notes"])
+
+
+def test_the_command_line_refuses_to_apply_without_a_snapshot(project):
+    root, proposals = project
+    with pytest.raises(SystemExit):
+        AP.main(["--proposals", str(proposals), "--root", str(root), "--apply"])

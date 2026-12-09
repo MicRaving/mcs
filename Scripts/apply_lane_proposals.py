@@ -34,6 +34,29 @@ proposal files): Jones et al. (2026) "COVID-19 vaccine knowledge" rows are CORE 
 core``, ``eligible_primary`` stays 1); Kobayashi et al. (2026) "HPV vaccine literacy (7 factual
 items)" is transfer, as proposed.
 
+Structure changes (HELD by default, own section of the report)
+-------------------------------------------------------------
+* ``<move row to experiment>`` (Tommasi et al. (2023): rows into new experiment records) -
+  ``--move-rows``: each target ``Study_ID`` gets a NEW record at the end of the file, every
+  record-level field copied from the source record except the ``Study_ID`` the proposal sets, and
+  the moved rows (after their other approved changes) leave the source record, which stays in the
+  file even when empty.  The copies carry the source's ``N_Analyzed`` / ``n_arms`` and so on - the
+  proposal says they still have to be coded per sample.  A target id that already exists is
+  ``already`` (idempotent); one used by ANOTHER key is ``stale``.
+* ``Study_ID`` changes (Fendt et al. (2026 b): the two ids swapped) - ``--swap-study-ids``: all of
+  a key's id changes are applied ATOMICALLY (every old value must match, the ids must stay unique
+  within the key and unused by another key, else nothing changes).  ``Study_ID`` is the IRR join
+  key: the report lists the ``Codings/<Key> - *.json`` files (other coders, SB, MM) that carry the
+  old ids.  They are never edited.
+
+Frozen proposals
+----------------
+The lane keeps adding proposal files.  A dry run records the list of proposal files with their
+SHA-256 (``lane_apply_snapshot.json`` and the report in ``--out``); ``--apply`` takes
+``--snapshot <file>`` and applies exactly those files - a file that has changed since, or is gone,
+is skipped and listed, a file that is new is listed as not in the snapshot.  ``--apply`` without a
+snapshot is refused unless ``--allow-live-proposals`` says that the directory is frozen.
+
 Safety
 ------
 * ``--dry-run`` is the default; ``--apply`` writes.
@@ -46,20 +69,24 @@ Safety
 
 Usage::
 
-    python Scripts/apply_lane_proposals.py --proposals DIR [--root DIR]            # dry run
-    python Scripts/apply_lane_proposals.py --proposals DIR --root COPY --apply --out DIR
+    python Scripts/apply_lane_proposals.py --proposals DIR [--root DIR] --out OUT   # dry run
+    python Scripts/apply_lane_proposals.py --proposals DIR --root COPY --apply \
+        --snapshot OUT/lane_apply_snapshot.json --out OUT2 [--move-rows] [--swap-study-ids]
 """
 import argparse
+import contextlib
 import copy
 import csv
 import glob
+import hashlib
+import io
 import json
 import os
 import re
 import shutil
 import sys
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPTS)
@@ -133,6 +160,8 @@ NOTE_TAG = "Lane corrections"
 LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reason", "old", "new",
             "current", "why"]
 SPECIAL = ("<new row>", "<remove row>")
+STRUCT_MOVE = "<move row to experiment>"
+SNAPSHOT_NAME = "lane_apply_snapshot.json"
 
 
 # ------------------------------------------------------------------ what is approved
@@ -284,6 +313,7 @@ class Study:
         self.original = copy.deepcopy(recs)
         self.log = []
         self.touched = defaultdict(Counter)            # record -> {label: n}
+        self.structure = []
         self.parts = set()
 
     def note(self, change, outcome, reason="", current=None, new=None):
@@ -355,6 +385,106 @@ class Study:
             self.touched[i][label] += 1
             self.note(change, "applied", "row removed", obj.get("dv_name"))
 
+    # -- structure changes (held unless asked for) ----------------------------
+    def structure_moves(self, changes, removals, enabled, ctx):
+        groups = {}
+        for c in changes:
+            groups.setdefault(str(c.get("new")), []).append(c)
+        moved_rows = Counter((c.get("record"), c.get("row")) for c in changes)
+        left = {}
+        for i in {c.get("record") for c in changes if isinstance(c.get("record"), int)}:
+            if 0 <= i < len(self.recs):
+                left[i] = len(self.recs[i].get("DV_Metrics") or []) - len({r for (rec, r) in moved_rows if rec == i})
+        for target, items in groups.items():
+            sources = sorted({c.get("record") for c in items}, key=str)
+            info = {"type": "move", "key": self.key, "target": target, "rows": len(items),
+                    "source": sources, "enabled": enabled, "status": "held",
+                    "source_rows_left": {i: left.get(i) for i in sources}}
+            self.structure.append(info)
+            if not enabled:
+                for c in items:
+                    self.note(c, "held", "held: row move to another experiment record (--move-rows)")
+                continue
+            if any(isinstance(r, dict) and r.get("Study_ID") == target for r in self.recs):
+                info["status"] = "already"
+                for c in items:
+                    self.note(c, "already", f"a record {target} exists")
+                continue
+            bad = [c for c in items if c.get("row") is None or self.target(c)[0] is None
+                   or moved_rows[(c.get("record"), c.get("row"))] > 1]
+            if len(sources) != 1 or bad:
+                info["status"] = "stale"
+                for c in items:
+                    self.note(c, "stale", "source record / row missing, or a row is moved twice, or the "
+                                          "rows come from several records")
+                continue
+            if ctx is not None and target in ctx.ids_elsewhere(self.key):
+                info["status"] = "stale"
+                for c in items:
+                    self.note(c, "stale", f"{target} is the Study_ID of another key")
+                continue
+            i = sources[0]
+            src = self.recs[i]
+            rows = sorted({c["row"] for c in items})
+            new = {k: copy.deepcopy(v) for k, v in src.items() if k != "DV_Metrics"}
+            new["Study_ID"] = target
+            new["DV_Metrics"] = [copy.deepcopy(src["DV_Metrics"][j]) for j in rows]
+            self.recs.append(new)
+            idx = len(self.recs) - 1
+            removals.extend((i, j) for j in rows)
+            self.touched[idx][f"structure: {len(rows)} rows moved in from {src.get('Study_ID')}"] += 1
+            self.touched[i][f"structure: {len(rows)} rows moved to {target}"] += 1
+            info["status"] = "applied"
+            for c in items:
+                self.note(c, "applied", f"moved to the new record {target}", None, target)
+
+    def structure_swaps(self, changes, enabled, ctx):
+        if not changes:
+            return
+        olds = [c.get("old") for c in changes]
+        info = {"type": "swap", "key": self.key, "enabled": enabled, "status": "held",
+                "mapping": {f"[{c.get('record')}] {c.get('old')}": c.get("new") for c in changes},
+                "routes": ctx.route_ids(self.key, [str(o) for o in olds]) if ctx is not None else {}}
+        self.structure.append(info)
+        if not enabled:
+            for c in changes:
+                self.note(c, "held", "held: Study_ID change (--swap-study-ids)")
+            return
+        problems = []
+        valid = [c for c in changes if isinstance(c.get("record"), int) and 0 <= c["record"] < len(self.recs)]
+        if len(valid) != len(changes):
+            problems.append("a record is missing")
+        if valid and all(same(self.recs[c["record"]].get("Study_ID"), c.get("new")) for c in valid):
+            info["status"] = "already"
+            for c in changes:
+                self.note(c, "already", "", self.recs[c["record"]].get("Study_ID") if c in valid else None)
+            return
+        for c in valid:
+            if not same(self.recs[c["record"]].get("Study_ID"), c.get("old")):
+                problems.append(f"record {c['record']} holds {self.recs[c['record']].get('Study_ID')!r}, "
+                                f"the proposal expects {c.get('old')!r}")
+        after = [r.get("Study_ID") for r in self.recs]
+        for c in valid:
+            after[c["record"]] = c.get("new")
+        if len({a for a in after if a}) != len([a for a in after if a]):
+            problems.append("the ids would not be unique within the key")
+        if ctx is not None:
+            clash = {c.get("new") for c in valid} & ctx.ids_elsewhere(self.key)
+            if clash:
+                problems.append(f"the id(s) {sorted(clash)} belong to another key")
+        if problems:
+            info["status"] = "stale"
+            for c in changes:
+                self.note(c, "stale", "atomic Study_ID change refused: " + "; ".join(problems))
+            return
+        for c in valid:
+            self.recs[c["record"]]["Study_ID"] = c["new"]
+            self.touched[c["record"]]["Study_ID swapped"] += 1
+        info["status"] = "applied"
+        for c in changes:
+            self.note(c, "applied", "atomic with the other Study_ID changes of this key",
+                      c.get("old"))
+
     def owner_exclusion(self, criterion):
         """The owner's full-text exclusion on EVERY record of the file."""
         for i, rec in enumerate(self.recs):
@@ -399,6 +529,54 @@ class Study:
         self.touched[i]["P-double (aggregate_role part)"] += 1
         self.note(change, "applied", "part of: " + (total or "(total not identified)"), obj.get("eligible_primary"),
                   "aggregate_role=part; part_of=" + (total or ""))
+
+
+# ------------------------------------------------------------------ structure changes
+class Context:
+    """What the structure changes need to know about the rest of the project (read-only)."""
+
+    def __init__(self, root):
+        self.root = root
+        self._ids = None
+
+    def ids_elsewhere(self, key):
+        """Study_IDs that a canonical file of ANOTHER key carries."""
+        if self._ids is None:
+            self._ids = {}
+            folder = os.path.join(self.root, "Extraction")
+            for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                        data = json.load(fh)
+                except Exception:
+                    continue
+                for rec in data if isinstance(data, list) else [data]:
+                    if isinstance(rec, dict) and rec.get("Study_ID"):
+                        self._ids.setdefault(str(rec["Study_ID"]), set()).add(name[:-5])
+        return {i for i, keys in self._ids.items() if keys - {key}}
+
+    def route_ids(self, key, ids):
+        """``{Codings/<Key> - *.json: {Study_ID: records}}`` for the ids the files still carry."""
+        out = {}
+        folder = os.path.join(self.root, "Codings")
+        if not os.path.isdir(folder):
+            return out
+        for name in sorted(os.listdir(folder)):
+            if not (name.startswith(key + " - ") and name.endswith(".json")):
+                continue
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    data = json.load(fh)
+            except Exception:
+                continue
+            seen = Counter(str(r.get("Study_ID")) for r in (data if isinstance(data, list) else [data])
+                           if isinstance(r, dict))
+            hit = {i: seen[i] for i in ids if seen.get(i)}
+            if hit:
+                out[name] = hit
+        return out
 
 
 def _short(value):
@@ -446,11 +624,21 @@ def scope_extras(key, recs, scoped):
 
 
 def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="part",
-                skip_policies=(), owner_exclusions=True):
-    """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log."""
+                skip_policies=(), owner_exclusions=True, structure=None):
+    """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log.
+
+    ``structure``: ``{"moves": bool, "swaps": bool, "ctx": Context}`` - row moves and Study_ID
+    changes are held unless their flag is set."""
+    structure = structure or {}
     study = Study(key, recs)
-    plain, doubles, news, removes = [], [], [], []
+    plain, doubles, news, removes, moves, swaps = [], [], [], [], [], []
     for change in proposal.get("changes") or []:
+        if change.get("field") == STRUCT_MOVE:
+            moves.append(change)
+            continue
+        if change.get("field") == "Study_ID" and change.get("row") is None:
+            swaps.append(change)
+            continue
         ok, reason = classify(change, include_veracity_basis, skip_policies)
         if not ok:
             if change.get("field") == CRITERION_FIELD and key in OWNER_EXCLUSIONS and owner_exclusions:
@@ -491,8 +679,11 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
     removals = []
     for change, label in removes:
         study.remove_row(change, label, removals)
+    study.structure_moves(moves, removals, bool(structure.get("moves")), structure.get("ctx")) \
+        if moves else None
     for i, j in sorted(set(removals), reverse=True):
         del study.recs[i]["DV_Metrics"][j]
+    study.structure_swaps(swaps, bool(structure.get("swaps")), structure.get("ctx"))
     if owner_exclusions and key in OWNER_EXCLUSIONS and "owner-exclusion" not in skip_policies:
         study.owner_exclusion(OWNER_EXCLUSIONS[key])
     return study
@@ -511,26 +702,65 @@ def provenance(study, proposal_name):
 
 
 # ------------------------------------------------------------------ the run
+def read_snapshot(path):
+    with open(path, encoding="utf-8") as fh:
+        snap = json.load(fh)
+    if not isinstance(snap, dict) or not isinstance(snap.get("files"), list):
+        raise ValueError(f"{path} is not a proposal snapshot")
+    return snap
+
+
+def combined_hash(files):
+    h = hashlib.sha256()
+    for f in sorted(files, key=lambda f: f["name"]):
+        h.update(f"{f['name']}\0{f['sha256']}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
 def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, include_running=False,
-        out=None, stamp=None, without_total="part", skip_policies=(), owner_exclusions=True):
+        out=None, stamp=None, without_total="part", skip_policies=(), owner_exclusions=True,
+        snapshot=None, move_rows=False, swap_study_ids=False):
     stamp = stamp or date.today().isoformat()
     extraction = os.path.join(root, "Extraction")
     busy = set() if include_running else busy_keys(root)
-    log, per_key, written, notes = [], {}, [], []
-    files = sorted(glob.glob(os.path.join(proposals, "*.json")))
-    items, have = [], set()
-    for path in files:
+    ctx = Context(root)
+    structure = {"moves": move_rows, "swaps": swap_study_ids, "ctx": ctx}
+    log, per_key, written, notes, struct = [], {}, [], [], []
+    on_disk = sorted(glob.glob(os.path.join(proposals, "*.json")))
+    wanted = None
+    if snapshot is not None:
+        wanted = {f["name"]: f["sha256"] for f in snapshot["files"]}
+    items, have, taken = [], set(), []
+    for path in on_disk:
+        name = os.path.basename(path)
         try:
-            with open(path, encoding="utf-8") as fh:
-                proposal = json.load(fh)
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            proposal = json.loads(raw.decode("utf-8"))
         except Exception as exc:
-            notes.append((os.path.basename(path), f"unreadable: {exc}"))
+            notes.append((name, f"unreadable: {exc}"))
             continue
         if not isinstance(proposal, dict) or "changes" not in proposal or "key" not in proposal:
-            notes.append((os.path.basename(path), "not a proposal"))
+            notes.append((name, "not a proposal"))
             continue
+        entry = {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
+                 "key": proposal["key"], "round": proposal.get("round")}
+        taken.append(entry)
+        if wanted is not None:
+            if name not in wanted:
+                notes.append((name, "not in the snapshot (a proposal added after it): left out"))
+                continue
+            if wanted[name] != entry["sha256"]:
+                notes.append((name, "changed since the snapshot: left out"))
+                continue
         items.append((path, proposal))
         have.add(proposal["key"])
+    if wanted is not None:
+        for name in sorted(set(wanted) - {t["name"] for t in taken}):
+            notes.append((name, "in the snapshot but gone from the folder: left out"))
+    used = [t for t in taken if wanted is None or (t["name"] in wanted and wanted[t["name"]] == t["sha256"])]
+    snap = {"created": datetime.now().isoformat(timespec="seconds"), "proposals": proposals,
+            "n_files": len(used), "combined_sha256": combined_hash(used), "files": used}
     if owner_exclusions:                       # an excluded study needs no proposal file
         for key in OWNER_EXCLUSIONS:
             if key not in have:
@@ -553,7 +783,7 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
         fmt = detect_format(text, data)
         recs = data if isinstance(data, list) else [data]
         study = apply_study(key, recs, proposal, include_veracity_basis, without_total, skip_policies,
-                            owner_exclusions)
+                            owner_exclusions, structure)
         study.round = proposal.get("round")
         counts = Counter(r["outcome"] for r in study.log)
         status = "unchanged"
@@ -580,13 +810,25 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
                     written.append(key)
         per_key[key] = {"status": status, "counts": counts, "exact_format": fmt["exact"]}
         log += study.log
+        struct += study.structure
+    snapshot_path = None
     if out:
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "lane_apply_log.csv"), "w", encoding="utf-8-sig", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=LOG_COLS)
             writer.writeheader()
             writer.writerows(log)
-    return {"log": log, "per_key": per_key, "written": written, "notes": notes, "busy": sorted(busy)}
+        snapshot_path = os.path.join(out, SNAPSHOT_NAME)
+        with open(snapshot_path, "w", encoding="utf-8") as fh:
+            json.dump(snap, fh, indent=1, ensure_ascii=False)
+    if apply and written:                        # what was applied, next to the archived originals
+        folder = os.path.join(root, "archive", f"_lane_apply_{stamp}")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, SNAPSHOT_NAME), "w", encoding="utf-8") as fh:
+            json.dump(snap, fh, indent=1, ensure_ascii=False)
+    return {"log": log, "per_key": per_key, "written": written, "notes": notes, "busy": sorted(busy),
+            "structure": struct, "snapshot": snap, "snapshot_path": snapshot_path,
+            "frozen": snapshot is not None}
 
 
 def report(result, apply):
@@ -626,6 +868,30 @@ def report(result, apply):
         print(f"   stale {n:4d} {policy}: {reason}")
     for name, reason in result["notes"]:
         print("   note:", name, reason)
+    snap = result["snapshot"]
+    print(f"proposal snapshot: {snap['n_files']} file(s), combined sha256 {snap['combined_sha256'][:16]}..."
+          + (" (frozen: --snapshot)" if result["frozen"] else " (live folder)")
+          + (f"; written to {result['snapshot_path']}" if result["snapshot_path"] else ""))
+    structure_report(result["structure"])
+
+
+def structure_report(struct):
+    """Own section: the changes that need a flag (row moves, Study_ID changes)."""
+    print("STRUCTURE CHANGES (held unless --move-rows / --swap-study-ids is given):")
+    if not struct:
+        print("   none")
+    for s in struct:
+        state = f"[{s['status']}]"
+        if s["type"] == "move":
+            left = ", ".join(f"record {i}: {n} row(s) left" for i, n in s["source_rows_left"].items())
+            print(f"   move {s['key']}: {s['rows']} row(s) of record {s['source']} -> new record "
+                  f"{s['target']} {state}; source {left}")
+        else:
+            print(f"   swap {s['key']}: {s['mapping']} {state}")
+            for name, ids in s["routes"].items():
+                print(f"        route file {name} carries the old ids {ids} (never edited)")
+            if not s["routes"]:
+                print("        no Codings/<Key> - *.json carries an old id")
 
 
 def main(argv=None):
@@ -644,17 +910,42 @@ def main(argv=None):
                          "part_of (default) or hold it")
     ap.add_argument("--skip-policy", action="append", default=[],
                     help="leave this policy (or kind, e.g. rule) out; repeatable")
+    ap.add_argument("--snapshot", default=None,
+                    help="apply exactly the proposal files (and hashes) of this snapshot "
+                         f"({SNAPSHOT_NAME}, written by a dry run with --out)")
+    ap.add_argument("--allow-live-proposals", action="store_true",
+                    help="--apply without --snapshot (the folder is known to be frozen)")
+    ap.add_argument("--move-rows", action="store_true",
+                    help="apply <move row to experiment> changes (new experiment records)")
+    ap.add_argument("--swap-study-ids", action="store_true",
+                    help="apply Study_ID changes of a key atomically (the IRR join key; never edits Codings/)")
     ap.add_argument("--include-running", action="store_true",
                     help="also write keys a running master batch holds (races)")
     args = ap.parse_args(argv)
+    if args.apply and not args.snapshot and not args.allow_live_proposals:
+        ap.error("--apply needs --snapshot <file> (the proposals keep changing); "
+                 "--allow-live-proposals overrides")
+    snapshot = read_snapshot(args.snapshot) if args.snapshot else None
     result = run(os.path.abspath(args.proposals), os.path.abspath(args.root), apply=args.apply,
                  keys=set(args.key) if args.key else None,
                  include_veracity_basis=not args.exclude_veracity_basis,
                  owner_exclusions=not args.no_owner_exclusions,
                  include_running=args.include_running, without_total=args.double_without_total,
-                 skip_policies=tuple(args.skip_policy),
+                 skip_policies=tuple(args.skip_policy), snapshot=snapshot,
+                 move_rows=args.move_rows, swap_study_ids=args.swap_study_ids,
                  out=os.path.abspath(args.out) if args.out else None)
-    report(result, args.apply)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        report(result, args.apply)
+    text = buf.getvalue()
+    if args.out:
+        listing = "\n".join(f"  {f['sha256']}  {f['name']}  ({f['key']}, round {f['round']})"
+                            for f in result["snapshot"]["files"])
+        full = text + "\nPROPOSAL FILES (sha256, name):\n" + listing + "\n"
+        with open(os.path.join(os.path.abspath(args.out), "lane_apply_report.txt"), "w",
+                  encoding="utf-8") as fh:
+            fh.write(full)
+    print(text, end="")
     return 0
 
 
