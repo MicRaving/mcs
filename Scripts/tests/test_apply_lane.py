@@ -695,3 +695,95 @@ def test_the_decisions_the_proposals_already_carry_need_no_override():
     AP.apply_study("Whatever (2026)", recs, {"changes": changes})
     got = [(d.get("outcome_scope"), d["eligible_primary"]) for d in recs[0]["DV_Metrics"]]
     assert got == [("unrelated", 0), ("transfer", 1), (None, 0), ("core", 1), ("unrelated", 0)]
+
+
+# ---------------------------------------------------------------- the frozen folder
+def frozen_dry_run(project, tmp_path):
+    root, proposals = project
+    out = tmp_path / "out"
+    AP.run(str(proposals), str(root), apply=False, out=str(out))
+    return root, proposals, out, out / AP.SNAPSHOT_NAME
+
+
+def test_a_dry_run_with_out_copies_every_proposal_into_the_frozen_folder(project, tmp_path):
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    frozen = out / AP.FROZEN_DIR
+    assert sorted(p.name for p in frozen.iterdir()) == ["S (2020).json"]        # no judgements_remaining
+    assert (frozen / "S (2020).json").read_bytes() == (proposals / "S (2020).json").read_bytes()
+    snap = AP.read_snapshot(str(snap_path))
+    assert snap["frozen_dir"] == AP.FROZEN_DIR and snap["files"][0]["name"] == "S (2020).json"
+
+
+def test_a_dry_run_without_out_writes_nothing_and_a_run_can_skip_the_copy(project, tmp_path):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=False)
+    assert not (tmp_path / "out").exists()
+    AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "o2"), freeze=False)
+    assert not (tmp_path / "o2" / AP.FROZEN_DIR).exists()
+    assert "frozen_dir" not in AP.read_snapshot(str(tmp_path / "o2" / AP.SNAPSHOT_NAME))
+
+
+def test_the_apply_reads_the_frozen_copy_whatever_the_live_folder_becomes(project, tmp_path):
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    live = json.loads((proposals / "S (2020).json").read_text(encoding="utf-8"))
+    live["changes"] = live["changes"][:1]                                    # the lane rewrites the file
+    (proposals / "S (2020).json").write_text(json.dumps(live), encoding="utf-8")
+    (proposals / "Late (2021).json").write_text(json.dumps({"key": "Late (2021)", "changes": []}), encoding="utf-8")
+    (proposals / "S (2020).md").write_text("x", encoding="utf-8")
+    code = AP.main(["--root", str(root), "--apply", "--snapshot", str(snap_path), "--out", str(tmp_path / "o2")])
+    assert code == 0
+    got = read(root)[0]
+    assert got["DV_Metrics"][0]["posttest_type"] == 1 and got["control_group_type"] == 3     # the FROZEN content
+    assert (root / "archive").exists()
+    kept = list((root / "archive").glob("_lane_apply_*/proposals_frozen/S (2020).json"))
+    assert len(kept) == 1 and kept[0].read_bytes() == (out / AP.FROZEN_DIR / "S (2020).json").read_bytes()
+
+
+def test_a_frozen_file_that_no_longer_matches_its_hash_is_left_out(project, tmp_path):
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    (out / AP.FROZEN_DIR / "S (2020).json").write_text(json.dumps({"key": "S (2020)", "changes": [
+        change(0, "yi", 0.3, 0.99)]}), encoding="utf-8")
+    snapshot = AP.read_snapshot(str(snap_path))
+    result = AP.run(str(out / AP.FROZEN_DIR), str(root), apply=True, snapshot=snapshot, from_frozen=True)
+    assert result["written"] == [] and result["from_frozen"]
+    assert any("frozen copy no longer matches" in why for _, why in result["notes"])
+    assert read(root)[0]["DV_Metrics"][0]["yi"] == 0.3
+
+
+def test_a_frozen_file_that_is_gone_is_listed(project, tmp_path):
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    (out / AP.FROZEN_DIR / "S (2020).json").unlink()
+    result = AP.run(str(out / AP.FROZEN_DIR), str(root), apply=True, snapshot=AP.read_snapshot(str(snap_path)),
+                    from_frozen=True)
+    assert result["written"] == [] and any("gone from the frozen folder" in why for _, why in result["notes"])
+
+
+def test_the_command_line_needs_neither_proposals_nor_the_live_folder(project, tmp_path, capsys):
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    for p in proposals.iterdir():
+        p.unlink()
+    proposals.rmdir()                                                        # the live folder is gone
+    assert AP.main(["--root", str(root), "--snapshot", str(snap_path)]) == 0            # a dry run too
+    text = capsys.readouterr().out
+    assert "read from the frozen copy" in text and "hashes verified" in text
+    assert AP.main(["--root", str(root), "--apply", "--snapshot", str(snap_path)]) == 0
+    assert read(root)[0]["DV_Metrics"][0]["yi"] == 0.35
+
+
+def test_a_missing_frozen_folder_is_an_error_unless_proposals_are_given(project, tmp_path):
+    import shutil
+    root, proposals, out, snap_path = frozen_dry_run(project, tmp_path)
+    shutil.rmtree(out / AP.FROZEN_DIR)
+    with pytest.raises(SystemExit):
+        AP.main(["--root", str(root), "--snapshot", str(snap_path)])
+    assert AP.main(["--root", str(root), "--snapshot", str(snap_path), "--proposals", str(proposals)]) == 0
+
+
+def test_an_old_snapshot_without_a_frozen_folder_still_reads_the_live_folder(project, tmp_path):
+    root, proposals = project
+    AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "old"), freeze=False)
+    snap_path = tmp_path / "old" / AP.SNAPSHOT_NAME
+    with pytest.raises(SystemExit):
+        AP.main(["--root", str(root), "--snapshot", str(snap_path)])           # no folder to read at all
+    assert AP.main(["--root", str(root), "--proposals", str(proposals), "--apply",
+                    "--snapshot", str(snap_path)]) == 0
