@@ -14,10 +14,11 @@ Approved (decision of 2026-12-09)
 * P-double, **translated**: a part is never set to ``eligible_primary 0``; the row gets
   ``aggregate_role = part`` and ``part_of`` (the pipeline pools the total by default and the
   parts with ``PREFER_PARTS=1``; ``Scripts/validate_aggregates.py``).  Only where the total
-  can be found: a P-double row with no identifiable total (a counterfactual policy, an
-  alternative definition, a subgroup whose full sample is another outcome) is not a part of
-  anything, so it is HELD and listed; ``--double-without-total part`` marks such rows as parts
-  anyway (the default pools then equal the plain ``eligible_primary 0`` result);
+  can be found; a P-double row with no identifiable total (a counterfactual policy, an
+  alternative definition, a subgroup whose full sample is another outcome) is ALSO marked a part,
+  with an empty ``part_of`` (owner decision 2026-12-09), so the default pools equal the approved
+  "keep the total" result; with ``PREFER_PARTS=1`` such a part drops no total.
+  ``--double-without-total hold`` holds those rows instead;
 * new and removed rows only as part of an approved change - they are listed in the report.
 
 * the full-text exclusions of ``OWNER_EXCLUSIONS`` - the five studies the owner approved
@@ -72,9 +73,11 @@ APPROVED_POLICIES = ("P-control", "P-timing", "P-data", "P-standardiser", "P-dou
                      "P-onesided")
 
 #: Owner decision 2026-12-09 on P-scope: per study key, the rows (matched on a substring of the
-#: row's ``dv_name``) whose scope fields are NOT what the proposal says.  ``fields`` replaces the
-#: ``new`` value of the proposal's change of that field; a field the table does not name stays as
-#: proposed.  Jones: the COVID-19 knowledge rows are core, so ``eligible_primary`` is not dropped.
+#: row's ``dv_name``; ``""`` matches every row, the first entry that matches wins) whose scope
+#: fields are NOT what the proposal says.  ``fields`` replaces the ``new`` value of the proposal's
+#: change of that field; a field the table does not name stays as proposed.  ``extra``: a row the
+#: proposal does not change at all (blank ``outcome_scope``) gets the entry's ``outcome_scope``.
+#: Jones: the COVID-19 knowledge rows are core, so ``eligible_primary`` is not dropped.
 #: Kobayashi: confirmed as proposed (listed so the decision is on the record).
 SCOPE_OVERRIDES = {
     "Jones et al. (2026)": [
@@ -85,6 +88,33 @@ SCOPE_OVERRIDES = {
         {"match": "HPV vaccine literacy (7 factual items",
          "fields": {"outcome_scope": "transfer", "eligible_primary": 0},
          "note": "owner 2026-12-09: transfer, as proposed"}],
+    # kept, transfer only (no exclusion): every row the proposal moves out of the core pool
+    "Zhang et al. (2024)": [
+        {"match": "", "fields": {"outcome_scope": "transfer", "eligible_primary": 0},
+         "note": "owner 2026-12-09: kept, transfer only"}],
+    "Ahmad et al. (2024)": [
+        {"match": "", "fields": {"outcome_scope": "transfer", "eligible_primary": 0},
+         "note": "owner 2026-12-09: kept, transfer only"}],
+    # guideline adherence is the proximal outcome (transfer); anxiety, resilience and every
+    # other row are unrelated.  ``extra``: rows the proposal does not touch get the scope too.
+    "Gidron et al. (2023)": [
+        {"match": "adherence", "fields": {"outcome_scope": "transfer"}, "extra": True,
+         "note": "owner 2026-12-09: guideline adherence is transfer"},
+        {"match": "", "fields": {"outcome_scope": "unrelated"}, "extra": True,
+         "note": "owner 2026-12-09: everything else is unrelated"}],
+    # every rating of manipulativeness (manipulation / emotion discernment, technique
+    # recognition) is a core outcome.  Confidence in such a rating stays transfer.
+    "Pennycook et al. (2024)": [
+        {"match": "Manipulation discernment", "fields": {"outcome_scope": "core", "eligible_primary": 1},
+         "note": "owner 2026-12-09: manipulativeness ratings are core"},
+        {"match": "Emotion discernment", "fields": {"outcome_scope": "core", "eligible_primary": 1},
+         "note": "owner 2026-12-09: manipulativeness ratings are core"}],
+    "Roozenbeek et al. (2022 a)": [
+        {"match": "Technique recognition", "fields": {"outcome_scope": "core", "eligible_primary": 1},
+         "note": "owner 2026-12-09: technique recognition is core"}],
+    "Fendt et al. (2026 d)": [
+        {"match": "technique recognition", "fields": {"outcome_scope": "core", "eligible_primary": 1},
+         "note": "owner 2026-12-09: technique recognition is core"}],
 }
 
 #: Owner decision 2026-12-09: full-text exclusions, written on every record of the canonical
@@ -95,6 +125,8 @@ OWNER_EXCLUSIONS = {
     "Schreurs & Vandenbosch (2026)": "domain_mismatch",
     "SEMENOG et al. (2020)": "domain_mismatch",
     "Okop et al. (2025)": "C1",
+    "Minihold et al. (2024)": "domain_mismatch",
+    "Vanderhoven et al. (2014)": "domain_mismatch",
 }
 CRITERION_FIELD = "Fulltext_Exclusion_Criterion"
 NOTE_TAG = "Lane corrections"
@@ -340,7 +372,7 @@ class Study:
                 self.touched[i]["owner-exclusion"] += 1
                 self.note(change, "applied", "", current)
 
-    def translate_double(self, change, without_total="hold"):
+    def translate_double(self, change, without_total="part"):
         """P-double: ``aggregate_role = part`` (+ ``part_of``), never ``eligible_primary 0``."""
         obj, i, why = self.target(change)
         if obj is None or change.get("row") is None:
@@ -374,21 +406,46 @@ def _short(value):
     return text if len(text) <= 120 else text[:117] + "..."
 
 
+def scope_entry(key, name, extra_only=False):
+    """The first override entry of ``key`` that matches a row's ``dv_name``."""
+    name = str(name or "").lower()
+    for entry in SCOPE_OVERRIDES.get(key, ()):
+        if entry["match"].lower() in name and (entry.get("extra") or not extra_only):
+            return entry
+    return None
+
+
 def scope_override(key, recs, change):
     """The owner's correction of a P-scope change, or ``None``: ``(note, fields)``."""
     if change.get("policy") != "P-scope" or change.get("row") is None:
         return None
     try:
-        name = str(recs[change["record"]]["DV_Metrics"][change["row"]].get("dv_name") or "").lower()
+        name = recs[change["record"]]["DV_Metrics"][change["row"]].get("dv_name")
     except (IndexError, KeyError, TypeError):
         return None
-    for entry in SCOPE_OVERRIDES.get(key, ()):
-        if entry["match"].lower() in name and change.get("field") in entry["fields"]:
-            return entry["note"], entry["fields"]
+    entry = scope_entry(key, name)
+    if entry and change.get("field") in entry["fields"]:
+        return entry["note"], entry["fields"]
     return None
 
 
-def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="hold",
+def scope_extras(key, recs, scoped):
+    """Synthetic P-scope changes for the rows an ``extra`` entry covers and no proposal touches."""
+    out = []
+    for i, rec in enumerate(recs):
+        for j, dv in enumerate(rec.get("DV_Metrics") or []):
+            if not isinstance(dv, dict) or (i, j) in scoped or not blank(dv.get("outcome_scope")):
+                continue
+            entry = scope_entry(key, dv.get("dv_name"), extra_only=True)
+            if entry:
+                out.append({"record": i, "row": j, "field": "outcome_scope", "old": None,
+                            "new": entry["fields"]["outcome_scope"], "kind": "policy",
+                            "policy": "P-scope", "why": f"OWNER DECISION ({entry['note']}); the proposal "
+                                                         "does not touch this row"})
+    return out
+
+
+def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="part",
                 skip_policies=(), owner_exclusions=True):
     """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log."""
     study = Study(key, recs)
@@ -416,6 +473,8 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
             removes.append((change, label))
         else:
             plain.append((change, label))
+    scoped = {(c.get("record"), c.get("row")) for c, _ in plain if c.get("field") == "outcome_scope"}
+    plain += [(c, "P-scope") for c in scope_extras(key, recs, scoped)]
     # the same cell proposed twice: the first one wins, the rest are listed
     seen = set()
     for change, label in plain:
@@ -453,7 +512,7 @@ def provenance(study, proposal_name):
 
 # ------------------------------------------------------------------ the run
 def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, include_running=False,
-        out=None, stamp=None, without_total="hold", skip_policies=(), owner_exclusions=True):
+        out=None, stamp=None, without_total="part", skip_policies=(), owner_exclusions=True):
     stamp = stamp or date.today().isoformat()
     extraction = os.path.join(root, "Extraction")
     busy = set() if include_running else busy_keys(root)
@@ -580,9 +639,9 @@ def main(argv=None):
                     help="leave the changes that set veracity_basis (P-onesided) out")
     ap.add_argument("--no-owner-exclusions", action="store_true",
                     help="do not write the owner's full-text exclusions (OWNER_EXCLUSIONS)")
-    ap.add_argument("--double-without-total", choices=("hold", "part"), default="hold",
-                    help="a P-double row with no identifiable total: hold it (default) or mark it "
-                         "a part anyway")
+    ap.add_argument("--double-without-total", choices=("hold", "part"), default="part",
+                    help="a P-double row with no identifiable total: mark it a part with an empty "
+                         "part_of (default) or hold it")
     ap.add_argument("--skip-policy", action="append", default=[],
                     help="leave this policy (or kind, e.g. rule) out; repeatable")
     ap.add_argument("--include-running", action="store_true",

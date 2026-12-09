@@ -118,16 +118,21 @@ def test_a_part_is_marked_never_set_to_zero(project):
     for j in (1, 2):
         assert dvs[j]["eligible_primary"] == 1 and dvs[j]["aggregate_role"] == "part"
     assert dvs[1]["part_of"] == dvs[2]["part_of"] == "Index"        # named in the explanation
-    assert "aggregate_role" not in dvs[3] and dvs[3]["eligible_primary"] == 1   # no total: held
+    # no total to name: still a part (default), with an empty part_of
+    assert dvs[3]["aggregate_role"] == "part" and "part_of" not in dvs[3] and dvs[3]["eligible_primary"] == 1
+    last = [r for r in result["log"] if r["row"] == 3 and r["policy"] == "P-double"]
+    assert last[0]["outcome"] == "applied" and "not identified" in last[0]["reason"]
+
+
+def test_a_row_without_a_total_can_be_held_instead(project):
+    root, proposals = project
+    result = AP.run(str(proposals), str(root), apply=True, without_total="hold")
+    row = read(root)[0]["DV_Metrics"][3]
+    assert "aggregate_role" not in row and row["eligible_primary"] == 1
     held = [r for r in result["log"] if r["row"] == 3 and r["policy"] == "P-double"]
     assert held[0]["outcome"] == "held" and "identifiable total" in held[0]["reason"]
 
 
-def test_a_row_without_a_total_can_be_marked_a_part_anyway(project):
-    root, proposals = project
-    AP.run(str(proposals), str(root), apply=True, without_total="part")
-    row = read(root)[0]["DV_Metrics"][3]
-    assert row["aggregate_role"] == "part" and "part_of" not in row and row["eligible_primary"] == 1
 
 
 def test_the_same_outcome_in_the_same_comparison_is_the_total_of_a_subgroup(tmp_path):
@@ -197,7 +202,7 @@ def test_each_changed_record_says_where_its_changes_came_from(project):
     AP.run(str(proposals), str(root), apply=True)
     note = read(root)[0]["Rationale_Notes"]
     assert note.startswith("old note\nLane corrections ") and "S (2020).json" in note
-    assert "P-double (aggregate_role part) 2" in note and note.count("Lane corrections") == 1
+    assert "P-double (aggregate_role part) 3" in note and note.count("Lane corrections") == 1
 
 
 def test_the_other_coders_and_routes_are_never_touched(project):
@@ -242,7 +247,7 @@ def test_the_default_pools_do_not_move_when_a_part_is_marked(project, monkeypatc
     AP.run(str(proposals), str(root), apply=True)
     dvs = read(root)[0]["DV_Metrics"]
     dropped = CT.aggregate_rows(dvs, prefer=False)[0]
-    assert set(dropped) == {1, 2}
+    assert set(dropped) == {1, 2, 3}
 
 
 # ---------------------------------------------------------------- owner decisions of 2026-12-09
@@ -311,3 +316,46 @@ def test_a_record_with_other_criteria_is_listed_not_overwritten():
     recs[0]["Fulltext_Exclusion_Criterion"] = ["C2"]
     study = AP.apply_study("Comer et al. (2008)", recs, {"changes": []})
     assert recs[0]["Fulltext_Exclusion_Criterion"] == ["C2"] and study.log[0]["outcome"] == "stale"
+
+
+def test_a_kept_transfer_only_study_moves_every_row_to_transfer():
+    rows = [dv("Gift card switch"), dv("Belief")]
+    recs = [record(rows)]
+    changes = []
+    for j, scope in ((0, "unrelated"), (1, "transfer")):
+        changes += [change(j, "outcome_scope", None, scope, "policy", "P-scope"),
+                    change(j, "eligible_primary", 1, 0, "policy", "P-scope")]
+    AP.apply_study("Ahmad et al. (2024)", recs, {"changes": changes})
+    for d in recs[0]["DV_Metrics"]:
+        assert d["outcome_scope"] == "transfer" and d["eligible_primary"] == 0
+
+
+def test_gidron_adherence_is_transfer_and_everything_else_unrelated_even_untouched_rows():
+    rows = [dv("Adherence to COVID-19 guidelines at T2"), dv("Anxiety at T2"),
+            dv("Adherence change T1 to T2 (within PI group)", eligible_primary=0),
+            dv("Correlation of refutation strength with anxiety", eligible_primary=0)]
+    recs = [record(rows)]
+    changes = [change(0, "outcome_scope", None, "transfer", "policy", "P-scope"),
+               change(1, "outcome_scope", None, "unrelated", "policy", "P-scope")]
+    AP.apply_study("Gidron et al. (2023)", recs, {"changes": changes})
+    got = [d["outcome_scope"] for d in recs[0]["DV_Metrics"]]
+    assert got == ["transfer", "unrelated", "transfer", "unrelated"]
+    assert recs[0]["DV_Metrics"][2]["eligible_primary"] == 0       # extras never change eligibility
+
+
+def test_manipulativeness_ratings_are_core_but_confidence_stays_as_proposed():
+    rows = [dv("Manipulation discernment (perceived manipulativeness)"),
+            dv("Emotion discernment (sharing intentions)")]
+    recs = [record(rows)]
+    changes = []
+    for j in (0, 1):
+        changes += [change(j, "outcome_scope", None, "transfer", "policy", "P-scope"),
+                    change(j, "eligible_primary", 1, 0, "policy", "P-scope")]
+    AP.apply_study("Pennycook et al. (2024)", recs, {"changes": changes})
+    assert [(d["outcome_scope"], d["eligible_primary"]) for d in recs[0]["DV_Metrics"]] == [("core", 1)] * 2
+    rows = [dv("Confidence (manipulative posts)")]
+    recs = [record(rows)]
+    AP.apply_study("Roozenbeek et al. (2022 a)", recs, {"changes": [
+        change(0, "outcome_scope", None, "transfer", "policy", "P-scope"),
+        change(0, "eligible_primary", 1, 0, "policy", "P-scope")]})
+    assert recs[0]["DV_Metrics"][0]["outcome_scope"] == "transfer"
