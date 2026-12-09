@@ -2,6 +2,7 @@
 import json
 import math
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -137,3 +138,86 @@ def test_a_table_built_with_the_old_default_still_selects_its_rows():
     assert specs_api.primary_r_mask(old["r_used"]).all()
     new = pd.DataFrame({"r_used": [0.3, 0.6, 0.7, None]})
     assert list(specs_api.primary_r_mask(new["r_used"])) == [False, True, False, True]
+
+
+# ---------------------------------------------------------------------------
+# with the arms' pretest SDs the raw scale is the pretest SD
+# ---------------------------------------------------------------------------
+ARM_LABELS = {"group1_label": "Game", "group2_label": "Tetris", **ARMS}
+CHANGE = {**ARM_LABELS, "d_val": -0.6, "effect_standardiser": "change_score", "prepost_r": 0.82,
+          "timepoint_1": "post", "timepoint_2": "pre"}
+PRE_SD = {"sd1i_pre": 0.84, "sd2i_pre": 0.84}
+
+
+def cell(group, timepoint, mean=None, sd=None):
+    return {"group": group, "timepoint": timepoint, "mean": mean, "sd": sd, "n": 50}
+
+
+def converted(dv):
+    return SC._sc.raw_scale_conversion(dv, dv["d_val"])
+
+
+def test_without_a_pretest_sd_equal_sds_are_assumed():
+    k, basis = converted(CHANGE)
+    assert (k, basis) == (pytest.approx(math.sqrt(2 * 0.18)), "equal SDs assumed")
+
+
+def test_the_change_sd_of_the_cells_is_exact():
+    dv = {**CHANGE, **PRE_SD, "cell_descriptives": [cell("Game", "post-pre", -0.45, 0.6),
+                                                    cell("Tetris", "post-pre", -0.09, 0.6)]}
+    assert converted(dv) == (pytest.approx(0.6 / 0.84), "pretest SD, change SD")
+
+
+def test_the_mean_change_over_the_pretest_sd():
+    dv = {**CHANGE, **PRE_SD, "cell_descriptives": [cell("Tetris", "post-pre", -0.09),
+                                                    cell("Game", "post-pre", -0.45)]}
+    k, basis = converted(dv)
+    assert basis == "pretest SD, mean change"
+    assert dv["d_val"] * k == pytest.approx(-0.36 / 0.84)
+    y, v, _how = AM.reported_effect(dv, change=True)
+    assert y == pytest.approx(-0.36 / 0.84)
+    assert v == pytest.approx((100 / 2500 + 0.36 / 200) * k * k)
+
+
+@pytest.mark.parametrize("means", [(-0.09, -0.45), (-3.0, -0.09)])   # wrong sign; far off
+def test_means_that_do_not_fit_the_coded_effect_are_not_used(means):
+    dv = {**CHANGE, **PRE_SD, "cell_descriptives": [cell("Game", "change", means[0]),
+                                                    cell("Tetris", "change", means[1])]}
+    assert converted(dv)[1] == "equal SDs assumed"
+
+
+def test_pretest_and_posttest_sds_give_the_change_sd():
+    dv = {**CHANGE, **PRE_SD, "sd1i_post": 1.04, "sd2i_post": 1.04}
+    sd_change = math.sqrt(0.84 ** 2 + 1.04 ** 2 - 2 * 0.82 * 0.84 * 1.04)
+    assert converted(dv) == (pytest.approx(sd_change / 0.84), "pretest SD, posttest SD")
+    residual = {**dv, "effect_standardiser": "model_residual"}
+    assert converted(residual) == (pytest.approx(1.04 * math.sqrt(1 - 0.82 ** 2) / 0.84),
+                                   "pretest SD, posttest SD")
+
+
+def test_a_plain_sd_is_not_taken_for_a_posttest_sd():
+    assert converted({**CHANGE, **PRE_SD, "sd1i": 0.6, "sd2i": 0.6})[1] == "equal SDs assumed"
+
+
+def test_mean_changes_are_never_read_as_posttest_means():
+    """Coding the pretest SDs on such a row must not derive a difference from them."""
+    dv = {**ARM_LABELS, **PRE_SD, "m1i": -0.45, "m2i": -0.09, "sd1i": 0.6, "sd2i": 0.6,
+          "m1i_pre": 3.14, "m2i_pre": 3.32, "n1i_pre": 50, "n2i_pre": 50,
+          "cell_descriptives": [cell("Game", "post-pre", -0.45), cell("Tetris", "post-pre", -0.09)]}
+    assert np.isnan(AM.did_effect(dv, R)[0])
+    assert SC._meta_did(dv) is None
+
+
+def test_the_log_names_the_branch(tmp_path, monkeypatch):
+    rows = {"A (2020)": {**CHANGE},
+            "B (2020)": {**CHANGE, **PRE_SD, "sd1i_post": 1.0, "sd2i_post": 1.0}}
+    for key, row in rows.items():
+        dv = {"dv_name": "Belief", "dv_domain": "credibility", "dv_polarity": 1,
+              "eligible_primary": 1, "contrast_type": 1, "effect_size_type_reported": "d", **row}
+        (tmp_path / f"{key}.json").write_text(
+            json.dumps([{"Study_ID": key, "DV_Metrics": [dv]}]), encoding="utf-8")
+    monkeypatch.setattr(AM, "EXTRACT", str(tmp_path))
+    monkeypatch.setattr(AM.SE, "_EXTRACTION_DIR", str(tmp_path))
+    AM.load_contrasts(verbose=False, force=True)
+    assert {r["study_key"]: r["basis"] for r in AM.CONVERTED} == {
+        "A (2020)": "equal SDs assumed", "B (2020)": "pretest SD, posttest SD"}

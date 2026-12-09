@@ -615,10 +615,13 @@ def main():
         # the run's audit, so record why they are missing.
         AL.log("am_import_failed", error=f"{type(e).__name__}: {e}")
         print(f"  ! canonical guard diagnostics unavailable: {type(e).__name__}: {e}")
+    bases = Counter(c["basis"] for c in AM.CONVERTED)
     print(f"raw-score standardiser: {len(AM.CONVERTED)} value(s) converted "
           f"(default r = {CT.DEFAULT_PREPOST_R}); {len(AM.STANDARDISER_UNKNOWN)} coded 'unknown' "
           f"and {len(AM.STANDARDISER_NOT_STATED)} reported change(s) without the field are used "
           f"as reported (Results/analysis_log.jsonl kind=standardiser_*)")
+    if bases:
+        print("  converted by: " + ", ".join(f"{k} {v}" for k, v in sorted(bases.items())))
     print("eligible rows refused from the pools (sheet 'Refused_Rows', "
           "Results/analysis_log.jsonl kind=rows_refused):")
     for (question, reason), n in refused_counts.items():

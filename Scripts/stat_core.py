@@ -19,6 +19,7 @@ Decision fixes baked in here (see ``Results/PLAN_codingstudio_harmonizer_reprodu
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -1169,19 +1170,158 @@ def _means_to_g(dv):
     return None if np.isnan(g) else (g, v, "means/sd")
 
 
+# ---------------------------------------------------------------------------
+# the arm statistics a change is built from
+# ---------------------------------------------------------------------------
+_CHANGE_CELL_RE = re.compile(r"change|gain|diff|delta", re.I)
+
+
+def _cell_kind(timepoint, dv):
+    """``"pre"``, ``"post"``, ``"change"`` or ``""`` for a cell's timepoint label."""
+    text = str(timepoint or "").strip().lower()
+    if ("pre" in text and "post" in text) or _CHANGE_CELL_RE.search(text):
+        return "change"
+    kind = CT.classify_timepoint(text, dv=dv) if text else ""
+    return kind if kind in ("pre", "post") else ""
+
+
+def _label_words(text):
+    return set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _arm_cells(dv, kind):
+    """``(cell of arm 1, cell of arm 2)`` of one kind, matched by the group labels."""
+    cells = [c for c in (dv.get("cell_descriptives") or []) if isinstance(c, dict)
+             and c.get("group") and _cell_kind(c.get("timepoint"), dv) == kind]
+    groups = list(dict.fromkeys(str(c["group"]) for c in cells))
+    if len(groups) < 2:
+        return None, None
+
+    def score(group, label):
+        a, b = _label_words(group), _label_words(label)
+        return len(a & b) / len(a | b) if a and b else 0.0
+
+    labels = (dv.get("group1_label"), dv.get("group2_label"))
+    first, second = max(((g1, g2) for g1 in groups for g2 in groups if g1 != g2),
+                        key=lambda pair: score(pair[0], labels[0]) + score(pair[1], labels[1]))
+    if not (score(first, labels[0]) > 0 or score(second, labels[1]) > 0):
+        return None, None          # which arm is which is not known
+    return tuple(next(c for c in cells if str(c["group"]) == g) for g in (first, second))
+
+
+def arm_stats(dv, kind):
+    """``[(mean, sd, n), (mean, sd, n)]`` of the compared arms at ``kind``.
+
+    ``kind`` is ``"pre"``, ``"post"`` or ``"change"``.  Only values that say what
+    they are count: the ``_pre`` / ``_post`` fields and cells with such a
+    timepoint.  A plain ``sd1i`` may be a posttest or a change SD and is not read.
+    """
+    cells = _arm_cells(dv, kind)
+    out = []
+    for arm, cell in zip((1, 2), cells):
+        mean = sd = n = np.nan
+        if kind != "change":
+            mean, sd = num(dv.get(f"m{arm}i_{kind}")), num(dv.get(f"sd{arm}i_{kind}"))
+            n = num(dv.get(f"n{arm}i_{kind}"))
+        if cell is not None:
+            if np.isnan(mean):
+                mean = first_num(cell, "mean", "m")
+            if np.isnan(sd):
+                sd = num(cell.get("sd"))
+            if np.isnan(n):
+                n = num(cell.get("n"))
+        if np.isnan(n):
+            n = arm_n(dv, arm)
+        out.append((mean, sd, n))
+    return out
+
+
+def holds_change_means(dv):
+    """True when the plain ``m1i`` / ``m2i`` are mean changes, not posttest means."""
+    values = (num(dv.get("m1i")), num(dv.get("m2i")))
+    cells = _arm_cells(dv, "change")
+    return any(c is not None and not np.isnan(v) and first_num(c, "mean", "m") == v
+               for v, c in zip(values, cells))
+
+
+def _pooled_sd(stats):
+    (_m1, s1, n1), (_m2, s2, n2) = stats
+    if not (s1 > 0 and s2 > 0):
+        return np.nan
+    if not (n1 > 1 and n2 > 1):
+        n1 = n2 = 2
+    return math.sqrt(((n1 - 1) * s1 ** 2 + (n2 - 1) * s2 ** 2) / (n1 + n2 - 2))
+
+
+def _mean_change_difference(dv):
+    """``change(arm 1) - change(arm 2)`` from the coded means, or nan."""
+    change = arm_stats(dv, "change")
+    if not (np.isnan(change[0][0]) or np.isnan(change[1][0])):
+        return change[0][0] - change[1][0]
+    pre, post = arm_stats(dv, "pre"), arm_stats(dv, "post")
+    return (post[0][0] - pre[0][0]) - (post[1][0] - pre[1][0])
+
+
+def raw_scale_conversion(dv, value, r=None):
+    """``(k, basis)`` that puts a change-score or residual-SD effect on the raw
+    scale: the effect is multiplied by ``k``, its variance by ``k^2``.  None when
+    the row does not say it needs converting.
+
+    With the arms' pretest SDs the raw scale is the pretest SD (policy
+    ``raw_pre``), by the first of these the row supports:
+
+    * ``"pretest SD, change SD"``: ``k = SD_change / SD_pre``;
+    * ``"pretest SD, mean change"`` (change scores only): the effect becomes the
+      coded difference in mean change over ``SD_pre``;
+    * ``"pretest SD, posttest SD"``: ``SD_change`` (or the residual SD) from the
+      pretest SD, the posttest SD and r.
+
+    Otherwise ``"equal SDs assumed"`` (``contract.raw_scale_variance_factor``).
+    """
+    factor = CT.raw_scale_variance_factor(dv, r)
+    if factor is None:
+        return None
+    change_score = CT.effect_standardiser(dv) == "change_score"
+    r = CT.prepost_r(dv, r)[0]
+    pre, post = arm_stats(dv, "pre"), arm_stats(dv, "post")
+    sd_pre = _pooled_sd(pre)
+    if sd_pre > 0:
+        if change_score:
+            sd_change = _pooled_sd(arm_stats(dv, "change"))
+            if sd_change > 0:
+                return sd_change / sd_pre, "pretest SD, change SD"
+            difference = _mean_change_difference(dv)
+            # rounded means cannot carry a very small effect; a ratio outside the
+            # range of any pre-post correlation means the numbers do not belong
+            if not np.isnan(difference) and abs(value) >= 0.1:
+                k = difference / sd_pre / value
+                if 0.2 <= k <= 2:
+                    return k, "pretest SD, mean change"
+        if _pooled_sd(post) > 0:
+            used = [(math.sqrt(max(1e-12, a[1] ** 2 + b[1] ** 2 - 2 * r * a[1] * b[1]
+                               )) if change_score else b[1] * math.sqrt(1 - r * r), a[2])
+                    for a, b in zip(pre, post)]
+            sd_used = _pooled_sd([(0, used[0][0], used[0][1]), (0, used[1][0], used[1][1])])
+            return sd_used / sd_pre, "pretest SD, posttest SD"
+    return math.sqrt(factor), "equal SDs assumed"
+
+
 def meta_effect(dv, change=False, r=None):
     """Return (yi, vi, metric, how) for one coded DV contrast.
 
-    :func:`_coded_effect`, then on the raw-score scale: an effect the row says is
-    divided by a change-score or model residual SD is converted with the study's
-    ``prepost_r``, else ``r``, else ``contract.DEFAULT_PREPOST_R``.  Effects
-    computed from the arm descriptives already use the raw-score SD.
+    :func:`_coded_effect`, then on the raw-score scale
+    (:func:`raw_scale_conversion`, with the study's ``prepost_r``, else ``r``,
+    else ``contract.DEFAULT_PREPOST_R``).  Effects computed from the arm
+    descriptives already use the raw-score SD.
     """
     yi, vi, metric, how = _coded_effect(dv, change)
-    factor = CT.raw_scale_variance_factor(dv, r)
-    if factor is None or how in ("means/sd", "none"):
+    if how in ("means/sd", "none"):
         return yi, vi, metric, how
-    return yi * math.sqrt(factor), vi * factor, metric, how
+    converted = raw_scale_conversion(dv, yi, r)
+    if converted is None:
+        return yi, vi, metric, how
+    k = converted[0]
+    return yi * k, vi * k * k, metric, how
 
 
 def _coded_effect(dv, change=False):
@@ -1251,10 +1391,13 @@ def meta_did(dv, r=CT.DEFAULT_PREPOST_R):
 
     ``r`` enters the variance only; a coded ``prepost_r`` replaces it."""
     r = CT.prepost_r(dv, r)[0]
+    changes = holds_change_means(dv)          # then m1i / sd1i are not posttest values
+
     def arm(i):
         return (num(dv.get(f"m{i}i_pre")), num(dv.get(f"sd{i}i_pre")),
-                num(dv.get(f"n{i}i_pre")), first_num(dv, f"m{i}i_post", f"m{i}i"),
-                first_num(dv, f"sd{i}i_post", f"sd{i}i"),
+                num(dv.get(f"n{i}i_pre")),
+                first_num(dv, f"m{i}i_post", *([] if changes else [f"m{i}i"])),
+                first_num(dv, f"sd{i}i_post", *([] if changes else [f"sd{i}i"])),
                 first_num(dv, f"n{i}i_post", f"n{i}i"))
 
     a1, a2 = arm(1), arm(2)
@@ -1267,6 +1410,8 @@ def meta_did(dv, r=CT.DEFAULT_PREPOST_R):
                 continue
             g = str(c.get("group") or "").strip()
             tp = str(c.get("timepoint") or "").strip().lower()
+            if _cell_kind(tp, dv) == "change":
+                continue
             mm, ss, nn = first_num(c, "mean", "m"), num(c.get("sd")), num(c.get("n"))
             if g and tp and not np.isnan(mm):
                 rec.setdefault(g, {})[tp] = (mm, ss, nn)
