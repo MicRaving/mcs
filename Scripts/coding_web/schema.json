@@ -815,6 +815,40 @@
    ]
   },
   {
+   "name": "randomisation",
+   "label": "Randomisation",
+   "group": "Open Science & Design",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "select",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "description": "How participants were assigned to the arms.\nindividual - participants were randomly assigned\ncluster - clusters (classes, schools, sites, regions) were randomly assigned\nquasi_experimental - assignment was not random (existing groups, matched or natural comparison groups, a policy)\nself_selected - participants chose or opted into an arm\nnot_reported - the paper does not say\nEmpty = not coded. quasi_experimental and self_selected are the non-randomised designs: kept in every pool, a moderator, and left out of one sensitivity analysis.",
+   "options": [
+    {
+     "value": "individual",
+     "label": "Individual randomisation"
+    },
+    {
+     "value": "cluster",
+     "label": "Cluster randomisation"
+    },
+    {
+     "value": "quasi_experimental",
+     "label": "Quasi-experimental"
+    },
+    {
+     "value": "self_selected",
+     "label": "Self-selected"
+    },
+    {
+     "value": "not_reported",
+     "label": "Not reported"
+    }
+   ]
+  },
+  {
    "name": "unit_of_analysis",
    "label": "Unit of Analysis",
    "group": "Open Science & Design",

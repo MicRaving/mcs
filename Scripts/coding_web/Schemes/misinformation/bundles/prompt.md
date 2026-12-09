@@ -152,6 +152,13 @@ report - Report: institutional or technical report Metadata field: read the publ
 1 - Between-subjects: each person sees one condition
 2 - Within-subjects: every person sees all conditions
 3 - Mixed: both between and within factors 1 = between-subjects, 2 = within-subjects, 3 = mixed. Mark the sentence that states how participants were allocated. Options: 1, 2, 3. Where to look: between-subjects, within-subjects. [role: design]
+* **randomisation** — Randomisation: How participants were assigned to the arms.
+individual - participants were randomly assigned
+cluster - clusters (classes, schools, sites, regions) were randomly assigned
+quasi_experimental - assignment was not random (existing groups, matched or natural comparison groups, a policy)
+self_selected - participants chose or opted into an arm
+not_reported - the paper does not say
+Empty = not coded. quasi_experimental and self_selected are the non-randomised designs: kept in every pool, a moderator, and left out of one sensitivity analysis. How participants were assigned to the arms: individual (participants randomly assigned), cluster (classes, schools, sites or regions randomly assigned), quasi_experimental (assignment was not random: existing groups, matched or natural comparison groups, a policy), self_selected (participants chose or opted into the arm), not_reported (the paper does not say). Mark the sentence that states it. Leave the field empty when you have not read it - never infer a value from the design alone. Options: individual (Individual randomisation), cluster (Cluster randomisation), quasi_experimental (Quasi-experimental), self_selected (Self-selected), not_reported (Not reported). [role: randomisation]
 * **unit_of_analysis** — Unit of Analysis: The unit the analysis treats as one observation.
 1 - Participant: person-level
 2 - Item/headline: stimulus-level

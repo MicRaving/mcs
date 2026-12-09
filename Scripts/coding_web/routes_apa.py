@@ -583,6 +583,14 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
         tables.append({"title": "Design",
                        "columns": ["Design", "Experiments"],
                        "rows": [{"Design": k, "Experiments": v} for k, v in c.most_common()]})
+    if "randomisation" in keys:
+        c = dist("randomisation")
+        if c:
+            tables.append({"title": "Assignment of Participants",
+                           "columns": ["Assignment", "Experiments"],
+                           "rows": [{"Assignment": k, "Experiments": v} for k, v in c.most_common()],
+                           "note": "How participants were assigned to the arms, as coded; "
+                                   "experiments without a coded value are not counted."})
     if "control" in keys:
         c = dist("control_group_type")
         tables.append({"title": "Control Group Type",
@@ -1253,7 +1261,8 @@ def _apa_context(payload):
     scope = (payload.get("scope") or "unrestricted").strip()
     model = (payload.get("model") or "freq").strip().lower()
     descriptives = payload.get("descriptives") or ["sample", "age", "setting", "design",
-                                                   "control", "intervention", "domains", "year"]
+                                                   "randomisation", "control", "intervention",
+                                                   "domains", "year"]
     analyses = payload.get("analyses") or ["pooled_freq", "heterogeneity", "bias"]
     priors = payload.get("priors") or {}
     filter_name = str(payload.get("filter_name") or "").strip()
@@ -1467,7 +1476,7 @@ def _apa_context(payload):
                + " The most common level is the reference category. A study with several codes "
                  "for one moderator was assigned its first code.")
     subgroup_keys = {"domain", "intervention", "data_available", "metric", "r_sensitivity",
-                     "one_sided", "exclusions", "leave_one_out"}
+                     "one_sided", "non_randomised", "exclusions", "leave_one_out"}
     if subgroup_keys & set(analyses) and (use_stored or domain_ok):
         refs.add("dl")
         method("Subgroup and sensitivity analyses",
@@ -1722,6 +1731,7 @@ def _apa_context(payload):
                         ("data_available", "primary-data availability"),
                         ("metric", "effect-size metric"), ("r_sensitivity", "pretest correlation"),
                         ("one_sided", "one-sided stand-ins"),
+                        ("non_randomised", "non-randomised designs"),
                         ("exclusions", "author exclusions"), ("leave_one_out", "leave-one-out"),
                         ("bias", "publication bias")]
     omitted = [label for key, label in _stored_sections
@@ -1797,6 +1807,23 @@ def _apa_context(payload):
                                   "comparisons out."})
         else:
             sub_paras.append("Sensitivity to one-sided stand-ins is not reported: the stored "
+                             "tables hold only one reading of the primary question.")
+    if "non_randomised" in analyses and layer == "meta" and use_stored:
+        both = stored("pb_non_randomised_sensitivity.csv")
+        if len({r.get("scenario") for r in both}) > 1:
+            t = [dict({"Reading of the primary question": r.get("scenario"), "k": _n(r.get("k")),
+                       "Studies": _n(r.get("n_studies")),
+                       "Non-randomised": _n(r.get("n_non_randomised"))}, **est_ci(r)) for r in both]
+            sub_tables.append({
+                "title": "Sensitivity to Non-Randomised Designs",
+                "columns": ["Reading of the primary question", "k", "Studies", "Non-randomised",
+                            "Estimate", "95% CI"], "rows": t,
+                "note": dl_note + " Non-randomised designs (quasi-experimental and self-selected "
+                                  "assignment) are kept in the primary analysis; the second line "
+                                  "leaves them out. Experiments coded as individually or "
+                                  "cluster-randomised, not reported or not coded stay in both."})
+        else:
+            sub_paras.append("Sensitivity to non-randomised designs is not reported: the stored "
                              "tables hold only one reading of the primary question.")
     if "exclusions" in analyses and use_stored:
         # one stored row compares both settings

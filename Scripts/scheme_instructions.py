@@ -435,6 +435,14 @@ _add("marking_record", {
         "1 = between-subjects, 2 = within-subjects, 3 = mixed. Mark the "
         "sentence that states how participants were allocated."
     ),
+    "randomisation": (
+        "How participants were assigned to the arms: individual (participants randomly assigned), "
+        "cluster (classes, schools, sites or regions randomly assigned), quasi_experimental "
+        "(assignment was not random: existing groups, matched or natural comparison groups, a "
+        "policy), self_selected (participants chose or opted into the arm), not_reported (the "
+        "paper does not say). Mark the sentence that states it. Leave the field empty when you "
+        "have not read it - never infer a value from the design alone."
+    ),
     "unit_of_analysis": (
         "1 = participant, 2 = item/headline, 3 = dyad/group, 4 = other. Mark "
         "the sentence that states the unit the analysis treats as the "

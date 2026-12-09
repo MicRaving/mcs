@@ -280,6 +280,48 @@ def moderator_rows(specs, layer, spec, exclusions):
     return rows
 
 
+def randomisation_rows(specs, layer, spec, exclusions):
+    """Moderator ``randomisation`` (meta layer): the pool per coded level and the contrast of the
+    non-randomised designs (quasi_experimental, self_selected) against the randomised ones
+    (individual, cluster).  Silent while no experiment carries a coded value."""
+    if layer != "meta":
+        return []
+    d = select(specs, layer, spec, exclusions)
+    if not len(d) or "randomisation" not in d.columns:
+        return []
+    lev = d["randomisation"].fillna("").astype(str).str.strip()
+    if not (lev != "").any():
+        return []
+    rows = []
+    name = "Randomisation (how participants were assigned)"
+    for value in [v for v in CT.RANDOMISATION_VALUES if (lev == v).any()] + (["(not coded)"] if (lev == "").any() else []):
+        g = d[lev == ("" if value == "(not coded)" else value)]
+        r = SC.dl_random(g["effect"], g["var"])
+        rows.append({"layer": layer, "spec": spec, "exclusions": exclusions, "moderator": name,
+                     "level": value, "level_label": value, "k": r["k"],
+                     "n_studies": g["study_key"].nunique(), "est": r["est"], "se": r["se"],
+                     "lo": r["lo"], "hi": r["hi"]})
+    non = lev.isin(CT.NON_RANDOMISED)
+    ran = lev.isin(("individual", "cluster"))
+    sub = d[non | ran]
+    if non.any() and ran.any():
+        x = non[non | ran].astype(float).to_numpy()
+        groups = (sub["cluster_id"].astype(str).to_numpy() if "cluster_id" in sub.columns
+                  else sub["study_key"].astype(str).to_numpy())
+        res = SC.wls(sub["effect"].to_numpy(float), x, 1 / sub["var"].to_numpy(float),
+                     groups=groups, rho=0.0)
+        rows.append({"layer": layer, "spec": spec, "exclusions": exclusions, "moderator": name,
+                     "level": np.nan, "level_label": "Difference: non-randomised minus randomised "
+                                                    "(meta-regression)",
+                     "k": res["k"], "n_studies": sub["study_key"].nunique(), "est": res["b"],
+                     "se": res["se_b"], "lo": res.get("b_lo", res["b"] - 1.96 * res["se_b"]),
+                     "hi": res.get("b_hi", res["b"] + 1.96 * res["se_b"]), "t": res["t_b"],
+                     "p": res["p_b"], "df": res.get("df_crve", res.get("df")),
+                     "n_clusters": res.get("n_clusters"), "se_model": res.get("se_b_model"),
+                     "t_model": res.get("t_b_model"), "p_model": res.get("p_b_model")})
+    return rows
+
+
 def exclusions_rows(pooled):
     rows = []
     for layer in LAYERS:
@@ -547,6 +589,7 @@ def main():
                 loo += loo_rows(specs, layer, spec, excl)
                 dom += domain_rows(specs, layer, spec, excl)
                 mod += moderator_rows(specs, layer, spec, excl)
+                mod += randomisation_rows(specs, layer, spec, excl)
                 metric += metric_rows(specs, layer, spec, excl)
                 itype += intervention_rows(specs, layer, spec, excl)
                 ivmem += intervention_membership_rows(specs, layer, spec, excl)
@@ -558,6 +601,7 @@ def main():
     mod = pd.DataFrame(mod)
     rsens = pd.DataFrame(AM.r_sensitivity_results())
     oside = pd.DataFrame(AM.one_sided_sensitivity_results())
+    nonrand = pd.DataFrame(AM.non_randomised_sensitivity_results())
     excl_tbl = pd.DataFrame(exclusions_rows(pooled))
     inv = pd.DataFrame(inventory_rows(specs, pooled))
     metric = pd.DataFrame(metric)
@@ -592,6 +636,7 @@ def main():
         "Exclusions_OnOff": excl_tbl,
         "r_Sensitivity": rsens,
         "One_Sided_Sensitivity": oside,
+        "Non_Randomised_Sensitivity": nonrand,
         "Spec_Inventory": inv,
         "SDT_Components": sdtc,
         "Bayes_Pooled": bay,

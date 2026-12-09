@@ -251,6 +251,28 @@ organisational authors are expected non-"canonical" matches).
    independent, so read the multilevel or RVE line for a "prefer parts" result.  A result that is
    part of NOTHING (a counterfactual policy, an alternative definition, another sample) is not a
    part: it is a judgement (eligible 0 / another comparison), never `aggregate_role`.
+   **Randomisation** (owner decision 2026-12-09: non-randomised designs are KEPT).  The
+   record-level field `randomisation` (design group, after `within_between`; role
+   `randomisation`) says how participants were assigned: `individual` | `cluster` |
+   `quasi_experimental` | `self_selected` | `not_reported`; empty = not coded.  No older field
+   carries it (`within_between` is about exposure to the conditions, `Assignment_Level` belongs
+   to the platform-exposure module), and a value is never filled in by a script:
+   `Scripts/propose_randomisation.py` only WRITES A CSV of suggestions (`Results/
+   randomisation_proposal.csv`: the module field, the paper text, the record's description,
+   with the evidence sentence) for the correction lane.  Every pool keeps every design - the
+   default pools do not move.  It is a moderator (Analysis tab: featured moderator
+   "Randomisation"; the tab takes the first value of a multi-experiment study, the suite uses the
+   experiment's own value per row; suite `Moderator` table: the pool per level and the
+   meta-regression of non-randomised minus randomised) and the basis of a sensitivity analysis
+   "without non-randomised designs" (`quasi_experimental` + `self_selected` left out;
+   `individual`, `cluster`, `not_reported` and not coded stay) for every spec, i.e. all three
+   questions: `AM.non_randomised_sensitivity_results`, workbook sheet
+   `non_randomised_sensitivity`, `pb_non_randomised_sensitivity.csv`, the APA table "Sensitivity
+   to Non-Randomised Designs" and the APA descriptive "Assignment of Participants", like the
+   one-sided stand-in sensitivity.  A "general accurate information" arm against a control is
+   eligible when it targets judging the credibility of information like the classic
+   interventions (owner ruling); no pipeline rule keys on the arm's wording, so such a row is
+   pooled like any other (test `test_a_general_accurate_information_row_is_pooled_like_any_other`).
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's
@@ -652,6 +674,7 @@ python Scripts/check_coding_rules.py --key "<Key>"  # one study's flags (what th
 python Scripts/apply_lane_proposals.py --proposals <dir>          # DRY RUN: what the approved lane changes would do
 python Scripts/apply_lane_proposals.py --proposals <dir> --apply  # write them into Extraction/ (archived first)
 python Scripts/validate_aggregates.py              # totals and parts: default / prefer-parts pools (gate `aggregates`)
+python Scripts/propose_randomisation.py            # suggestions for `randomisation` -> Results/randomisation_proposal.csv (CSV only)
 python Scripts/screening_recall_audit.py --also-check C2  # human-check list of abstract exclusions
 python Scripts/screening_recall_audit.py --evaluate       # miss rate from the filled list (Scripts/SCREENING_RECALL_NOTE.md)
 ```

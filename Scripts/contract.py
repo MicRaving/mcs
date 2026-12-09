@@ -247,6 +247,27 @@ def outcome_scope(dv):
     return scope if scope in OUTCOME_SCOPES else ""
 
 
+# ---------------------------------------------------------------------------
+# how participants were assigned (owner decision 2026-12-09: non-randomised designs are KEPT,
+# coded as a moderator and left out of one sensitivity analysis)
+# ---------------------------------------------------------------------------
+#: ``randomisation`` of an experiment record; empty means "not coded", which counts as before.
+RANDOMISATION_VALUES = ("individual", "cluster", "quasi_experimental", "self_selected", "not_reported")
+#: the values the sensitivity analysis "without non-randomised designs" leaves out.
+NON_RANDOMISED = ("quasi_experimental", "self_selected")
+
+
+def randomisation(rec):
+    """The experiment record's coded ``randomisation``, or ``""`` (never guessed)."""
+    value = str((rec or {}).get("randomisation") or "").strip().lower()
+    return value if value in RANDOMISATION_VALUES else ""
+
+
+def is_non_randomised(rec):
+    """True when the record is coded quasi-experimental or self-selected."""
+    return randomisation(rec) in NON_RANDOMISED
+
+
 def include_transfer():
     """True when the transfer pool is asked for (it never changes the core pools)."""
     return _env_truthy(os.environ.get(TRANSFER_ENV))

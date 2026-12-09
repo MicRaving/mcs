@@ -67,6 +67,7 @@ ANALYSIS_TABLES = [
     ("exclusions_onoff", "pb_exclusions_onoff.csv", "Exclusions ON/OFF"),
     ("r_sensitivity", "pb_r_sensitivity.csv", "r sensitivity"),
     ("one_sided_sensitivity", "pb_one_sided_sensitivity.csv", "Stand-in sensitivity"),
+    ("non_randomised_sensitivity", "pb_non_randomised_sensitivity.csv", "Non-randomised sensitivity"),
     ("leave_one_out", "pb_leaveoneout.csv", "Leave-one-out"),
     ("spec_inventory", "pb_spec_inventory.csv", "Spec inventory"),
     ("specs_excluded", "meta_did_excluded.csv", "Excluded (quality guard)"),
@@ -314,6 +315,7 @@ FEATURED_MODERATORS = [
     ("Intervention_Type", "Intervention type"),
     ("Stimuli", "Stimulus type"),
     ("control_group_type", "Control type"),
+    ("randomisation", "Randomisation"),
     ("WEIRD_Western", "WESTERN sample"),
 ]
 

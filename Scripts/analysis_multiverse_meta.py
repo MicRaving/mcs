@@ -1024,6 +1024,7 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     "why_effect": why, "why_did": why_did,
                     "dv_name": dv.get("dv_name"), "dv_domain": dom,
                     "outcome_scope": CT.outcome_scope(dv),
+                    "randomisation": CT.randomisation(o),
                     "transfer_family": "metacognition/confidence" if confidence else dom,
                     "dv_polarity": dv.get("dv_polarity"),
                     "dv_family": SC.dv_family(dv),
@@ -1158,6 +1159,54 @@ def one_sided_sensitivity_results(coded=None):
                              "k": dl["k"], "n_studies": pool["study_key"].nunique(),
                              "n_stand_in": int(stand.sum()),
                              "n_stand_in_studies": pool.loc[stand, "study_key"].nunique(),
+                             **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
+                             **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
+                                                    "rve_est", "rve_lo", "rve_hi")}})
+    return rows
+
+
+#: the two readings of every question in the non-randomised-designs sensitivity table
+DESIGN_ALL = "all designs (primary)"
+DESIGN_RANDOMISED = "without non-randomised designs"
+
+
+def non_randomised_sensitivity_results(coded=None):
+    """Every pool with and without the non-randomised designs (owner decision 2026-12-09).
+
+    Non-randomised designs (``randomisation`` quasi_experimental or self_selected) are KEPT in
+    the primary pools; this is the same pool without them, per spec, for the exclusions-ON
+    reading.  Experiments coded individual, cluster, not_reported or not coded stay in both.
+    With no coded value the two lines are identical.
+    """
+    rows = []
+    with keeping_diagnostics():
+        if coded is None:
+            coded = load_contrasts(verbose=False, force=True)[0]
+        for spec in SPECS if len(coded) else ():
+            d = build_spec(coded, spec)
+            if not len(d):
+                continue
+            d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
+            nonrand = (d["randomisation"].astype(str).isin(CT.NON_RANDOMISED)
+                       if "randomisation" in d else pd.Series(False, index=d.index))
+            for scenario, keep in ((DESIGN_ALL, True), (DESIGN_RANDOMISED, False)):
+                frame = d if keep else d[~nonrand.to_numpy()]
+                if not len(frame):
+                    continue
+                pool = primary_composite_frames(frame)[0]
+                if spec.startswith("did") and len(pool):
+                    pool = pool[pool["spec_yi"].abs() <= DID_ABS_MAX]
+                if not len(pool):
+                    continue
+                dl = SC.dl_random(pool["spec_yi"], pool["spec_vi"])
+                dep = SC.pool_dependence(pool["spec_yi"], pool["spec_vi"], pool["cluster_id"],
+                                         pool["study_key"])
+                flag = (pool["randomisation"].astype(str).isin(CT.NON_RANDOMISED)
+                        if "randomisation" in pool else pd.Series(False, index=pool.index))
+                rows.append({"layer": "meta", "spec": spec, "exclusions": "on", "scenario": scenario,
+                             "k": dl["k"], "n_studies": pool["study_key"].nunique(),
+                             "n_non_randomised": int(flag.sum()),
+                             "n_non_randomised_studies": pool.loc[flag, "study_key"].nunique(),
                              **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
                              **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
                                                     "rve_est", "rve_lo", "rve_hi")}})
@@ -1692,6 +1741,8 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         "cluster_id": df.get("cluster_id", pd.Series([""] * len(df))),
         # a one-sided set standing in for the combined index of its comparison
         "one_sided": df.get("one_sided", pd.Series(False, index=df.index)).fillna(False).astype(bool),
+        # how participants were assigned (record level; empty = not coded)
+        "randomisation": df.get("randomisation", pd.Series("", index=df.index)).fillna("").astype(str),
         "derived_from_true": df.get("derived_from_true", pd.Series([""] * len(df))),
         "derived_from_false": df.get("derived_from_false", pd.Series([""] * len(df))),
         "effect_type_reported": df.get("reported_type", pd.Series([""] * len(df))),
@@ -2431,6 +2482,7 @@ def main():
                                "tau2": rr["tau2"], "i2": rr["i2"]})
     sheets["r_sensitivity"] = pd.DataFrame(r_rows)
     sheets["one_sided_sensitivity"] = pd.DataFrame(one_sided_sensitivity_results(coded))
+    sheets["non_randomised_sensitivity"] = pd.DataFrame(non_randomised_sensitivity_results(coded))
 
     # credibility fallbacks table
     fb = []
