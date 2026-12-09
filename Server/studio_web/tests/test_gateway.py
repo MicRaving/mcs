@@ -226,7 +226,7 @@ def test_heavy_requests_of_different_users_run_one_at_a_time(tmp_path):
         t0 = time.monotonic()
         (ra, _), (rb, _), (rl, tl) = await asyncio.gather(
             call("anna", "/app/p/p1/api/agreement/reliability?sleep=0.5"),
-            call("bo", "/app/p/p1/api/summary/variables?sleep=0.5"),
+            call("bo", "/app/p/p1/api/filter/levels?sleep=0.5"),
             call("anna", "/app/p/p1/api/coding/K/AN"))            # light: not queued
         total = time.monotonic() - t0
         assert ra.status_code == rb.status_code == rl.status_code == 200
