@@ -641,3 +641,21 @@ def test_a_record_level_change_by_study_id_on_an_existing_record_needs_the_old_v
     (props / "D (2024).json").write_text(json.dumps(prop), encoding="utf-8")
     result = AP.run(str(props), str(root), apply=True)
     assert dread(root)[0]["N_Analyzed"] == 250 and [r["outcome"] for r in result["log"]] == ["applied", "stale"]
+
+
+def test_a_row_with_only_pre_post_cells_is_complete_for_the_validators_not_contradictory():
+    import contract as CT
+    cells = {k: 1.0 for k in ("m1i_pre", "sd1i_pre", "m2i_pre", "sd2i_pre", "m1i_post", "sd1i_post",
+                              "m2i_post", "sd2i_post")}
+    row = {"dv_name": "x", "n1i": 40, "n2i": 40, **cells}
+    assert not CT.dv_has_effect(row) and CT.dv_has_prepost_cells(row) and CT.dv_is_complete(row)
+    assert not CT.dv_is_complete({**row, "n1i": None, "n2i": None})                      # no arm sizes
+    assert not CT.dv_is_complete({k: v for k, v in row.items() if k != "sd2i_post"})     # a cell missing
+    assert not CT.dv_missing_reason_contradiction({**row, "missing_metrics_reason": "partial"})
+
+
+def test_b_validate_accepts_the_lane_rows_that_carry_only_pre_post_cells(tmp_path):
+    import B_validate as BV
+    cells = {k: 1.0 for k in ("m1i_pre", "sd1i_pre", "m2i_pre", "sd2i_pre", "m1i_post", "sd1i_post",
+                              "m2i_post", "sd2i_post")}
+    assert BV.has_fallback({"n1i": 40, "n2i": 40, **cells})

@@ -28,7 +28,7 @@ def has_descriptives(dv):
 
 def has_fallback(dv):
     """True when a DV carries any usable coded effect (contract.dv_has_effect)."""
-    return CT.dv_has_effect(dv)
+    return CT.dv_is_complete(dv)
 
 
 def check_file(path):
@@ -65,7 +65,7 @@ def check_file(path):
             if dv.get("eligible_primary") is None:
                 issues.append(f"[{i}].DV_Metrics[{j}] missing eligible_primary")
             reason = dv.get("missing_metrics_reason")
-            if not (CT.dv_has_effect(dv) or (reason and str(reason).strip())):
+            if not (CT.dv_is_complete(dv) or (reason and str(reason).strip())):
                 issues.append(
                     f"[{i}].DV_Metrics[{j}] no descriptives/fallback and empty missing_metrics_reason")
     return issues

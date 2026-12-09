@@ -352,6 +352,27 @@ def dv_has_effect(dv):
     return False
 
 
+_PREPOST_CELLS = ("m1i_pre", "sd1i_pre", "m2i_pre", "sd2i_pre", "m1i_post", "sd1i_post", "m2i_post", "sd2i_post")
+
+
+def dv_has_prepost_cells(dv):
+    """True when a DV carries the pre AND post mean / SD of both arms (and the arm sizes): the
+    pipeline derives the difference in differences from them (``did_effect``), although the
+    row has no ``m1i`` / ``sd1i`` of its own."""
+    if not isinstance(dv, dict) or not _present(dv, *_PREPOST_CELLS):
+        return False
+    n1 = dv.get("n1i") if dv.get("n1i") is not None else dv.get("n1i_post", dv.get("n1i_pre"))
+    n2 = dv.get("n2i") if dv.get("n2i") is not None else dv.get("n2i_post", dv.get("n2i_pre"))
+    return n1 is not None and n2 is not None
+
+
+def dv_is_complete(dv):
+    """The completeness rule of the save-time validator and the app: a usable effect
+    (``dv_has_effect``) or the pre / post cells of both arms.  The contradiction rule below stays
+    on ``dv_has_effect``: a row with cells AND a reason is not called contradictory."""
+    return bool(dv_has_effect(dv) or dv_has_prepost_cells(dv))
+
+
 def dv_missing_reason_contradiction(dv):
     """True when a coded DV carries BOTH a numeric effect and a stated absence.
 
