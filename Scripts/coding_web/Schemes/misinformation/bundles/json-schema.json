@@ -2616,6 +2616,29 @@
      "description": "Primary result — Is this the contrast the meta-analysis pools?\n1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention\n0 - not primary: any other contrast — 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible.",
      "x-role": "eligible_primary"
     },
+    "aggregate_role": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "total",
+      "part",
+      null
+     ],
+     "title": "Total or part",
+     "description": "Total or part — Whether this result is a total of other results of the same comparison, or one part of such a total (an item, a subscale, a subgroup, a second scoring of the same answers, a model-based variant of the main contrast).\ntotal - the result that covers the others\npart - one of the results a total is made of\nCode Primary result 1 on both. By default the total is pooled and its parts are left out; the analysis can be switched to pool the parts instead. Empty = neither. — total = a result that covers other results of the same comparison; part = one of the results a total is made of: an item of a scale, a subscale, a subgroup (age, gender, party ...) of the full sample, a re-scoring of the same answers, a model-based variant of the main contrast. Code Primary result 1 on BOTH - never set a part to 0 for being a part: the analysis pools the total by default and can be switched to pool the parts. Put the totals' dv_name in part_of on every part. A result that is no part of anything (a counterfactual policy, another sample) is not a part: it is a different judgement (primary result 0 / another comparison).",
+     "x-role": "aggregate_role"
+    },
+    "part_of": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "title": "Part of",
+     "description": "Part of — On a part: the Outcome name of its total, exactly as written on the total's row (or a group id that the total carries in its own 'Part of'). It is what lets the analysis pool the parts instead of the total. Empty on a total. — On a part: the Outcome name of its total, copied exactly from the total's row (same experiment). Without it the analysis cannot drop the total when it is switched to the parts.",
+     "x-role": "part_of"
+    },
     "timepoint_1": {
      "type": [
       "string",

@@ -1962,6 +1962,44 @@
    "advanced": false
   },
   {
+   "name": "aggregate_role",
+   "label": "Total or part",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "select",
+   "description": "Whether this result is a total of other results of the same comparison, or one part of such a total (an item, a subscale, a subgroup, a second scoring of the same answers, a model-based variant of the main contrast).\ntotal - the result that covers the others\npart - one of the results a total is made of\nCode Primary result 1 on both. By default the total is pooled and its parts are left out; the analysis can be switched to pool the parts instead. Empty = neither.",
+   "group": "Other",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "options": [
+    {
+     "value": "total",
+     "label": "Total"
+    },
+    {
+     "value": "part",
+     "label": "Part of a total"
+    }
+   ],
+   "layer": "detail",
+   "advanced": true
+  },
+  {
+   "name": "part_of",
+   "label": "Part of",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "text",
+   "description": "On a part: the Outcome name of its total, exactly as written on the total's row (or a group id that the total carries in its own 'Part of'). It is what lets the analysis pool the parts instead of the total. Empty on a total.",
+   "group": "Other",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "layer": "detail",
+   "advanced": true
+  },
+  {
    "name": "timepoint_1",
    "label": "Time",
    "group": "Other",

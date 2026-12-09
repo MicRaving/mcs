@@ -91,6 +91,7 @@ GATES = [(label, script, argv) for label, script, argv in (
     ("polarity", os.path.join(SCRIPTS, "validate_polarity.py"), []),
     ("fully-within", os.path.join(SCRIPTS, "validate_fully_within.py"), []),
     ("transfer", os.path.join(SCRIPTS, "validate_transfer.py"), []),
+    ("aggregates", os.path.join(SCRIPTS, "validate_aggregates.py"), []),
     ("B_validate", os.path.join(SCRIPTS, "B_validate.py"), ["--dir", "Extraction"]),
     ("parity", os.path.join(SCRIPTS, "parity_check.py"), []),
     ("disagreements", os.path.join(SCRIPTS, "check_disagreement_resolution.py"), []),

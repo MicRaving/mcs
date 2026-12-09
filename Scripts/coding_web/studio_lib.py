@@ -692,7 +692,7 @@ def dv_metrics_state(dv):
     applies — so a DV the app counts as complete can never fail the pipeline gate
     (audit M2).  ``reason`` is retained for the caller's signature.
     """
-    return (bool(CT.dv_has_effect(dv)), "")
+    return (bool(CT.dv_is_complete(dv)), "")
 
 def is_fully_within_record(rec):
     """Delegates to the canonical :func:`contract.is_fully_within` (audit M2).
@@ -766,7 +766,7 @@ def validate_records(records):
                 warnings.append(f"[{i}].DV_Metrics[{j}] has both a coded effect and a "
                                 "missing_metrics_reason")
             reason = dv.get("missing_metrics_reason")
-            if not (CT.dv_has_effect(dv) or (reason and str(reason).strip())):
+            if not (CT.dv_is_complete(dv) or (reason and str(reason).strip())):
                 warnings.append(
                     f"[{i}].DV_Metrics[{j}] no descriptives/fallback and empty "
                     "missing_metrics_reason")

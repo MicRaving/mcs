@@ -235,6 +235,22 @@ organisational authors are expected non-"canonical" matches).
    every row with a longer coded delay is follow-up (`AM.later_immediate_rows`, logged as
    `second_immediate_routed_to_followup`).  Rows without a coded delay are never moved; the rule
    check `second_immediate` lists what the fields cannot settle.
+   **Totals and their parts** (owner decision 2026-12-09, policy P-double "keep the total, drop
+   the parts" with a switch, because either reading can be the better one for a question).  A
+   row that is an item, a subscale, a subgroup, a second scoring or a model variant of a total
+   says `aggregate_role = part` and names the total's `dv_name` in `part_of` (a group id works
+   too: the total then says `aggregate_role = total` and carries the id in its own `part_of`);
+   BOTH stay `eligible_primary = 1` - a part is never set to 0 for being a part.  Default
+   ("prefer total"): every part is left out of the pools, which equals the approved P-double
+   result.  `PREFER_PARTS=1` / `--prefer-parts` / Analysis > More > "Pool parts instead of
+   totals": the parts are pooled and the totals they name are left out; a total and its part are
+   never pooled together (`contract.aggregate_rows`, `Scripts/validate_aggregates.py`, gate
+   `aggregates`).  A part whose total cannot be found (`part_of` empty or wrong) drops no total.
+   The parts of one sample are the same people, so they enter the dependence-aware models
+   (3-level, RVE; the experiment is the cluster); the DerSimonian-Laird line treats them as
+   independent, so read the multilevel or RVE line for a "prefer parts" result.  A result that is
+   part of NOTHING (a counterfactual policy, an alternative definition, another sample) is not a
+   part: it is a judgement (eligible 0 / another comparison), never `aggregate_role`.
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's
@@ -633,9 +649,49 @@ python Scripts/validate_scheme.py                  # scheme structure, roles, co
 python Scripts/check_scheme_module.py              # the scheme library's own invariants
 python Scripts/check_coding_rules.py               # rule checks for coding errors -> Results/coding_rule_flags.csv
 python Scripts/check_coding_rules.py --key "<Key>"  # one study's flags (what the correction lane reads)
+python Scripts/apply_lane_proposals.py --proposals <dir>          # DRY RUN: what the approved lane changes would do
+python Scripts/apply_lane_proposals.py --proposals <dir> --apply  # write them into Extraction/ (archived first)
+python Scripts/validate_aggregates.py              # totals and parts: default / prefer-parts pools (gate `aggregates`)
 python Scripts/screening_recall_audit.py --also-check C2  # human-check list of abstract exclusions
 python Scripts/screening_recall_audit.py --evaluate       # miss rate from the filled list (Scripts/SCREENING_RECALL_NOTE.md)
 ```
+
+`apply_lane_proposals.py` is the one way the correction lane's proposals reach the canonical
+route: kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
+P-onesided (`veracity_basis`; `--exclude-veracity-basis` leaves it out) and P-double (translated
+to `aggregate_role` / `part_of`).  Two owner corrections to P-scope live in the tool's
+`SCOPE_OVERRIDES` table, not in the proposal files: Jones (2026) "COVID-19 vaccine knowledge" and
+every rating of manipulativeness (Pennycook 2024 manipulation / emotion discernment, Roozenbeek
+2022 a and Fendt 2026 d technique recognition) are `outcome_scope core` with `eligible_primary` 1;
+Kobayashi (2026) "HPV vaccine literacy", Zhang (2024) and Ahmad (2024) are transfer only (kept, no
+exclusion); Gidron (2023): guideline adherence transfer, everything else unrelated (also rows the
+proposal does not touch).  A P-double row with no identifiable total is marked a part with an
+empty `part_of` (so the default pools equal the approved "keep the total" result; with prefer-parts
+it drops no total).  The only full-text exclusions it writes are the seven of its
+`OWNER_EXCLUSIONS` list (Comer 2008, Tjaden & Gninafon 2022, Schreurs & Vandenbosch 2026,
+SEMENOG 2020, Minihold 2024, Vanderhoven 2014: `domain_mismatch`; Okop 2025: `C1`), as a one-item
+list on EVERY record of the file; `study_exclusions.fulltext_excluded_keys` and `prisma_report.coded_papers` read that field,
+so these studies leave every pool and the PRISMA box "coded but excluded at full text" counts
+them.  Every judgement and every other `Fulltext_Exclusion_Criterion` proposal is held and
+listed.  Two change types need their own flag and are listed in their own report section:
+`<move row to experiment>` (`--move-rows`: a target `Study_ID` not in the file becomes a new
+record at the end with every record-level field copied from the source record except the
+`Study_ID`; one that is in the file receives the rows and the source's `Interventions` entries it
+lacks; a source record the move EMPTIES is dropped - never one that still holds rows - after the
+file is archived and with a line in the report; per-sample fields such as `N_Analyzed` of new
+records are copies that still have to be coded; a rerun finds the mark in `Rationale_Notes` and
+treats the proposal as `already`), `<field>@<Study_ID>` (a record-level change for the record with
+that id, applied after the moves) and
+`Study_ID` changes (`--swap-study-ids`: all of a key's changes atomically; `Study_ID` is the IRR
+join key, so the report names the `Codings/<Key> - *.json` files that carry the old ids and the
+tool never edits them).  The proposal files keep growing, so a dry run writes
+`lane_apply_snapshot.json` (every proposal file with its SHA-256) and `--apply` takes
+`--snapshot <file>` and applies exactly those files (a changed, new or vanished file is listed
+and left out); `--apply` without a snapshot is refused unless `--allow-live-proposals`.  It is a dry run unless `--apply`, applies a
+change only where the file still holds the proposal's old value, archives every file to
+`archive/_lane_apply_<date>/` first, notes each changed record in `Rationale_Notes`, never
+touches `Codings/` or a key a running master batch holds, and is idempotent.  `--double-without-total hold`
+holds a P-double row whose total cannot be identified instead of marking it a part.
 
 `check_coding_rules.py` (report-only, part of the `audit` step) flags eligible rows whose numbers
 contradict each other, the coded direction, the sample size, or the double-counting policies, and

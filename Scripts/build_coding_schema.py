@@ -417,6 +417,46 @@ def ensure_standardiser_fields(payload):
         fields.insert(at + 1, field)
 
 
+# 2026-12-09 (owner): a total and its parts.  "Keep the total, drop the parts" (P-double)
+# must not be a plain ``eligible_primary = 0`` on the parts: depending on the question
+# either can be the better reading, so both stay eligible and the analysis chooses.
+AGGREGATE_FIELDS = [
+    {"name": "aggregate_role", "label": "Total or part", "after": "eligible_primary",
+     "type": "string|null", "base_type": "string", "editor": "select",
+     "options": [{"value": "total", "label": "Total"},
+                 {"value": "part", "label": "Part of a total"}],
+     "description": (
+         "Whether this result is a total of other results of the same comparison, or one part "
+         "of such a total (an item, a subscale, a subgroup, a second scoring of the same "
+         "answers, a model-based variant of the main contrast).\n"
+         "total - the result that covers the others\n"
+         "part - one of the results a total is made of\n"
+         "Code Primary result 1 on both. By default the total is pooled and its parts are "
+         "left out; the analysis can be switched to pool the parts instead. Empty = neither.")},
+    {"name": "part_of", "label": "Part of", "after": "aggregate_role",
+     "type": "string|null", "base_type": "string", "editor": "text",
+     "description": (
+         "On a part: the Outcome name of its total, exactly as written on the total's row "
+         "(or a group id that the total carries in its own 'Part of'). It is what lets the "
+         "analysis pool the parts instead of the total. Empty on a total.")},
+]
+
+
+def ensure_aggregate_fields(payload):
+    """Add ``aggregate_role`` and ``part_of`` to the DV fields (after ``eligible_primary``)."""
+    fields = payload.get("dv_fields") or []
+    for new in AGGREGATE_FIELDS:
+        if any(f.get("name") == new["name"] for f in fields):
+            continue
+        at = next((i for i, f in enumerate(fields) if f.get("name") == new["after"]),
+                  len(fields) - 1)
+        field = {k: v for k, v in new.items() if k not in ("after", "options")}
+        field.update(group="Other", required=False, derived=False, module=None)
+        if "options" in new:
+            field["options"] = [dict(o) for o in new["options"]]
+        fields.insert(at + 1, field)
+
+
 def ensure_source_fields(payload):
     """Append the D8 ``source_location``/``source_quote`` DV fields when missing."""
     dv = payload.setdefault("dv_fields", [])
@@ -745,6 +785,7 @@ def apply_campaign_overrides(payload):
     ensure_outcome_scope(payload)
     ensure_standardiser_fields(payload)
     ensure_veracity_basis(payload)
+    ensure_aggregate_fields(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

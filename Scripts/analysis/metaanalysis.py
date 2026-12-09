@@ -165,6 +165,7 @@ def did_effect(dv, r=CT.DEFAULT_PREPOST_R):
 def main():
     SC.include_fully_within_cli()
     CT.include_transfer_cli()
+    CT.prefer_parts_cli()
     SC.announce_fully_within("metaanalysis")
     AL.reset("metaanalysis")
     study_rows, dv_rows = [], []
@@ -224,6 +225,7 @@ def main():
                            "fulltext_excluded": ft_excl})
             import analysis_multiverse_meta as _AM
             later_rows = _AM.later_immediate_rows(o)
+            aggregate_drop = CT.aggregate_rows(o.get("DV_Metrics"))[0]
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 if not isinstance(dv, dict):
                     continue
@@ -268,6 +270,7 @@ def main():
                     "oriented": int(dv.get("dv_polarity") in (0, 1)),
                     "timepoint": dv.get("timepoint_1"), "timepoint_1": dv.get("timepoint_1"),
                     "timepoint_2": dv.get("timepoint_2"),
+                    "aggregate_dropped": i in aggregate_drop,
                     "bucket": bucket, "spans_pre_post": spans, "is_post": post, "is_followup": follow,
                     "yi": yi, "vi": vi, "effect_from": how,
                     "did_yi": did_yi, "did_vi": did_vi, "did_from": did_from,
@@ -333,10 +336,12 @@ def main():
                                         * analysis_dvs.loc[is_did, "did_yi"])
     analysis_dvs.loc[is_did, "q_vi"] = analysis_dvs.loc[is_did, "did_vi"]
     # Per-contrast input sheet: every eligible contrast with a computable coded effect.
-    effects = analysis_dvs[(analysis_dvs["eligible_primary"] == 1) & analysis_dvs["yi"].notna()
+    effects = analysis_dvs[(analysis_dvs["eligible_primary"] == 1) & ~analysis_dvs["aggregate_dropped"]
+                           & analysis_dvs["yi"].notna()
                            & analysis_dvs["vi"].notna()].copy()
     # The pooled analysis set: eligible, assigned to a question, with a usable effect.
     pool = analysis_dvs[(analysis_dvs["eligible_primary"] == 1)
+                        & ~analysis_dvs["aggregate_dropped"]
                         & ~analysis_dvs["outcome_scope"].isin(["transfer", "unrelated"])
                         & analysis_dvs["question"].notna()
                         & analysis_dvs["q_yi"].notna() & analysis_dvs["q_vi"].notna()

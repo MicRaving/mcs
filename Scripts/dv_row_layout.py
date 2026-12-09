@@ -70,7 +70,8 @@ _NAMES_BY_LAYER = {
     ),
     # everything else that documents the row
     "detail": (
-        "effect_size_type_reported", "effect_standardiser", "effect_favors",
+        "effect_size_type_reported", "effect_standardiser", "aggregate_role", "part_of",
+        "effect_favors",
         "effect_direction_meaning",
         "conversion_method", "conversion_inputs", "cell_descriptives",
         "source_location", "source_quote", "source_span",
@@ -86,6 +87,7 @@ LAYER_BY_NAME = {
 
 #: The DV fields used in under 10 % of rows: the form folds them away.
 ADVANCED = frozenset({
+    "aggregate_role", "part_of",
     "prepost_r",
     "discernment_defined_as",
     "n1i_pre", "m1i_pre", "sd1i_pre", "n2i_pre", "m2i_pre", "sd2i_pre",
@@ -116,6 +118,8 @@ FIELD_LABELS = {
     "eligible_primary": "Primary result",
     "outcome_scope": "Outcome scope",
     "effect_standardiser": "Standardised by",
+    "aggregate_role": "Total or part",
+    "part_of": "Part of",
     "prepost_r": "Pre-post correlation",
     "timepoint_1": "Time",
     "timepoint_2": "Second time",
