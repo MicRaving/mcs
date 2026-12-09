@@ -854,7 +854,7 @@ def _resolve_root(args):
 
 
 def check_c8(scheme):
-    """C8: the legacy view of the scheme is the legacy document, field for field.
+    """C8: the legacy view keeps every field of the legacy document unchanged.
 
     The coder form, the agreement tab and the analysis tab read the *legacy
     view* of the scheme (``studio_lib._schema()``).  If that view drifts from
@@ -862,7 +862,8 @@ def check_c8(scheme):
     differ (the ``|null`` marker decides whether an empty string is stored as
     ``null``) and the agreement tab scores a different field list.
 
-    So the view must be identical to the legacy document, field for field.
+    So every v3.1 field must come out unchanged.  Fields and sections the
+    scheme has ADDED are part of the form and are only listed.
     """
     legacy_path = PC.legacy_schema_path()
     if not legacy_path or not os.path.exists(legacy_path):
@@ -888,13 +889,13 @@ def check_c8(scheme):
                      repr(exc))]
 
     problems = []
+    added = []
     for bucket in ("common_fields", "dv_fields"):
         old = {f.get("name"): f for f in (legacy.get(bucket) or [])}
         new = {f.get("name"): f for f in (view.get(bucket) or [])}
         for name in sorted(set(old) | set(new)):
             if name not in old:
-                problems.append(f"{bucket}: '{name}' is in the view but not in "
-                                "the legacy document")
+                added.append(name)
                 continue
             if name not in new:
                 problems.append(f"{bucket}: '{name}' is MISSING from the view")
@@ -911,7 +912,8 @@ def check_c8(scheme):
                 problems.append(f"{bucket}.{name}: options {oo!r} -> {no!r}")
             if (o.get("vocab") or []) != (n.get("vocab") or []):
                 problems.append(f"{bucket}.{name}: vocab differs")
-    if list(legacy.get("groups") or []) != list(view.get("groups") or []):
+    old_groups = list(legacy.get("groups") or [])
+    if old_groups != [g for g in (view.get("groups") or []) if g in old_groups]:
         problems.append("the group list differs")
     if sorted((legacy.get("modules") or {})) != sorted((view.get("modules") or {})):
         problems.append("the module list differs")
@@ -922,8 +924,10 @@ def check_c8(scheme):
                      f"{len(problems)} place(s)",
                      "\n".join(problems[:25]))]
     return [_row("C8", PASS,
-                 "the legacy view is field-for-field identical to the legacy "
-                 "document (the coder form renders exactly what it did before)",
+                 "the legacy view keeps every field of the legacy document "
+                 "unchanged (the coder form renders them as it did before)"
+                 + (f"; {len(added)} field(s) added by the scheme: "
+                    f"{', '.join(added[:12])}" if added else ""),
                  legacy_path)]
 
 

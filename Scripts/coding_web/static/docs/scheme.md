@@ -69,6 +69,22 @@ analysis (*Analysis reads this as* under Technical). The pipeline asks for the
 field with a role, not for a field with a particular name. Changing a role is a
 bigger decision than renaming a field.
 
+## What the coding form shows
+
+The form takes its fields, their sections, their places in a result row and the
+intervention modules from the scheme, and picks up a save without a restart.
+The only fields it never offers are internal ones that something else writes:
+`Fully_Within`, `source_span`, `data_available`, the three corresponding-author
+fields and the retired `Covariates` (`INTERNAL_FIELDS` in
+`Scripts/scheme_legacy.py`).
+
+Some field names are used by more than one intervention module. The scheme
+keeps one definition per name; the extra memberships and their module-specific
+wording come from the original `schema.json`.
+
+Two settings are saved but not yet applied by the form: a condition on a whole
+**section**, and **Required only in some cases**.
+
 ## The files
 
 `Schemes/<id>/bundles/` and the **Export** part hold the scheme as
@@ -90,10 +106,6 @@ never removes one.
   (study and module fields) and the result row. Moving it to another section
   or module, or to another place in the result row, is fine. A coding file
   that cannot be read, or is not downloaded, locks every field.
-* **The coding form** still takes its list of fields from the original v3.1
-  schema. A new or renamed field is saved in the scheme and the prompts but is
-  not yet offered to coders, and a field moved out of a module may still be
-  listed there as well.
 * **Changing a choice's code** changes the meaning of every coding that used
   it.
 * **Deleting a field** leaves the stored values in the files; the form just no

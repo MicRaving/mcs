@@ -334,6 +334,13 @@ FORM_HIDDEN = frozenset({
     "Covariates",
 })
 
+#: The internal fields: nobody codes them by hand.  This is the whole list.
+#: The ones the v3.1 schema declared are hidden by their ``coder.form`` flag
+#: (``FORM_HIDDEN``); the ones it never declared are left out of the form's
+#: schema altogether (``studio_lib``).  Every other field of the active scheme
+#: reaches the coding form.
+INTERNAL_FIELDS = FORM_HIDDEN | frozenset({"Fully_Within"})
+
 #: ``show_if`` conditions: fields that only matter given a previous answer.
 #: The condition evaluator is fail-open (``scheme_lib.eval_condition``): an
 #: unanswered reference field shows the dependent field rather than hiding it,

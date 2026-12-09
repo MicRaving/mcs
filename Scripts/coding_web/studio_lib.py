@@ -1075,7 +1075,7 @@ def legacy_schema_view(scheme):
             "description": mod.get("description") or "",
             "fields": fields,
         }
-    return {
+    out = {
         "schema_version": "3.1",
         "groups": groups,
         "common_fields": common,
@@ -1088,76 +1088,109 @@ def legacy_schema_view(scheme):
         },
         "vocabularies": scheme.get("vocabularies") or {},
     }
+    titles = {g["name"]: g["label"] for g in (scheme.get("groups") or [])
+              if g.get("name") and g.get("label") and g["label"] != g["name"]}
+    if titles:
+        out["group_labels"] = titles    # sections the author renamed
+    return out
 
 
-def _restore_module_membership(doc, legacy):
-    """Put back the module fields a scheme cannot keep.
+#: The parts of a field's definition the coding form draws from.
+_FORM_ATTRS = ("label", "description", "type", "base_type", "editor", "options",
+               "vocab", "vocab_labels", "columns", "required", "derived",
+               "moderator", "show_if", "coder")
 
-    A scheme holds **one** field per name, while the v3.1 document repeated a
-    field name in several modules (each with its own description and option
-    list).  The conversion keeps the first occurrence, so the membership of
-    the later ones is gone from the scheme.
 
-    The v3.1 document still knows the membership, and the scheme still knows
-    the name, so the field is put back into the module it belonged to.  The
-    scheme's own version of a field always wins; the v3.1 document is only
-    consulted for the membership and for the fields the scheme never placed
-    in that module.
+def _record_fields(view):
+    """``{name: definition}`` of a view's experiment-level fields, each from the
+    place that owns it."""
+    out = {f.get("name"): f for f in (view.get("common_fields") or [])}
+    for mod in (view.get("modules") or {}).values():
+        for field in (mod.get("fields") or []):
+            out.setdefault(field.get("name"), field)
+    return out
+
+
+def _restore_module_membership(doc, legacy, scheme):
+    """Give the modules what a scheme cannot hold itself.
+
+    The **scheme decides** which fields exist, which module owns each one and in
+    what order.  But it holds one field per name, while the v3.1 document used
+    some names in several modules, each with its own wording.  Those further
+    memberships (and wordings) are taken from the v3.1 document, for as long as
+    the scheme still has the field at experiment level.  A wording the author
+    has since changed in the scheme wins over the v3.1 one.
     """
     if not legacy:
         return doc
-    known = {f.get("name") for f in (doc.get("common_fields") or [])}
-    for mod in (doc.get("modules") or {}).values():
-        known.update(f.get("name") for f in (mod.get("fields") or []))
-    known.update(f.get("name") for f in (doc.get("dv_fields") or []))
-    # The names the v3.1 document repeated across modules (or repeated between
-    # the common core and a module): for those the scheme cannot hold a
-    # per-module definition, so the v3.1 one is used.
-    counts = {}
-    for field in (legacy.get("common_fields") or []):
-        name = field.get("name")
-        if name:
-            counts[name] = counts.get(name, 0) + 1
-    for mod in (legacy.get("modules") or {}).values():
-        for field in (mod.get("fields") or []):
+    first, repeated = {}, set()
+    places = [("", legacy.get("common_fields") or [])]
+    places += [(k, m.get("fields") or []) for k, m in (legacy.get("modules") or {}).items()]
+    for where, fields in places:
+        for field in fields:
             name = field.get("name")
-            if name:
-                counts[name] = counts.get(name, 0) + 1
-    repeated = {name for name, n in counts.items() if n > 1}
-    for key, mod in (legacy.get("modules") or {}).items():
+            if name in first and first[name] != where:
+                repeated.add(name)
+            first.setdefault(name, where)
+
+    modules = scheme.get("modules") or {}
+    record_level = {f.get("name"): f for f in (scheme.get("fields") or [])}
+    for mod in modules.values():
+        for field in (mod.get("fields") or []):
+            record_level.setdefault(field.get("name"), field)
+    # the owners' definitions now, and as the untouched v3.1 document gives them
+    now = _record_fields(legacy_schema_view(scheme))
+    was = _record_fields(legacy_schema_view(scheme_legacy.convert_to_normalised(legacy)))
+
+    for key, old_mod in (legacy.get("modules") or {}).items():
         target = (doc.get("modules") or {}).get(key)
-        if not target:
+        if target is None:
             continue
-        own = {f.get("name"): f for f in (target.get("fields") or [])}
-        ordered, seen = [], set()
-        for field in (mod.get("fields") or []):
-            name = field.get("name")
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            if name in repeated:
-                clone = dict(field)
-                clone["group"] = f"Intervention module ({key})"
-                ordered.append(clone)
-            elif name in own:
-                ordered.append(own[name])
-            elif name in known:
-                clone = dict(field)
-                clone["group"] = f"Intervention module ({key})"
-                ordered.append(clone)
-        for field in (target.get("fields") or []):
-            if field.get("name") not in seen:
-                ordered.append(field)
-                seen.add(field.get("name"))
-        target["fields"] = ordered
-    _restore_legacy_field_detail(doc, legacy)
+        own = [f.get("name") for f in ((modules.get(key) or {}).get("fields") or [])]
+        listed = {f.get("name"): f for f in (target.get("fields") or [])}
+        old = {}
+        for field in (old_mod.get("fields") or []):
+            old.setdefault(field.get("name"), field)
+
+        def worded(name, current):
+            """The v3.1 wording of a repeated name, with the author's changes."""
+            if name not in repeated or name not in old:
+                return current
+            out = dict(old[name], group=f"Intervention module ({key})")
+            own_list = key in ((record_level.get(name) or {}).get("module_options") or {})
+            for attr in _FORM_ATTRS:
+                if attr == "options" and own_list:
+                    continue
+                edited = (now.get(name) or {}).get(attr)
+                if edited != (was.get(name) or {}).get(attr):
+                    out[attr] = edited
+            return out
+
+        result = [worded(n, listed[n]) for n in own if n in listed]
+        order = list(old)
+        for i, name in enumerate(order):
+            if name in own or name not in record_level:
+                continue                # listed above, deleted, or now per result
+            if name not in listed and not (name in repeated and first[name] != key):
+                continue                # the scheme moved it elsewhere
+            at = 0
+            for before in reversed(order[:i]):
+                hit = next((j for j, f in enumerate(result) if f.get("name") == before), None)
+                if hit is not None:
+                    at = hit + 1
+                    break
+            result.insert(at, worded(name, listed.get(name) or dict(
+                now[name], group=f"Intervention module ({key})")))
+        placed = {f.get("name") for f in result}
+        result.extend(f for n, f in listed.items() if n not in placed)
+        target["fields"] = result
     return doc
 
 
-def _restore_legacy_field_detail(doc, legacy):
+def _restore_legacy_field_detail(doc, legacy, scheme=None):
     """Restore the v3.1 details a scheme cannot carry.
 
-    Three things are lost in the conversion and are taken back from the v3.1
+    Two things are lost in the conversion and are taken back from the v3.1
     document when it is still there:
 
     * the **nullable marker** of a field (``"string|null"``) and the couple of
@@ -1165,11 +1198,11 @@ def _restore_legacy_field_detail(doc, legacy):
       base type, and the coder form reads the marker when it initialises a
       blank value;
     * the **group of the DV fields** (the v3.1 document put them in "Other"),
-      and with it the group list the coder form walks through;
-    * the **field list itself**: a scheme may declare fields the v3.1 document
-      never had (the corpus-only fields the pipeline reads).  The
-      compatibility view renders the v3.1 document, so those stay out of the
-      coder form until the form renders the derived blocks instead.
+      and with it the group list the coder form walks through.
+
+    The **field list is the scheme's**: a field the v3.1 document never had
+    (added in the Scheme tab, or by another project) is kept as the scheme
+    declares it.  Only the internal fields are left out.
     """
     if not legacy:
         return doc
@@ -1181,12 +1214,30 @@ def _restore_legacy_field_detail(doc, legacy):
         for field in (mod.get("fields") or []):
             legacy_fields.setdefault(field.get("name"), field)
     groups = list(doc.get("groups") or [])
+    row_group = next((f.get("group") for f in (legacy.get("dv_fields") or [])
+                      if f.get("group")), None)
+    nullable = {f.get("name") for f in _SL.all_fields(scheme or {})
+                if f.get("nullable")}
+
+    def added(field):
+        """A field the v3.1 document does not know: ``None`` when internal."""
+        if field.get("name") in scheme_legacy.INTERNAL_FIELDS:
+            return None
+        # "|null" tells the form to store an emptied answer as null
+        if field.get("name") in nullable and "|" not in str(field.get("type")):
+            field["type"] = "%s|null" % field.get("type")
+        return field
+
     for bucket in ("common_fields", "dv_fields"):
         kept = []
         for field in (doc.get(bucket) or []):
             old = legacy_fields.get(field.get("name"))
             if not old:
-                continue          # a corpus-only field: not part of v3.1
+                if added(field) is not None:
+                    if bucket == "dv_fields" and row_group:
+                        field["group"] = row_group
+                    kept.append(field)
+                continue
             kept.append(field)
             old_type = old.get("type")
             if old_type and (_base_type_of(old_type) == field.get("type")
@@ -1207,6 +1258,8 @@ def _restore_legacy_field_detail(doc, legacy):
         for field in (mod.get("fields") or []):
             old = legacy_fields.get(field.get("name"))
             if not old:
+                if added(field) is not None:
+                    kept.append(field)
                 continue
             kept.append(field)
             old_type = old.get("type")
@@ -1234,9 +1287,11 @@ def legacy_schema_document():
     except Exception:  # noqa: BLE001
         raw = {}
     if raw:
-        doc = legacy_schema_view(project_scheme())
-        _restore_module_membership(doc, _legacy_document())
-        _restore_legacy_field_detail(doc, _legacy_document())
+        scheme = project_scheme()
+        legacy = _legacy_document()
+        doc = legacy_schema_view(scheme)
+        _restore_module_membership(doc, legacy, scheme)
+        _restore_legacy_field_detail(doc, legacy, scheme)
         doc["source"] = "project scheme"
     else:
         doc = dict(_legacy_document())
@@ -1254,8 +1309,9 @@ def _schema():
     """
     stamp = _scheme_stamp()
     if _SCHEMA_CACHE["obj"] is None or _SCHEMA_CACHE.get("stamp") != stamp:
-        doc = legacy_schema_view(project_scheme())
-        _restore_legacy_field_detail(doc, _legacy_document())
+        scheme = project_scheme()
+        doc = legacy_schema_view(scheme)
+        _restore_legacy_field_detail(doc, _legacy_document(), scheme)
         _SCHEMA_CACHE["obj"] = doc
         _SCHEMA_CACHE["stamp"] = stamp
     return _SCHEMA_CACHE["obj"]
