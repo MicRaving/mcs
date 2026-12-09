@@ -8,6 +8,7 @@ name: build
 #   CodingStudioUni-macos-<arch>.zip      portable .app bundle (arm64 and x86_64)
 #   CodingStudioUni-macos-<arch>.dmg      drag-to-install disk image
 #   CodingStudioUni-linux-x64.flatpak     single-file Flatpak bundle
+#   SHA256SUMS                            "<sha256>  <file>" for every asset above
 #
 # The research corpus is not in this repository (see .gitignore): a build is
 # software only.  A checkout with Papers/, Text/ and Extraction/ beside the
@@ -301,6 +302,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # the updater verifies every download against this list (the app refuses
+      # to install anything automatically that it cannot check)
+      - name: Checksums of the assets
+        run: |
+          cd dist
+          sha256sum -- * | grep -v ' SHA256SUMS$' > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v3
         with:

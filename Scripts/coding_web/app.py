@@ -255,6 +255,14 @@ def run_app(host, port, url, mode="native"):
         serve(host, port)
         return
     threading.Thread(target=serve, args=(host, port), daemon=True).start()
+    # updates: a check a few seconds from now, a background download, and the
+    # install when this window closes (desktop only; see updater.py)
+    try:
+        import updater
+
+        updater.start_background(mode)
+    except Exception as exc:  # noqa: BLE001 - an update problem never stops a start
+        log(f"update: not started: {exc!r}")
     if mode == "native":
         unblocked = _unblock_bundle()
         if unblocked:
@@ -274,6 +282,12 @@ def run_app(host, port, url, mode="native"):
             # ``func`` runs once the GUI loop is up: the moment the backend is known
             webview.start(func=lambda: log(f"native window open (backend {_webview_backend()})"))
             log("native window closed")
+            try:
+                import updater
+
+                updater.install_on_exit()
+            except Exception as exc:  # noqa: BLE001
+                log(f"update: install on close failed: {exc!r}")
             return
         except BaseException:  # noqa: BLE001 — SystemExit from the GUI layer included
             import traceback
