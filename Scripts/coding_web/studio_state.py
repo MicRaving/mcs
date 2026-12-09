@@ -25,6 +25,44 @@ BUNDLE = getattr(sys, "_MEIPASS", HERE)
 REPO = os.path.dirname(os.path.dirname(HERE))
 EXE_DIR = os.path.dirname(os.path.abspath(sys.executable)) if FROZEN else REPO
 
+
+
+class BundleFirstFinder:
+    """In the packaged app, a module the app bundles is always the bundled copy.
+
+    Several modules put the project's ``Scripts/`` folder at the front of
+    ``sys.path`` (to reach the pipeline).  When the installed app is older or
+    newer than the project's scripts, a module imported *after* that insert came
+    from the project while one imported before came from the bundle - e.g. the
+    project's ``stat_core`` against the bundled ``contract`` (``AttributeError:
+    module 'contract' has no attribute 'DEFAULT_PREPOST_R'``, 2026-12-09).  This
+    finder sits first on ``sys.meta_path`` and resolves every top-level module
+    from the bundle when the bundle has it, so the app's code is always one
+    version.  Modules the bundle lacks fall through to the normal search.
+    """
+
+    def __init__(self, bundle):
+        self.bundle = bundle
+
+    def find_spec(self, name, path=None, target=None):
+        if path is not None or "." in name:
+            return None
+        import importlib.machinery as _mach
+        try:
+            return _mach.PathFinder.find_spec(name, [self.bundle], target)
+        except Exception:
+            return None
+
+
+def install_bundle_first(bundle=BUNDLE):
+    """Put :class:`BundleFirstFinder` first on ``sys.meta_path`` (once)."""
+    if not any(isinstance(f, BundleFirstFinder) for f in sys.meta_path):
+        sys.meta_path.insert(0, BundleFirstFinder(bundle))
+
+
+if FROZEN:
+    install_bundle_first()
+
 CONFIG_NAME = "codingstudio.config.json"
 
 #: Project-relative prefixes whose files are fetched on demand in an online
