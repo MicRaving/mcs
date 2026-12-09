@@ -124,6 +124,16 @@ def api_update_check():
     return jsonify(updater.check(force=True))
 
 
+@bp.post("/api/update/settings")
+def api_update_settings():
+    """"Install updates automatically" (default on; off = no automatic request at all)."""
+    body = _body()
+    if not isinstance(body.get("auto"), bool):
+        return jsonify({"ok": False, "error": "auto must be true or false"}), 400
+    updater.set_auto(body["auto"])
+    return jsonify({"ok": True, **updater.state()})
+
+
 @bp.post("/api/update/download")
 def api_update_download():
     result = updater.download_async()

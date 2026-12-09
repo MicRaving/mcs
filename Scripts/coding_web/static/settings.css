@@ -149,3 +149,20 @@ body.view-settings #master-field { display: none !important; }
   .st-nav-sub { display: none; }
   .st-doc { min-height: 40vh; }
 }
+
+/* updates: the automatic-install switch and the quiet "ready" notice */
+.st-auto { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 12px; cursor: pointer; }
+.st-auto input { margin-top: 3px; }
+.st-auto small { color: var(--muted); }
+.st-failure { border-color: var(--danger); color: var(--danger); }
+.update-notice {
+  position: fixed; right: 14px; bottom: 14px; z-index: 60; max-width: 360px;
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px;
+  background: var(--panel, #fff); color: var(--text, inherit);
+  border: 1px solid var(--border, #ccd); border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: 12px;
+}
+.update-notice[hidden] { display: none !important; }
+.update-notice.err { border-color: var(--danger); }
+.update-notice button { white-space: nowrap; }
+.update-notice .un-close { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; }

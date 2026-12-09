@@ -15,6 +15,7 @@
      POST /api/update/check       -> the same state, freshly checked
      POST /api/update/download    -> { ok, started }
      POST /api/update/apply       -> { ok, restarting, message }
+      POST /api/update/settings    -> { auto: bool }  "Install updates automatically"
    ============================================================ */
 (() => {
   "use strict";
@@ -283,6 +284,20 @@
       note.hidden = !text;
     }
 
+    const auto = s.auto || {};
+    const box = $("#st-auto");
+    if (box) {
+      box.checked = auto.enabled !== false;
+      box.disabled = !s.can_self_update && !auto.flatpak;
+    }
+    const fail = $("#st-update-failure");
+    if (fail) {
+      const text = auto.failure ? auto.failure.message : "";
+      fail.textContent = text;
+      fail.hidden = !text;
+    }
+    renderNotice(s);
+
     const install = $("#st-install");
     if (install) {
       const dl = (s.download || {});
@@ -322,7 +337,9 @@
     if (dl.status === "downloading") {
       setUpdateStatus(`${fmtBytes(dl.received)} of ${fmtBytes(dl.total)}`);
     } else if (dl.status === "ready") {
-      setUpdateStatus("Downloaded — install it to restart into the new version", "ok");
+      setUpdateStatus(auto.on_close
+        ? "Downloaded — installs when you close the app, or restart now"
+        : "Downloaded — install it to restart into the new version", "ok");
     } else if (dl.status === "error") {
       setUpdateStatus("The download failed: " + (dl.error || ""), "err");
     } else if (s.checking) {
@@ -373,8 +390,13 @@
 
   /* POST that keeps the server's own error text: core.js api() throws on a
      400 and would reduce "the release has no windows-x64 build" to "HTTP 400". */
-  async function postJson(path) {
-    const r = await fetch(path, { method: "POST" });
+  async function postJson(path, payload) {
+    const opts = { method: "POST" };
+    if (payload !== undefined) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify(payload);
+    }
+    const r = await fetch(path, opts);
     let body = null;
     try { body = await r.json(); } catch { /* not JSON */ }
     if (!body) body = { ok: r.ok, error: `${path} → HTTP ${r.status}`, message: `${path} → HTTP ${r.status}` };
@@ -421,6 +443,120 @@
     }
   }
 
+  /* ------------------------------------------- automatic install, the notice */
+
+  async function setAuto(on) {
+    const box = $("#st-auto");
+    try {
+      const r = await postJson("api/update/settings", { auto: !!on });
+      if (!r.ok) throw new Error(r.error || "not saved");
+      renderUpdate(r);
+    } catch (err) {
+      if (box) box.checked = !on;
+      setUpdateStatus("The setting was not saved: " + (err.message || err), "err");
+    }
+  }
+
+  let noticeEl = null;
+  let dismissed = "";
+
+  const plain = (v) => String(v || "").replace(/^v/i, "");
+
+  function noticeFor(s) {
+    const a = s.auto || {};
+    if (a.failure && a.failure.message) {
+      return { key: "fail:" + a.failure.version, kind: "err",
+               text: `Update ${plain(a.failure.version)} was not installed - you are still on ${s.current}. ` +
+                     a.failure.message, action: "" };
+    }
+    if (a.ready && a.version) {
+      if (a.on_close) {
+        return { key: "ready:" + a.version, kind: "",
+                 text: `Update ${plain(a.version)} ready - installs when you close the app`, action: "Restart now" };
+      }
+      return { key: "ready:" + a.version, kind: "",
+               text: `Update ${plain(a.version)} downloaded` +
+                     (a.needs_admin ? " - installing it needs administrator approval" : ""),
+               action: s.can_self_update ? "Restart now" : "" };
+    }
+    if (a.flatpak && s.available) {
+      return { key: "flatpak:" + s.latest, kind: "",
+               text: `Update ${plain(s.latest)} is available - run "flatpak update" to install it`, action: "" };
+    }
+    if (a.installed) {
+      return { key: "done:" + a.installed, kind: "", text: `Updated to ${plain(a.installed)}`, action: "" };
+    }
+    return null;
+  }
+
+  function renderNotice(s) {
+    const n = noticeFor(s);
+    if (!noticeEl) {
+      noticeEl = document.createElement("div");
+      noticeEl.className = "update-notice";
+      noticeEl.setAttribute("role", "status");
+      noticeEl.hidden = true;
+      document.body.appendChild(noticeEl);
+    }
+    if (!n || n.key === dismissed) {
+      noticeEl.hidden = true;
+      return;
+    }
+    noticeEl.className = "update-notice" + (n.kind ? " " + n.kind : "");
+    noticeEl.textContent = "";
+    const span = document.createElement("span");
+    span.textContent = n.text;
+    noticeEl.appendChild(span);
+    if (n.action) {
+      const b = document.createElement("button");
+      b.className = "btn";
+      b.textContent = n.action;
+      b.addEventListener("click", restartNow);
+      noticeEl.appendChild(b);
+    }
+    const x = document.createElement("button");
+    x.className = "un-close";
+    x.title = "Dismiss";
+    x.textContent = "\u00d7";
+    x.addEventListener("click", () => { dismissed = n.key; noticeEl.hidden = true; });
+    noticeEl.appendChild(x);
+    noticeEl.hidden = false;
+  }
+
+  async function restartNow() {
+    const s = state.update;
+    const ok = await confirmDialog(
+      "Install and restart?",
+      `CodingStudio ${plain((s && s.auto && s.auto.version) || (s && s.latest))} replaces this copy and ` +
+      "starts again. Nothing in the project folder is touched.", "Install and restart");
+    if (!ok) return;
+    try {
+      const r = await postJson("api/update/apply");
+      if (!r.ok) toast(r.message || "The update could not be installed", "err");
+      else toast(r.message || "Restarting.", "ok");
+    } catch (err) {
+      toast("The update could not be installed: " + (err.message || err), "err");
+    }
+  }
+
+  /* The start-up check runs a few seconds after the app opens and the download
+     takes a while, so the notice looks a few times early and then rarely.  The
+     endpoint is local; where it is refused (a browser on a server) the loop ends. */
+  function watchNotice(delays) {
+    const wait = delays.length ? delays[0] : 15 * 60 * 1000;
+    setTimeout(async () => {
+      try {
+        const r = await fetch("api/update/state");
+        if (!r.ok) return;
+        const s = await r.json();
+        state.update = s;
+        renderNotice(s);
+        if (state.section === "updates" && window.CS.currentView() === "settings") renderUpdate(s);
+      } catch { /* offline or closing: try again later */ }
+      watchNotice(delays.slice(1));
+    }, wait);
+  }
+
   /* ------------------------------------------------------------ wiring */
 
   function wire() {
@@ -437,6 +573,7 @@
     });
     $("#st-check")?.addEventListener("click", checkUpdates);
     $("#st-install")?.addEventListener("click", installUpdate);
+    $("#st-auto")?.addEventListener("change", (e) => setAuto(e.target.checked));
 
     document.addEventListener("cs:view", (e) => {
       if (String(e && e.detail) === "settings") {
@@ -456,6 +593,7 @@
   function init() {
     wire();
     showSection("project");
+    watchNotice([7000, 12000, 30000, 60000, 120000, 300000]);
     // the view may already be the one on screen (a reload that lands here)
     if (window.CS.currentView() === "settings") loadProjectDoc();
   }

@@ -286,6 +286,7 @@ CLASSIFICATION: dict[str, str] = {
     "settings.api_settings_project_save": ALLOW,
     "settings.api_update_apply": DESKTOP_ONLY,        # replaces the executable
     "settings.api_update_check": DESKTOP_ONLY,        # queries GitHub for the exe
+    "settings.api_update_settings": DESKTOP_ONLY,
     "settings.api_update_download": DESKTOP_ONLY,
     "settings.api_update_state": DESKTOP_ONLY,
 }

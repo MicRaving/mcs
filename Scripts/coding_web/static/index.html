@@ -1090,14 +1090,22 @@
       <div class="st-panel" id="st-panel-updates" hidden>
         <header class="st-head">
           <h2>Updates</h2>
-          <p>New versions are downloaded first and installed when you restart the app. Your projects
-            are not changed by an update.</p>
+          <p>New versions are downloaded in the background and installed when you close the app.
+            Your projects are not changed by an update.</p>
         </header>
         <div class="st-versions">
           <div class="st-version"><span>This version</span><b id="st-current">-</b></div>
           <div class="st-version"><span>Latest release</span><b id="st-latest">-</b></div>
         </div>
         <p class="st-note" id="st-update-note" hidden></p>
+        <p class="st-note st-failure" id="st-update-failure" hidden></p>
+        <label class="st-auto" title="On each start the app looks for a newer release, downloads it in the background and installs it when you close the app">
+          <input type="checkbox" id="st-auto" checked>
+          <span><b>Install updates automatically</b><br>
+            <small>Looks for a new release when the app starts, downloads it in the background
+              and installs it when you close the app. The only request is to GitHub's releases
+              page; nothing about you or your projects is sent.</small></span>
+        </label>
         <div class="st-actions">
           <button class="btn" id="st-check">Check for updates</button>
           <button class="btn primary" id="st-install" hidden>Download and install</button>

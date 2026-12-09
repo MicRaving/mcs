@@ -124,3 +124,38 @@ you finish an abstract. A paper you only opened is not coded.
   whole coding.
 * It does not write your methods section. It gives you the numbers, the flow of
   papers, and the agreement statistics.
+
+## Updates
+
+The desktop app keeps itself current (*Settings > Updates*).
+
+* **On every start** the app asks GitHub's releases page whether a newer stable version
+  exists. The check runs a few seconds after the window opens, never delays the start, and
+  does nothing when you are offline. It sends only that request - no information about you or
+  your projects. Pre-releases and drafts are ignored.
+* **In the background** it downloads the build for your system and checks it against the
+  release's `SHA256SUMS` (and its size). A download that does not match is deleted, and a
+  release that publishes no checksum is never installed by itself.
+* **A quiet notice** says "Update 0.x.y ready - installs when you close the app" with
+  **Restart now** if you would rather not wait.
+* **When you close the app** the new version is installed after the app has exited: on
+  Windows the installer runs silently; on macOS the app is replaced from the downloaded zip.
+  Nothing is ever replaced while the app runs. The next start is the new version.
+* **If an install fails** the old version stays and the next start says why (the installer's
+  log is in the update folder, `%LOCALAPPDATA%\CodingStudio\updates` on Windows). The same
+  version is not tried again by itself; *Check for updates* retries it by hand.
+
+Things to know:
+
+* The switch **Install updates automatically** (default on) turns the start-up check, the
+  download and the install on close off. *Check for updates* still works by hand.
+* With two windows open, the update waits until the last one is closed.
+* A copy installed for all users (under Program Files) needs administrator approval, so it
+  does not install on close; use **Restart now** and confirm the prompt.
+* A Flatpak is never replaced by the app: it only tells you that a version is available -
+  run `flatpak update`.
+* GitHub allows 60 unauthenticated requests an hour per network. An unchanged release costs
+  none of them; if the limit is hit the app waits until it resets. A private repository shows
+  as "no release is visible".
+* Projects - including ones in Nextcloud - are not touched by an update.
+* Servers and the browser mode never update themselves.
