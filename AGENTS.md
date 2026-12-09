@@ -657,9 +657,18 @@ python Scripts/screening_recall_audit.py --evaluate       # miss rate from the f
 ```
 
 `apply_lane_proposals.py` is the one way the correction lane's proposals reach the canonical
-route: kind `rule` and the policies P-control, P-timing, P-data, P-standardiser and P-double
-(translated to `aggregate_role` / `part_of`); P-scope, every judgement, full-text exclusions and
-`veracity_basis` (own flag) are held and listed.  It is a dry run unless `--apply`, applies a
+route: kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
+P-onesided (`veracity_basis`; `--exclude-veracity-basis` leaves it out) and P-double (translated
+to `aggregate_role` / `part_of`).  Two owner corrections to P-scope live in the tool's
+`SCOPE_OVERRIDES` table, not in the proposal files (Jones et al. (2026) "COVID-19 vaccine
+knowledge" rows are `outcome_scope core` with `eligible_primary` 1; Kobayashi et al. (2026) "HPV
+vaccine literacy" is transfer).  The only full-text exclusions it writes are the five of its
+`OWNER_EXCLUSIONS` list (Comer 2008, Tjaden & Gninafon 2022, Schreurs & Vandenbosch 2026,
+SEMENOG 2020: `domain_mismatch`; Okop 2025: `C1`), as a one-item list on EVERY record of the
+file; `study_exclusions.fulltext_excluded_keys` and `prisma_report.coded_papers` read that field,
+so these studies leave every pool and the PRISMA box "coded but excluded at full text" counts
+them.  Every judgement and every other `Fulltext_Exclusion_Criterion` proposal is held and
+listed.  It is a dry run unless `--apply`, applies a
 change only where the file still holds the proposal's old value, archives every file to
 `archive/_lane_apply_<date>/` first, notes each changed record in `Rationale_Notes`, never
 touches `Codings/` or a key a running master batch holds, and is idempotent.  A P-double row
