@@ -2349,6 +2349,10 @@ def _normalize_specs(df, layer_hint):
         df["one_sided"] = False
     df["one_sided"] = df["one_sided"].map(
         lambda v: str(v).strip().lower() in ("true", "1", "1.0")).astype(bool)
+    if "randomisation" not in df.columns:
+        df["randomisation"] = ""
+    df["randomisation"] = (df["randomisation"].astype(object)
+                           .where(df["randomisation"].notna(), "").astype(str))
     if "effect_type_reported" not in df.columns:
         df["effect_type_reported"] = ""
     if "cluster_id" not in df.columns:
@@ -2460,7 +2464,7 @@ def _specs_stale(path, layer="meta"):
     table.
     """
     try:
-        if layer == "meta" and not _specs_has_cols(path, ("r_used", "one_sided")):
+        if layer == "meta" and not _specs_has_cols(path, ("r_used", "one_sided", "randomisation")):
             return True
         return os.path.getmtime(path) < _newest_spec_input_mtime(layer)
     except OSError:
@@ -2487,7 +2491,7 @@ def ensure_specs(force=False):
     # Rebuild such a file in place so the spec-based pool and metaanalysis.xlsx
     # agree (the builder is now the workbook's own derivation).
     meta_schema_old = (os.path.exists(META_SPECS)
-                       and not _specs_has_cols(META_SPECS, ("r_used", "one_sided")))
+                       and not _specs_has_cols(META_SPECS, ("r_used", "one_sided", "randomisation")))
     if force or not _specs_usable(META_SPECS) or meta_stale or fw_meta_mismatch or meta_schema_old:
         why = ("forced" if force else "pre-unification schema" if meta_schema_old
                else "stale" if meta_stale

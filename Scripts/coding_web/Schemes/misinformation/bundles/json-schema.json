@@ -542,6 +542,23 @@
    "description": "Within/Between — How were participants allocated?\n1 - Between-subjects: each person sees one condition\n2 - Within-subjects: every person sees all conditions\n3 - Mixed: both between and within factors — 1 = between-subjects, 2 = within-subjects, 3 = mixed. Mark the sentence that states how participants were allocated.",
    "x-role": "design"
   },
+  "randomisation": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "enum": [
+    "individual",
+    "cluster",
+    "quasi_experimental",
+    "self_selected",
+    "not_reported",
+    null
+   ],
+   "title": "Randomisation",
+   "description": "Randomisation — How participants were assigned to the arms.\nindividual - participants were randomly assigned\ncluster - clusters (classes, schools, sites, regions) were randomly assigned\nquasi_experimental - assignment was not random (existing groups, matched or natural comparison groups, a policy)\nself_selected - participants chose or opted into an arm\nnot_reported - the paper does not say\nEmpty = not coded. quasi_experimental and self_selected are the non-randomised designs: kept in every pool, a moderator, and left out of one sensitivity analysis. — How participants were assigned to the arms: individual (participants randomly assigned), cluster (classes, schools, sites or regions randomly assigned), quasi_experimental (assignment was not random: existing groups, matched or natural comparison groups, a policy), self_selected (participants chose or opted into the arm), not_reported (the paper does not say). Mark the sentence that states it. Leave the field empty when you have not read it - never infer a value from the design alone.",
+   "x-role": "randomisation"
+  },
   "unit_of_analysis": {
    "type": [
     "integer",

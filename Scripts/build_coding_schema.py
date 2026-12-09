@@ -170,6 +170,41 @@ def ensure_veracity_basis(payload):
                                options=[dict(o) for o in VERACITY_BASIS_FIELD["options"]]))
 
 
+# 2026-12-09 (owner): non-randomised designs are kept; how participants were assigned is a
+# study-level moderator and the basis of a sensitivity analysis without them.  No existing
+# field carries it (``within_between`` is about exposure to the conditions, ``Assignment_Level``
+# belongs to the platform-exposure module), so this is a new record-level field.
+RANDOMISATION_FIELD = {
+    "name": "randomisation", "label": "Randomisation", "group": "Open Science & Design",
+    "type": "string|null", "base_type": "string", "editor": "select",
+    "required": False, "derived": False, "module": None,
+    "description": (
+        "How participants were assigned to the arms.\n"
+        "individual - participants were randomly assigned\n"
+        "cluster - clusters (classes, schools, sites, regions) were randomly assigned\n"
+        "quasi_experimental - assignment was not random (existing groups, matched or natural "
+        "comparison groups, a policy)\n"
+        "self_selected - participants chose or opted into an arm\n"
+        "not_reported - the paper does not say\n"
+        "Empty = not coded. quasi_experimental and self_selected are the non-randomised "
+        "designs: kept in every pool, a moderator, and left out of one sensitivity analysis."),
+    "options": [{"value": "individual", "label": "Individual randomisation"},
+                {"value": "cluster", "label": "Cluster randomisation"},
+                {"value": "quasi_experimental", "label": "Quasi-experimental"},
+                {"value": "self_selected", "label": "Self-selected"},
+                {"value": "not_reported", "label": "Not reported"}],
+}
+
+
+def ensure_randomisation(payload):
+    """Add the record-level ``randomisation`` field after ``within_between``."""
+    fields = payload.get("common_fields") or []
+    if any(f.get("name") == RANDOMISATION_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "within_between"), len(fields) - 1)
+    fields.insert(at + 1, dict(RANDOMISATION_FIELD, options=[dict(o) for o in RANDOMISATION_FIELD["options"]]))
+
+
 # ---------------------------------------------------------------------------
 # Campaign-level schema corrections (2026-09-19, analysis-tab fix).
 #
@@ -786,6 +821,7 @@ def apply_campaign_overrides(payload):
     ensure_standardiser_fields(payload)
     ensure_veracity_basis(payload)
     ensure_aggregate_fields(payload)
+    ensure_randomisation(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

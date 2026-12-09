@@ -292,3 +292,37 @@ def test_the_loader_routes_it_and_logs_it(tmp_path, monkeypatch):
           for r in coded.itertuples()}
     assert by == {1: (True, False), 2: (False, True)}
     assert [r["contrast"] for r in AM.LATER_IMMEDIATE] == [2]
+
+
+# ---------------------------------------------------------------- lane report Q-I1 (Linegar et al. 2025)
+LINEGAR = {
+    "L (2025)": [{"dv_name": "Confidence in assigned election rumor is true", "dv_polarity": 0, "yi": -0.23,
+                  "vi": 0.02, "score_types": ["continuous_accuracy"], "veracity_basis": "false_only",
+                  "outcome_scope": "core", "dv_domain": "credibility"},
+                 {"dv_name": "Confidence that national ballots will be accurately counted", "dv_polarity": 1,
+                  "yi": 0.11, "vi": 0.02, "score_types": ["continuous_accuracy"],
+                  "veracity_basis": "not_veracity", "outcome_scope": "unrelated", "dv_domain": "trust"}],
+}
+
+
+def test_a_not_veracity_row_of_another_outcome_never_demotes_the_rumour_stand_in(tmp_path, monkeypatch):
+    """The reported defect does not exist: the unrelated row never reaches the core pool, and even when
+    it does (same comparison, same domain) an other-family row does not block a one-sided stand-in."""
+    checked = 0
+    for ballot_core in (False, True):
+        studies = {k: [dict(r) for r in v] for k, v in LINEGAR.items()}
+        if ballot_core:
+            studies["L (2025)"][1].update(outcome_scope="core", dv_domain="credibility")
+        coded = project(tmp_path, monkeypatch, studies)
+        for spec in ("post_all", "post_cred"):
+            d = AM.build_spec(coded, spec)
+            d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
+            prim, sec, _log, stats = AM.primary_composite_frames(d)[:4]
+            if not len(prim):
+                continue                        # post_cred holds only credibility rows of a credibility domain
+            rumour = prim[prim["dv_name"].str.contains("rumor")]
+            assert len(rumour) == 1 and bool(rumour["one_sided"].iloc[0]), (ballot_core, spec)
+            assert stats["stand_in_rows"] == 1
+            assert ("ballots" in " ".join(prim["dv_name"])) == ballot_core
+
+

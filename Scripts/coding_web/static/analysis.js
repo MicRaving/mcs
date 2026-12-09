@@ -1773,7 +1773,7 @@
 
   // ---------------------------------------------------------------- APA7 report
   const APA_DESC = [["sample", "Sample sizes"], ["age", "Age group"], ["setting", "Setting"],
-                    ["design", "Design"], ["control", "Control type"], ["intervention", "Intervention type"],
+                    ["design", "Design"], ["randomisation", "Randomisation"], ["control", "Control type"], ["intervention", "Intervention type"],
                     ["domains", "Outcome domains"], ["year", "Publication year"],
                     ["wereid", "Western sample"]];
   const APA_AN = [["pooled_freq", "Pooled estimates (multilevel, RVE, DL)"],
@@ -1783,6 +1783,7 @@
                   ["intervention", "By intervention type"], ["data_available", "By data availability"],
                   ["metric", "By metric family"], ["r_sensitivity", "r sensitivity"],
                   ["one_sided", "Sensitivity without one-sided stand-ins"],
+                  ["non_randomised", "Sensitivity without non-randomised designs"],
                   ["exclusions", "Exclusions sensitivity"],
                   ["leave_one_out", "Leave-one-out influence"],
                   ["bias", "Publication bias"],
