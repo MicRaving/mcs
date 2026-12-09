@@ -115,13 +115,8 @@ NUM_RE = re.compile(r"(\d+)\s*=\s*")
 import scheme_legacy as _SL
 
 SCORE_TYPES_DESCRIPTION = (
-    "How the score is computed (choose all).\n"
-    "separate_true - Separate true: true items scored alone\n"
-    "separate_false - Separate false: false items scored alone\n"
-    "separate_manipulative - Separate manipulative: manipulative items scored alone\n"
-    "separate_nonmanipulative - Separate non-manipulative: clean items scored alone\n"
-    "discernment_difference - Discernment difference: true minus false\n"
-    "composite - Composite: items pooled into one score\n"
+    "How the score is computed (choose all). Which items it is based on (true, "
+    "false, both) is the separate field 'Based on veracity'.\n"
     "signal_detection_auc - SDT AUC: area under the ROC curve\n"
     "signal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\n"
     "signal_detection_c - SDT c: response bias\n"
@@ -137,6 +132,43 @@ SCORE_TYPES_DESCRIPTION = (
     "change_score - Change score: post minus pre\n"
     "other - Other: describe it in Discernment Defined As"
 )
+
+# 2026-12-09 (owner): which veracity a score is based on is ONE question with
+# three answers, not six score-type tokens.  The computation type (SDT, proportion,
+# count, change score ...) stays in ``score_types``.  The old veracity tokens are no
+# longer offered; stored values stay readable (``legacy_options``) and a row without
+# ``veracity_basis`` is read through them as before.
+VERACITY_SCORE_TYPES = ("separate_true", "separate_false", "separate_manipulative",
+                        "separate_nonmanipulative", "discernment_difference", "composite")
+VERACITY_BASIS_FIELD = {
+    "name": "veracity_basis", "label": "Based on veracity", "group": "Other",
+    "type": "string|null", "base_type": "string",
+    "description": (
+        "Which stimuli the score is based on.\n"
+        "combined - true and false items together: a discernment difference, d' or AUC, "
+        "an overall accuracy over both veracities\n"
+        "true_only - true items only\n"
+        "false_only - false items only (the misinformation items)\n"
+        "not_veracity - not based on veracity: a scale, an attitude, a behaviour\n"
+        "The computation (SDT, proportion, count, change score ...) stays in Score types. "
+        "Empty = not judged yet: the row is read from its old score types."),
+    "required": False, "derived": False, "module": None, "editor": "select",
+    "options": [{"value": "combined", "label": "True and false combined"},
+                {"value": "true_only", "label": "True only"},
+                {"value": "false_only", "label": "False only"},
+                {"value": "not_veracity", "label": "Not based on veracity"}],
+}
+
+
+def ensure_veracity_basis(payload):
+    """Add the ``veracity_basis`` DV field after ``score_types``."""
+    fields = payload.get("dv_fields") or []
+    if any(f.get("name") == VERACITY_BASIS_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "score_types"), len(fields) - 1)
+    fields.insert(at + 1, dict(VERACITY_BASIS_FIELD,
+                               options=[dict(o) for o in VERACITY_BASIS_FIELD["options"]]))
+
 
 # ---------------------------------------------------------------------------
 # Campaign-level schema corrections (2026-09-19, analysis-tab fix).
@@ -626,6 +658,8 @@ def apply_campaign_overrides(payload):
     for _v in SCORE_TYPE_ADDITIONS:
         if _v not in stypes:
             stypes.append(_v)
+    # the veracity tokens are not offered any more (see ``veracity_basis``)
+    stypes = [_v for _v in stypes if _v not in VERACITY_SCORE_TYPES]
     voc["score_types"] = stypes
 
     # --- propagate to the field option lists / prose --------------------
@@ -710,6 +744,7 @@ def apply_campaign_overrides(payload):
     ensure_fisher_z(payload)
     ensure_outcome_scope(payload)
     ensure_standardiser_fields(payload)
+    ensure_veracity_basis(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

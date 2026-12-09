@@ -126,7 +126,7 @@ STUDY_ROLES = (
 #: Roles a per-contrast (metric) field may carry.
 METRIC_ROLES = (
     "dv_name", "dv_domain", "score_types", "discernment", "polarity",
-    "veracity", "scale_type", "scale_points", "scale_min", "scale_max",
+    "veracity", "veracity_basis", "scale_type", "scale_points", "scale_min", "scale_max",
     "contrast_type", "contrast_role", "eligible_primary", "outcome_scope",
     "comparison_label", "group1_label", "group2_label",
     "timepoint_1", "timepoint_2", "posttest_type", "delay_weeks",
@@ -233,6 +233,7 @@ LEGACY_ROLE_ALIASES = {
     "dv_name": "dv_name",
     "dv_domain": "dv_domain",
     "score_types": "score_types",
+    "veracity_basis": "veracity_basis",
     "discernment_defined_as": "discernment",
     "dv_polarity": "polarity",
     "scale_type": "scale_type",

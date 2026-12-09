@@ -45,8 +45,8 @@ ROW_LAYER_LABELS = {
 _NAMES_BY_LAYER = {
     # what was measured
     "outcome": (
-        "dv_name", "dv_domain", "score_types", "discernment_defined_as",
-        "dv_polarity", "outcome_scope", "scale_type", "scale_points", "scale_min",
+        "dv_name", "dv_domain", "score_types", "veracity_basis",
+        "discernment_defined_as", "dv_polarity", "outcome_scope", "scale_type", "scale_points", "scale_min",
         "scale_max",
     ),
     # which arms and timepoints the row compares
@@ -102,6 +102,7 @@ FIELD_LABELS = {
     "dv_name": "Outcome name",
     "dv_domain": "Domains",
     "score_types": "Score types",
+    "veracity_basis": "Based on veracity",
     "discernment_defined_as": "How discernment is defined",
     "dv_polarity": "Better if",
     "scale_type": "Scale type",

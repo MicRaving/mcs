@@ -1619,18 +1619,12 @@
    "group": "Other",
    "type": "list",
    "base_type": "list",
-   "description": "How the score is computed (choose all).\nseparate_true - Separate true: true items scored alone\nseparate_false - Separate false: false items scored alone\nseparate_manipulative - Separate manipulative: manipulative items scored alone\nseparate_nonmanipulative - Separate non-manipulative: clean items scored alone\ndiscernment_difference - Discernment difference: true minus false\ncomposite - Composite: items pooled into one score\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As",
+   "description": "How the score is computed (choose all). Which items it is based on (true, false, both) is the separate field 'Based on veracity'.\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As",
    "required": false,
    "derived": false,
    "module": null,
    "editor": "multiselect",
    "vocab": [
-    "separate_true",
-    "separate_false",
-    "separate_manipulative",
-    "separate_nonmanipulative",
-    "discernment_difference",
-    "composite",
     "signal_detection_auc",
     "signal_detection_d_prime",
     "signal_detection_c",
@@ -1645,6 +1639,38 @@
     "behavioral_intention",
     "change_score",
     "signal_detection_other"
+   ],
+   "layer": "outcome",
+   "advanced": false
+  },
+  {
+   "name": "veracity_basis",
+   "label": "Based on veracity",
+   "group": "Other",
+   "type": "string|null",
+   "base_type": "string",
+   "description": "Which stimuli the score is based on.\ncombined - true and false items together: a discernment difference, d' or AUC, an overall accuracy over both veracities\ntrue_only - true items only\nfalse_only - false items only (the misinformation items)\nnot_veracity - not based on veracity: a scale, an attitude, a behaviour\nThe computation (SDT, proportion, count, change score ...) stays in Score types. Empty = not judged yet: the row is read from its old score types.",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "editor": "select",
+   "options": [
+    {
+     "value": "combined",
+     "label": "True and false combined"
+    },
+    {
+     "value": "true_only",
+     "label": "True only"
+    },
+    {
+     "value": "false_only",
+     "label": "False only"
+    },
+    {
+     "value": "not_veracity",
+     "label": "Not based on veracity"
+    }
    ],
    "layer": "outcome",
    "advanced": false
@@ -6113,12 +6139,6 @@
    "other"
   ],
   "score_types": [
-   "separate_true",
-   "separate_false",
-   "separate_manipulative",
-   "separate_nonmanipulative",
-   "discernment_difference",
-   "composite",
    "signal_detection_auc",
    "signal_detection_d_prime",
    "signal_detection_c",
