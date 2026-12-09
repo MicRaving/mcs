@@ -36,13 +36,23 @@ items)" is transfer, as proposed.
 
 Structure changes (HELD by default, own section of the report)
 -------------------------------------------------------------
-* ``<move row to experiment>`` (Tommasi et al. (2023): rows into new experiment records) -
-  ``--move-rows``: each target ``Study_ID`` gets a NEW record at the end of the file, every
-  record-level field copied from the source record except the ``Study_ID`` the proposal sets, and
-  the moved rows (after their other approved changes) leave the source record, which stays in the
-  file even when empty.  The copies carry the source's ``N_Analyzed`` / ``n_arms`` and so on - the
-  proposal says they still have to be coded per sample.  A target id that already exists is
-  ``already`` (idempotent); one used by ANOTHER key is ``stale``.
+* ``<move row to experiment>`` (Tommasi et al. (2023): rows into new experiment records;
+  Dutta-Powell et al. (2024): rows into an existing one) - ``--move-rows``: a target ``Study_ID``
+  that is not in the file gets a NEW record at the end, every record-level field copied from the
+  source record except the ``Study_ID`` the proposal sets; one that is in the file receives the
+  rows (its ``Interventions`` list gains the source's entries it lacks, by ``Intervention_ID`` -
+  all of them when the move empties the source, else those the moved rows refer to).  The moved
+  rows (after their other approved changes) leave the source record; a source record the move
+  EMPTIES is dropped (never one that still holds rows; the original file is archived first and
+  the report lists the drop).  New records carry the source's ``N_Analyzed`` / ``n_arms`` and so
+  on - the proposal says they still have to be coded per sample.  A target id used by ANOTHER key
+  is ``stale``.  After a move the proposal's row indices are void: a rerun finds the mark
+  ``[row indices of this proposal are no longer valid]`` in ``Rationale_Notes`` and counts the
+  whole file as ``already``.
+* ``<field>@<Study_ID>`` - a record-level change for the record with that id (the lane's builder
+  writes them for the new records); applied after the moves; held when the record is not in the
+  file (the move that creates it needs ``--move-rows``); on a record created in this run the
+  copied value is replaced.
 * ``Study_ID`` changes (Fendt et al. (2026 b): the two ids swapped) - ``--swap-study-ids``: all of
   a key's id changes are applied ATOMICALLY (every old value must match, the ids must stay unique
   within the key and unused by another key, else nothing changes).  ``Study_ID`` is the IRR join
@@ -314,6 +324,8 @@ class Study:
         self.log = []
         self.touched = defaultdict(Counter)            # record -> {label: n}
         self.structure = []
+        self.created, self.emptied, self.moved_into, self.dropped = set(), {}, {}, []
+        self._veracity, self._skip = True, ()
         self.parts = set()
 
     def note(self, change, outcome, reason="", current=None, new=None):
@@ -387,6 +399,7 @@ class Study:
 
     # -- structure changes (held unless asked for) ----------------------------
     def structure_moves(self, changes, removals, enabled, ctx):
+        """Rows to another experiment record: a NEW record, or an EXISTING one (merge)."""
         groups = {}
         for c in changes:
             groups.setdefault(str(c.get("new")), []).append(c)
@@ -397,46 +410,133 @@ class Study:
                 left[i] = len(self.recs[i].get("DV_Metrics") or []) - len({r for (rec, r) in moved_rows if rec == i})
         for target, items in groups.items():
             sources = sorted({c.get("record") for c in items}, key=str)
+            t_idx = next((k for k, r in enumerate(self.recs) if isinstance(r, dict)
+                          and r.get("Study_ID") == target), None)
             info = {"type": "move", "key": self.key, "target": target, "rows": len(items),
                     "source": sources, "enabled": enabled, "status": "held",
+                    "into": "existing record" if t_idx is not None else "new record",
                     "source_rows_left": {i: left.get(i) for i in sources}}
             self.structure.append(info)
+            for i in sources:                                       # emptied: dropped with the flag
+                if isinstance(i, int) and left.get(i) == 0 and t_idx != i:
+                    self.emptied.setdefault(i, {"into": target, "info": info})
             if not enabled:
                 for c in items:
                     self.note(c, "held", "held: row move to another experiment record (--move-rows)")
                 continue
-            if any(isinstance(r, dict) and r.get("Study_ID") == target for r in self.recs):
-                info["status"] = "already"
-                for c in items:
-                    self.note(c, "already", f"a record {target} exists")
-                continue
             bad = [c for c in items if c.get("row") is None or self.target(c)[0] is None
                    or moved_rows[(c.get("record"), c.get("row"))] > 1]
-            if len(sources) != 1 or bad:
+            if len(sources) != 1 or bad or t_idx == sources[0]:
                 info["status"] = "stale"
                 for c in items:
                     self.note(c, "stale", "source record / row missing, or a row is moved twice, or the "
-                                          "rows come from several records")
+                                          "rows come from several records, or the target is the source")
+                self.emptied.pop(sources[0], None) if sources else None
                 continue
-            if ctx is not None and target in ctx.ids_elsewhere(self.key):
+            if t_idx is None and ctx is not None and target in ctx.ids_elsewhere(self.key):
                 info["status"] = "stale"
                 for c in items:
                     self.note(c, "stale", f"{target} is the Study_ID of another key")
+                self.emptied.pop(sources[0], None)
                 continue
             i = sources[0]
             src = self.recs[i]
             rows = sorted({c["row"] for c in items})
-            new = {k: copy.deepcopy(v) for k, v in src.items() if k != "DV_Metrics"}
-            new["Study_ID"] = target
-            new["DV_Metrics"] = [copy.deepcopy(src["DV_Metrics"][j]) for j in rows]
-            self.recs.append(new)
-            idx = len(self.recs) - 1
+            moved = [copy.deepcopy(src["DV_Metrics"][j]) for j in rows]
+            if t_idx is None:                                       # a new record at the end
+                new = {k: copy.deepcopy(v) for k, v in src.items() if k != "DV_Metrics"}
+                new["Study_ID"] = target
+                new["DV_Metrics"] = moved
+                self.recs.append(new)
+                t_idx = len(self.recs) - 1
+                self.created.add(t_idx)
+                merged = 0
+            else:                                                   # an existing record: merge
+                dest = self.recs[t_idx]
+                dest.setdefault("DV_Metrics", []).extend(moved)
+                merged = self.merge_interventions(src, dest, moved, everything=(left.get(i) == 0))
             removals.extend((i, j) for j in rows)
-            self.touched[idx][f"structure: {len(rows)} rows moved in from {src.get('Study_ID')}"] += 1
+            tail = f"; {merged} intervention entr{'y' if merged == 1 else 'ies'} merged" if merged else ""
+            self.touched[t_idx][f"structure: {len(rows)} rows moved in from {src.get('Study_ID')}{tail}"] += 1
             self.touched[i][f"structure: {len(rows)} rows moved to {target}"] += 1
             info["status"] = "applied"
+            info["merged_interventions"] = merged
+            self.moved_into[i] = t_idx
             for c in items:
-                self.note(c, "applied", f"moved to the new record {target}", None, target)
+                self.note(c, "applied", f"moved to the {'existing' if t_idx not in self.created else 'new'} "
+                                        f"record {target}", None, target)
+
+    @staticmethod
+    def merge_interventions(src, dest, moved_rows, everything):
+        """Intervention entries of ``src`` that ``dest`` lacks (by ``Intervention_ID``): all of them
+        when the move empties ``src``, else only those a moved row refers to."""
+        entries = src.get("Interventions")
+        if not isinstance(entries, list):
+            return 0
+        have = {str(e.get("Intervention_ID")) for e in (dest.get("Interventions") or []) if isinstance(e, dict)}
+        used = {str(d.get("Intervention_ID")) for d in moved_rows if isinstance(d, dict) and d.get("Intervention_ID")}
+        add = [e for e in entries if isinstance(e, dict) and str(e.get("Intervention_ID")) not in have
+               and (everything or str(e.get("Intervention_ID")) in used)]
+        if add:
+            dest.setdefault("Interventions", [])
+            if not isinstance(dest["Interventions"], list):
+                return 0
+            dest["Interventions"].extend(copy.deepcopy(e) for e in add)
+        return len(add)
+
+    def drop_emptied(self, enabled):
+        """Drop the records a move emptied - only with ``--move-rows``, only when really empty."""
+        for i in sorted(self.emptied, reverse=True):
+            spec = self.emptied[i]
+            sid = self.recs[i].get("Study_ID") if i < len(self.recs) else None
+            info = {"type": "drop", "key": self.key, "record": i, "Study_ID": sid,
+                    "into": spec["into"], "enabled": enabled, "status": "held"}
+            self.structure.append(info)
+            if not enabled or spec["info"].get("status") != "applied":
+                continue
+            if self.recs[i].get("DV_Metrics"):                      # never a record that still has rows
+                info["status"] = "kept (still holds rows)"
+                continue
+            del self.recs[i]
+            self.touched = defaultdict(Counter, {(k - 1 if k > i else k): v
+                                                 for k, v in self.touched.items() if k != i})
+            self.created = {(k - 1 if k > i else k) for k in self.created if k != i}
+            info["status"] = "dropped"
+            self.dropped.append(sid)
+            self.log.append({"key": self.key, "record": i, "row": None, "field": "<drop record>",
+                             "kind": "policy", "policy": "P-double", "outcome": "applied",
+                             "reason": f"record {sid} emptied by the move into {spec['into']}",
+                             "old": _short(sid), "new": "", "current": "", "why": ""})
+
+    def record_level_at(self, changes, enabled_moves):
+        """Changes ``<field>@<Study_ID>``: a record-level change for the record of that id."""
+        for c in changes:
+            field, _, sid = str(c["field"]).partition("@")
+            base = dict(c, field=field)
+            ok, why = classify(base, self._veracity, self._skip)
+            if not ok:
+                self.note(c, "held", why)
+                continue
+            if c.get("row") is not None:
+                self.note(c, "held", "held: a row-level change addressed by Study_ID is not supported")
+                continue
+            idx = next((k for k, r in enumerate(self.recs) if isinstance(r, dict) and r.get("Study_ID") == sid), None)
+            if idx is None:
+                self.note(c, "held", f"held: no record {sid} in the file"
+                                     + ("" if enabled_moves else " (the row move that creates it needs --move-rows)"))
+                continue
+            rec = self.recs[idx]
+            current, new = rec.get(field), c.get("new")
+            if same(current, new):
+                self.note(c, "already", "", current)
+            elif idx in self.created or same(current, c.get("old")):
+                rec[field] = new
+                self.touched[idx][c.get("policy") or "rule"] += 1
+                self.note(c, "applied", f"record {sid}" + (" (new record: the copied value is replaced)"
+                                                           if idx in self.created and not same(current, c.get("old")) else ""),
+                          current)
+            else:
+                self.note(c, "stale", f"record {sid} no longer holds the proposal's old value", current)
 
     def structure_swaps(self, changes, enabled, ctx):
         if not changes:
@@ -623,16 +723,37 @@ def scope_extras(key, recs, scoped):
     return out
 
 
+MOVED_MARK = "[row indices of this proposal are no longer valid]"
+
+
+def structure_done(recs, rnd, name):
+    """True when an earlier ``--move-rows`` run of THIS proposal file left its mark: the record
+    indices of its changes no longer mean what they did, so the whole file counts as applied."""
+    tag = f"(round {rnd}, {name})"
+    return bool(name) and any(isinstance(r, dict) and tag in str(r.get("Rationale_Notes") or "")
+                              and MOVED_MARK in str(r.get("Rationale_Notes") or "") for r in recs)
+
+
 def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="part",
-                skip_policies=(), owner_exclusions=True, structure=None):
+                skip_policies=(), owner_exclusions=True, structure=None, name=""):
     """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log.
 
     ``structure``: ``{"moves": bool, "swaps": bool, "ctx": Context}`` - row moves and Study_ID
     changes are held unless their flag is set."""
     structure = structure or {}
     study = Study(key, recs)
-    plain, doubles, news, removes, moves, swaps = [], [], [], [], [], []
+    study._veracity, study._skip = include_veracity_basis, skip_policies
+    if structure_done(recs, proposal.get("round"), name):
+        for change in proposal.get("changes") or []:
+            study.note(change, "already", "an earlier --move-rows run of this proposal moved rows: "
+                                          "its row indices no longer apply")
+        study.round = proposal.get("round")
+        return study
+    plain, doubles, news, removes, moves, swaps, ats = [], [], [], [], [], [], []
     for change in proposal.get("changes") or []:
+        if "@" in str(change.get("field")):
+            ats.append(change)
+            continue
         if change.get("field") == STRUCT_MOVE:
             moves.append(change)
             continue
@@ -683,7 +804,9 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
         if moves else None
     for i, j in sorted(set(removals), reverse=True):
         del study.recs[i]["DV_Metrics"][j]
+    study.record_level_at(ats, bool(structure.get("moves")))
     study.structure_swaps(swaps, bool(structure.get("swaps")), structure.get("ctx"))
+    study.drop_emptied(bool(structure.get("moves")))
     if owner_exclusions and key in OWNER_EXCLUSIONS and "owner-exclusion" not in skip_policies:
         study.owner_exclusion(OWNER_EXCLUSIONS[key])
     return study
@@ -693,10 +816,12 @@ def provenance(study, proposal_name):
     """One ``Rationale_Notes`` line per changed record."""
     stamp = date.today().isoformat()
     for i, counts in study.touched.items():
-        if not counts:
+        if not counts or i >= len(study.recs):
             continue
         what = "; ".join(f"{label} {n}" for label, n in sorted(counts.items()))
         line = (f"{NOTE_TAG} {stamp} (round {study.round}, {proposal_name}): {what}.")
+        if any(label.startswith("structure:") for label in counts):
+            line += " " + MOVED_MARK
         old = study.recs[i].get("Rationale_Notes")
         study.recs[i]["Rationale_Notes"] = (str(old).rstrip() + "\n" + line) if old else line
 
@@ -783,7 +908,7 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
         fmt = detect_format(text, data)
         recs = data if isinstance(data, list) else [data]
         study = apply_study(key, recs, proposal, include_veracity_basis, without_total, skip_policies,
-                            owner_exclusions, structure)
+                            owner_exclusions, structure, os.path.basename(path))
         study.round = proposal.get("round")
         counts = Counter(r["outcome"] for r in study.log)
         status = "unchanged"
@@ -884,8 +1009,14 @@ def structure_report(struct):
         state = f"[{s['status']}]"
         if s["type"] == "move":
             left = ", ".join(f"record {i}: {n} row(s) left" for i, n in s["source_rows_left"].items())
-            print(f"   move {s['key']}: {s['rows']} row(s) of record {s['source']} -> new record "
-                  f"{s['target']} {state}; source {left}")
+            merged = f"; {s['merged_interventions']} intervention entr(y/ies) merged" \
+                if s.get("merged_interventions") else ""
+            print(f"   move {s['key']}: {s['rows']} row(s) of record {s['source']} -> {s['into']} "
+                  f"{s['target']} {state}; source {left}{merged}")
+        elif s["type"] == "drop":
+            print(f"   drop {s['key']}: record {s['record']} ({s['Study_ID']}), emptied by its move into "
+                  f"{s['into']}: {s['status']}" + ("  (archived original: archive/_lane_apply_<date>/Extraction)"
+                                                    if s["status"] == "dropped" else ""))
         else:
             print(f"   swap {s['key']}: {s['mapping']} {state}")
             for name, ids in s["routes"].items():

@@ -396,8 +396,9 @@ def test_row_moves_are_held_and_listed_by_default(tmp_path):
     result = AP.run(str(props), str(root), apply=True, snapshot=None)
     assert (root / "Extraction" / "X (2020).json").read_bytes() == before
     assert {r["outcome"] for r in result["log"]} == {"held"}
-    assert [(s["type"], s["target"], s["rows"], s["status"]) for s in result["structure"]] == \
-        [("move", "X2020_Exp1_GR", 2, "held"), ("move", "X2020_Exp1_NL", 2, "held")]
+    assert [(s["type"], s.get("target"), s.get("rows"), s["status"]) for s in result["structure"]] == \
+        [("move", "X2020_Exp1_GR", 2, "held"), ("move", "X2020_Exp1_NL", 2, "held"),
+         ("drop", None, None, "held")]                      # the record that would be emptied
     assert result["structure"][0]["source_rows_left"] == {0: 0}
 
 
@@ -405,22 +406,25 @@ def test_row_moves_make_new_records_with_the_source_fields(tmp_path):
     root, props = two_country_project(tmp_path)
     AP.run(str(props), str(root), apply=True, move_rows=True)
     recs = xread(root)
-    assert [r["Study_ID"] for r in recs] == ["X2020_Exp1", "X2020_Exp1_GR", "X2020_Exp1_NL"]
-    assert [len(r["DV_Metrics"]) for r in recs] == [0, 2, 2]
-    assert recs[1]["N_Analyzed"] == 461 and recs[1]["Title"] == "S" and recs[2]["control_group_type"] == 1
-    assert [d["dv_name"] for d in recs[2]["DV_Metrics"]] == ["B", "B"]
-    assert "Lane corrections" in recs[1]["Rationale_Notes"]
+    assert [r["Study_ID"] for r in recs] == ["X2020_Exp1_GR", "X2020_Exp1_NL"]    # the emptied source is dropped
+    assert [len(r["DV_Metrics"]) for r in recs] == [2, 2]
+    assert recs[0]["N_Analyzed"] == 461 and recs[0]["Title"] == "S" and recs[1]["control_group_type"] == 1
+    assert [d["dv_name"] for d in recs[1]["DV_Metrics"]] == ["B", "B"]
+    assert "Lane corrections" in recs[0]["Rationale_Notes"]
+    assert any(s["type"] == "drop" and s["status"] == "dropped" for s in AP.run(
+        str(props), str(root), apply=False, move_rows=True)["structure"]) is False   # nothing left to drop
 
 
 def test_row_moves_use_the_rows_after_their_other_changes_and_are_idempotent(tmp_path):
     fix = [change(0, "yi", 0.3, 0.9, "rule")]
     root, props = two_country_project(tmp_path, fix)
     AP.run(str(props), str(root), apply=True, move_rows=True)
-    assert xread(root)[1]["DV_Metrics"][0]["yi"] == 0.9
+    assert xread(root)[0]["DV_Metrics"][0]["yi"] == 0.9
     once = (root / "Extraction" / "X (2020).json").read_bytes()
     second = AP.run(str(props), str(root), apply=True, move_rows=True)
     assert (root / "Extraction" / "X (2020).json").read_bytes() == once and second["written"] == []
-    assert {s["status"] for s in second["structure"]} == {"already"}
+    assert {r["outcome"] for r in second["log"]} == {"already"}      # the row indices no longer apply
+    assert all("no longer apply" in r["reason"] for r in second["log"])
 
 
 def test_a_move_target_used_by_another_key_is_refused(tmp_path):
@@ -429,8 +433,8 @@ def test_a_move_target_used_by_another_key_is_refused(tmp_path):
     other["Study_ID"] = "X2020_Exp1_GR"
     (root / "Extraction" / "Other (2021).json").write_text(json.dumps([other]), encoding="utf-8")
     result = AP.run(str(props), str(root), apply=True, move_rows=True)
-    assert [s["status"] for s in result["structure"]] == ["stale", "applied"]
-    assert [r["Study_ID"] for r in xread(root)] == ["X2020_Exp1", "X2020_Exp1_NL"]
+    assert [s["status"] for s in result["structure"]] == ["stale", "applied", "kept (still holds rows)"]
+    assert [r["Study_ID"] for r in xread(root)] == ["X2020_Exp1", "X2020_Exp1_NL"]   # GR rows stay: not dropped
 
 
 def swap_project(tmp_path):
@@ -517,3 +521,123 @@ def test_the_command_line_refuses_to_apply_without_a_snapshot(project):
     root, proposals = project
     with pytest.raises(SystemExit):
         AP.main(["--proposals", str(proposals), "--root", str(root), "--apply"])
+
+
+# ---------------------------------------------------------------- merge into an existing record, drop, <field>@<Study_ID>
+def interv(rec_id, n):
+    return [{"Intervention_ID": f"{rec_id}_I{k}", "Intervention_Type": "inoculation", "label": f"arm {k}",
+             "overrides": {}} for k in range(1, n + 1)]
+
+
+def dutta_project(tmp_path, with_exp3=False):
+    root = tmp_path / "proj"
+    (root / "Extraction").mkdir(parents=True)
+    r0 = record([dv("Literacy", Intervention_ID="D_Exp1_I1"), dv("Control only")])
+    r1 = record([dv("Prebunk A", Intervention_ID="D_Exp2_I2"), dv("Prebunk B", Intervention_ID="D_Exp2_I2")])
+    r0["Study_ID"], r1["Study_ID"] = "D_Exp1", "D_Exp2"
+    r0["Interventions"], r1["Interventions"] = interv("D_Exp1", 2), interv("D_Exp2", 2)
+    recs = [r0, r1]
+    if with_exp3:
+        r2 = record([dv("Third")])
+        r2["Study_ID"] = "D_Exp3"
+        recs.append(r2)
+    (root / "Extraction" / "D (2024).json").write_text(json.dumps(recs, indent=2), encoding="utf-8")
+    props = tmp_path / "props"
+    props.mkdir()
+    changes = [move_change(0, "D_Exp1", 1), move_change(1, "D_Exp1", 1),
+               change(0, "outcome_scope", None, "core", "policy", "P-scope", record_=1)]
+    (props / "D (2024).json").write_text(json.dumps({"key": "D (2024)", "round": 18, "changes": changes}),
+                                         encoding="utf-8")
+    return root, props
+
+
+def dread(root):
+    return json.loads((root / "Extraction" / "D (2024).json").read_text(encoding="utf-8"))
+
+
+def test_rows_move_into_an_existing_record_and_the_emptied_source_is_dropped(tmp_path):
+    root, props = dutta_project(tmp_path, with_exp3=True)
+    result = AP.run(str(props), str(root), apply=True, move_rows=True, stamp="2026-12-10")
+    recs = dread(root)
+    assert [r["Study_ID"] for r in recs] == ["D_Exp1", "D_Exp3"]           # D_Exp2 dropped
+    assert [d["dv_name"] for d in recs[0]["DV_Metrics"]] == ["Literacy", "Control only", "Prebunk A", "Prebunk B"]
+    assert recs[0]["DV_Metrics"][2]["outcome_scope"] == "core"            # its other change came along
+    assert [e["Intervention_ID"] for e in recs[0]["Interventions"]] == \
+        ["D_Exp1_I1", "D_Exp1_I2", "D_Exp2_I1", "D_Exp2_I2"]               # merged, none twice
+    assert [(s["type"], s["status"]) for s in result["structure"]] == [("move", "applied"), ("drop", "dropped")]
+    assert result["structure"][0]["into"] == "existing record"
+    archived = root / "archive" / "_lane_apply_2026-12-10" / "Extraction" / "D (2024).json"
+    assert len(json.loads(archived.read_text(encoding="utf-8"))) == 3       # the original is archived first
+    assert "moved in from D_Exp2" in recs[0]["Rationale_Notes"] and AP.MOVED_MARK in recs[0]["Rationale_Notes"]
+
+
+def test_an_existing_target_does_not_get_an_intervention_entry_twice(tmp_path):
+    root, props = dutta_project(tmp_path)
+    data = dread(root)
+    data[0]["Interventions"].append(dict(data[1]["Interventions"][1]))      # D_Exp2_I2 already there
+    (root / "Extraction" / "D (2024).json").write_text(json.dumps(data), encoding="utf-8")
+    AP.run(str(props), str(root), apply=True, move_rows=True)
+    ids = [e["Intervention_ID"] for e in dread(root)[0]["Interventions"]]
+    assert ids.count("D_Exp2_I2") == 1 and "D_Exp2_I1" in ids
+
+
+def test_a_record_that_still_holds_rows_is_never_dropped(tmp_path):
+    root, props = dutta_project(tmp_path)
+    data = dread(root)
+    data[1]["DV_Metrics"].append(dv("Stays behind"))
+    (root / "Extraction" / "D (2024).json").write_text(json.dumps(data), encoding="utf-8")
+    result = AP.run(str(props), str(root), apply=True, move_rows=True)
+    recs = dread(root)
+    assert [r["Study_ID"] for r in recs] == ["D_Exp1", "D_Exp2"]
+    assert [d["dv_name"] for d in recs[1]["DV_Metrics"]] == ["Stays behind"]
+    assert all(s["type"] != "drop" for s in result["structure"])             # not emptied: nothing to list
+    # only the interventions the moved rows use were merged
+    assert [e["Intervention_ID"] for e in recs[0]["Interventions"]] == ["D_Exp1_I1", "D_Exp1_I2", "D_Exp2_I2"]
+
+
+def test_nothing_is_dropped_without_the_flag_and_the_drop_is_listed(tmp_path):
+    root, props = dutta_project(tmp_path)
+    result = AP.run(str(props), str(root), apply=True)
+    recs = dread(root)
+    assert [(r["Study_ID"], len(r["DV_Metrics"])) for r in recs] == [("D_Exp1", 2), ("D_Exp2", 2)]
+    assert recs[1]["DV_Metrics"][0]["outcome_scope"] == "core"      # the ordinary change was applied
+    drops = [s for s in result["structure"] if s["type"] == "drop"]
+    assert drops and drops[0]["status"] == "held" and drops[0]["Study_ID"] == "D_Exp2"
+
+
+def test_the_second_run_does_not_touch_a_file_whose_record_was_dropped(tmp_path):
+    root, props = dutta_project(tmp_path)
+    AP.run(str(props), str(root), apply=True, move_rows=True)
+    once = (root / "Extraction" / "D (2024).json").read_bytes()
+    second = AP.run(str(props), str(root), apply=True, move_rows=True)
+    assert (root / "Extraction" / "D (2024).json").read_bytes() == once and second["written"] == []
+    assert {r["outcome"] for r in second["log"]} == {"already"}
+
+
+def test_record_level_changes_addressed_by_study_id(tmp_path):
+    root, props = two_country_project(tmp_path, [
+        change(None, "N_Analyzed@X2020_Exp1_GR", None, 69, "rule"),
+        change(None, "n_arms@X2020_Exp1_NL", None, 2, "rule"),
+        change(None, "N_Analyzed@X2020_Exp1_XX", None, 5, "rule")])
+    held = AP.run(str(props), str(root), apply=False)
+    out = {r["field"]: r for r in held["log"] if "@" in r["field"]}
+    assert {r["outcome"] for r in out.values()} == {"held"}
+    assert "needs --move-rows" in out["N_Analyzed@X2020_Exp1_GR"]["reason"]
+    result = AP.run(str(props), str(root), apply=True, move_rows=True)
+    recs = xread(root)
+    assert recs[0]["N_Analyzed"] == 69 and recs[1]["n_arms"] == 2 and recs[1]["N_Analyzed"] == 461
+    assert "N_Analyzed@X2020_Exp1_GR" not in recs[0]                       # never written as a literal key
+    by = {r["field"]: r["outcome"] for r in result["log"] if "@" in r["field"]}
+    assert by == {"N_Analyzed@X2020_Exp1_GR": "applied", "n_arms@X2020_Exp1_NL": "applied",
+                  "N_Analyzed@X2020_Exp1_XX": "held"}
+    assert not any("@" in k for rec in recs for k in rec)
+
+
+def test_a_record_level_change_by_study_id_on_an_existing_record_needs_the_old_value(tmp_path):
+    root, props = dutta_project(tmp_path)
+    prop = json.loads((props / "D (2024).json").read_text(encoding="utf-8"))
+    prop["changes"] = [change(None, "N_Analyzed@D_Exp1", 100, 250, "rule"),
+                       change(None, "N_Analyzed@D_Exp2", 7, 8, "rule")]
+    (props / "D (2024).json").write_text(json.dumps(prop), encoding="utf-8")
+    result = AP.run(str(props), str(root), apply=True)
+    assert dread(root)[0]["N_Analyzed"] == 250 and [r["outcome"] for r in result["log"]] == ["applied", "stale"]
