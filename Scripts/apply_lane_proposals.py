@@ -67,11 +67,16 @@ Structure changes (HELD by default, own section of the report)
 
 Frozen proposals
 ----------------
-The lane keeps adding proposal files.  A dry run records the list of proposal files with their
-SHA-256 (``lane_apply_snapshot.json`` and the report in ``--out``); ``--apply`` takes
-``--snapshot <file>`` and applies exactly those files - a file that has changed since, or is gone,
-is skipped and listed, a file that is new is listed as not in the snapshot.  ``--apply`` without a
-snapshot is refused unless ``--allow-live-proposals`` says that the directory is frozen.
+The lane keeps adding AND rewriting proposal files.  A dry run with ``--out`` therefore freezes
+them: every proposal file is copied to ``<out>/proposals_frozen/`` and listed with its SHA-256 in
+``lane_apply_snapshot.json`` (and in the report).  ``--apply --snapshot <file>`` reads the files
+from that frozen folder (``--proposals`` is then not needed), still verifies every hash - a frozen
+file that no longer matches, or is gone, is skipped and listed - and so applies EXACTLY what the dry
+run showed, whatever the lane does to the live folder afterwards.  A snapshot without a frozen
+folder (an older one) still works against ``--proposals``: a file that has changed since, or is
+new, is listed and left out.  ``--apply`` without a snapshot is refused unless
+``--allow-live-proposals`` says that the folder is frozen.  An apply copies the frozen folder
+beside the archived originals (``archive/_lane_apply_<date>/proposals_frozen``).
 
 Safety
 ------
@@ -86,7 +91,7 @@ Safety
 Usage::
 
     python Scripts/apply_lane_proposals.py --proposals DIR [--root DIR] --out OUT   # dry run
-    python Scripts/apply_lane_proposals.py --proposals DIR --root COPY --apply \
+    python Scripts/apply_lane_proposals.py --root COPY --apply \
         --snapshot OUT/lane_apply_snapshot.json --out OUT2 [--move-rows] [--swap-study-ids]
 """
 import argparse
@@ -184,6 +189,7 @@ LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reaso
 SPECIAL = ("<new row>", "<remove row>")
 STRUCT_MOVE = "<move row to experiment>"
 SNAPSHOT_NAME = "lane_apply_snapshot.json"
+FROZEN_DIR = "proposals_frozen"
 
 
 # ------------------------------------------------------------------ what is approved
@@ -856,7 +862,7 @@ def combined_hash(files):
 
 def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, include_running=False,
         out=None, stamp=None, without_total="part", skip_policies=(), owner_exclusions=True,
-        snapshot=None, move_rows=False, swap_study_ids=False):
+        snapshot=None, move_rows=False, swap_study_ids=False, from_frozen=False, freeze=True):
     stamp = stamp or date.today().isoformat()
     extraction = os.path.join(root, "Extraction")
     busy = set() if include_running else busy_keys(root)
@@ -867,7 +873,7 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
     wanted = None
     if snapshot is not None:
         wanted = {f["name"]: f["sha256"] for f in snapshot["files"]}
-    items, have, taken = [], set(), []
+    items, have, taken, raws = [], set(), [], {}
     for path in on_disk:
         name = os.path.basename(path)
         try:
@@ -883,21 +889,28 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
         entry = {"name": name, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
                  "key": proposal["key"], "round": proposal.get("round")}
         taken.append(entry)
+        raws[name] = raw
         if wanted is not None:
             if name not in wanted:
                 notes.append((name, "not in the snapshot (a proposal added after it): left out"))
                 continue
             if wanted[name] != entry["sha256"]:
-                notes.append((name, "changed since the snapshot: left out"))
+                notes.append((name, ("the frozen copy no longer matches the snapshot hash: left out"
+                                     if from_frozen else "changed since the snapshot: left out")))
                 continue
         items.append((path, proposal))
         have.add(proposal["key"])
     if wanted is not None:
         for name in sorted(set(wanted) - {t["name"] for t in taken}):
-            notes.append((name, "in the snapshot but gone from the folder: left out"))
+            notes.append((name, "in the snapshot but gone from the " +
+                          ("frozen folder" if from_frozen else "folder") + ": left out"))
     used = [t for t in taken if wanted is None or (t["name"] in wanted and wanted[t["name"]] == t["sha256"])]
     snap = {"created": datetime.now().isoformat(timespec="seconds"), "proposals": proposals,
             "n_files": len(used), "combined_sha256": combined_hash(used), "files": used}
+    if snapshot is not None and snapshot.get("frozen_dir"):
+        snap["frozen_dir"] = snapshot["frozen_dir"]
+    elif out and freeze and snapshot is None:
+        snap["frozen_dir"] = FROZEN_DIR
     if owner_exclusions:                       # an excluded study needs no proposal file
         for key in OWNER_EXCLUSIONS:
             if key not in have:
@@ -956,6 +969,14 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
             writer.writeheader()
             writer.writerows(log)
         snapshot_path = os.path.join(out, SNAPSHOT_NAME)
+        if snapshot is None and freeze:                 # the proposals, exactly as this run read them
+            frozen = os.path.join(out, FROZEN_DIR)
+            if os.path.isdir(frozen):
+                shutil.rmtree(frozen)
+            os.makedirs(frozen)
+            for entry in used:
+                with open(os.path.join(frozen, entry["name"]), "wb") as fh:
+                    fh.write(raws[entry["name"]])
         with open(snapshot_path, "w", encoding="utf-8") as fh:
             json.dump(snap, fh, indent=1, ensure_ascii=False)
     if apply and written:                        # what was applied, next to the archived originals
@@ -963,9 +984,11 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, in
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, SNAPSHOT_NAME), "w", encoding="utf-8") as fh:
             json.dump(snap, fh, indent=1, ensure_ascii=False)
+        if from_frozen:                                 # the proposals that were applied, beside the originals
+            shutil.copytree(proposals, os.path.join(folder, FROZEN_DIR), dirs_exist_ok=True)
     return {"log": log, "per_key": per_key, "written": written, "notes": notes, "busy": sorted(busy),
             "structure": struct, "snapshot": snap, "snapshot_path": snapshot_path,
-            "frozen": snapshot is not None}
+            "frozen": snapshot is not None, "from_frozen": from_frozen, "proposals_dir": proposals}
 
 
 def report(result, apply):
@@ -1007,7 +1030,8 @@ def report(result, apply):
         print("   note:", name, reason)
     snap = result["snapshot"]
     print(f"proposal snapshot: {snap['n_files']} file(s), combined sha256 {snap['combined_sha256'][:16]}..."
-          + (" (frozen: --snapshot)" if result["frozen"] else " (live folder)")
+          + (f" (read from the frozen copy {result['proposals_dir']}, hashes verified)" if result.get("from_frozen")
+             else " (frozen: --snapshot, live folder)" if result["frozen"] else " (live folder)")
           + (f"; written to {result['snapshot_path']}" if result["snapshot_path"] else ""))
     structure_report(result["structure"])
 
@@ -1039,7 +1063,9 @@ def structure_report(struct):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--proposals", required=True, help="folder with the lane's <key>.json proposals")
+    ap.add_argument("--proposals", default=None,
+                    help="folder with the lane's <key>.json proposals (not needed with a --snapshot "
+                         "that has a frozen folder)")
     ap.add_argument("--root", default=ROOT, help="project folder (default: this project)")
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
     ap.add_argument("--out", default=None, help="folder for lane_apply_log.csv (default: none)")
@@ -1069,7 +1095,18 @@ def main(argv=None):
         ap.error("--apply needs --snapshot <file> (the proposals keep changing); "
                  "--allow-live-proposals overrides")
     snapshot = read_snapshot(args.snapshot) if args.snapshot else None
-    result = run(os.path.abspath(args.proposals), os.path.abspath(args.root), apply=args.apply,
+    proposals, from_frozen = args.proposals, False
+    if snapshot and snapshot.get("frozen_dir"):
+        frozen = os.path.join(os.path.dirname(os.path.abspath(args.snapshot)), snapshot["frozen_dir"])
+        if os.path.isdir(frozen):
+            proposals, from_frozen = frozen, True
+        elif not args.proposals:
+            ap.error(f"the snapshot's frozen folder {frozen} is missing; pass --proposals to read the "
+                     "live folder (hashes are still verified)")
+    if not proposals:
+        ap.error("--proposals is needed (the snapshot has no frozen folder)")
+    result = run(os.path.abspath(proposals), os.path.abspath(args.root), apply=args.apply,
+                 from_frozen=from_frozen,
                  keys=set(args.key) if args.key else None,
                  include_veracity_basis=not args.exclude_veracity_basis,
                  owner_exclusions=not args.no_owner_exclusions,

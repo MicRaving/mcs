@@ -688,10 +688,15 @@ treats the proposal as `already`), `<field>@<Study_ID>` (a record-level change f
 that id, applied after the moves) and
 `Study_ID` changes (`--swap-study-ids`: all of a key's changes atomically; `Study_ID` is the IRR
 join key, so the report names the `Codings/<Key> - *.json` files that carry the old ids and the
-tool never edits them).  The proposal files keep growing, so a dry run writes
-`lane_apply_snapshot.json` (every proposal file with its SHA-256) and `--apply` takes
-`--snapshot <file>` and applies exactly those files (a changed, new or vanished file is listed
-and left out); `--apply` without a snapshot is refused unless `--allow-live-proposals`.  It is a dry run unless `--apply`, applies a
+tool never edits them).  The lane keeps adding AND rewriting proposal files, so a dry run with `--out`
+FREEZES them: every proposal file is copied to `<out>/proposals_frozen/` and listed with its
+SHA-256 in `lane_apply_snapshot.json`; `--apply --snapshot <file>` reads the files from that frozen
+folder (no `--proposals` needed), re-verifies every hash (a frozen file that no longer matches or is
+gone is listed and left out) and so applies exactly what the dry run showed, whatever happens to the
+live folder afterwards; the applied copy is kept beside the archived originals
+(`archive/_lane_apply_<date>/proposals_frozen`).  An older snapshot without a frozen folder still
+works against `--proposals` (changed / new files are listed and left out); `--apply` without a
+snapshot is refused unless `--allow-live-proposals`.  It is a dry run unless `--apply`, applies a
 change only where the file still holds the proposal's old value, archives every file to
 `archive/_lane_apply_<date>/` first, notes each changed record in `Rationale_Notes`, never
 touches `Codings/` or a key a running master batch holds, and is idempotent.  `--double-without-total hold`
