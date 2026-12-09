@@ -265,6 +265,11 @@ CLASSIFICATION: dict[str, str] = {
 
     # --- screening: the browser's main task; merging is the owner's ----------
     "filter.api_filter_levels": ALLOW,                # reads codings
+    "recall.api_recall_decision": ALLOW,              # the person's own answers
+    "recall.api_recall_list": ALLOW,
+    "recall.api_recall_record": ALLOW,
+    "recall.api_recall_results": OWNER_ONLY,          # rates per stratum
+    "recall.api_recall_status": ALLOW,
     "records.api_records_import": OWNER_ONLY,         # appends to the record list
     "records.api_records_import_status": ALLOW,
     "records.api_records_preview": OWNER_ONLY,

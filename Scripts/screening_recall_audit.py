@@ -4,25 +4,34 @@ A small text classifier (TF-IDF of title + abstract, L2 logistic regression; num
 and scipy only) learns the abstract verdicts and ranks the *excluded* records.  A
 person then checks
 
-* the ``--top`` highest-ranked exclusions, and
-* a random sample of ``--sample`` of the other exclusions, drawn in proportion
-  from three score bands (fixed seed),
+* the ``--top`` (200) highest-ranked exclusions,
+* a random sample of ``--sample`` (600) of the other exclusions, drawn in proportion
+  from three score bands (fixed seed), and
+* every record excluded on one criterion alone (``--also-check``, default ``C2``:
+  "no control group" cannot always be seen in an abstract; ``--also-check ""`` leaves
+  this out),
 
-(``--also-check C2`` adds every record excluded on that criterion alone), and ``--evaluate`` turns the verdicts into a miss rate with a one-sided 95 %
-Clopper-Pearson upper bound.  See ``Scripts/SCREENING_RECALL_NOTE.md``.
+and ``--evaluate`` turns the verdicts into a miss rate with a one-sided 95 %
+Clopper-Pearson upper bound.  The verdicts come from the Screening tab's "Recall check"
+(``Screening/recall - <Tag>.json``, one rater each) and from the ``human_verdict`` column
+of the CSV; the app calls :func:`estimate`, the one implementation of the arithmetic.
+See ``Scripts/SCREENING_RECALL_NOTE.md``.
 
 Products (in ``--out``, default ``<root>/Results``)
 --------------------------------------------------
 ``screening_recall_check.csv``     the list for the person: no rank, score or stratum
 ``screening_recall_key.csv``       rank, score and stratum of each listed record
+``screening_recall_list.json``     the same records with their stratum, rank and score: what
+                                   the app reads (the check view shows none of the three)
 ``screening_recall_model.json``    seed, versions, inputs, cross-validation, terms
 ``screening_recall_estimate.json`` the estimate (written once verdicts are filled in)
 
-A check list that already holds verdicts is never overwritten.
+A check list that already holds verdicts (in the CSV or in a ``Screening/recall - *.json``)
+is never overwritten.
 
 Usage::
 
-    python Scripts/screening_recall_audit.py [--root DIR] [--out DIR] [--also-check C2]
+    python Scripts/screening_recall_audit.py [--root DIR] [--out DIR] [--also-check ""]
     python Scripts/screening_recall_audit.py --evaluate
 """
 import argparse
@@ -52,6 +61,10 @@ except Exception:
 
 CHECK, KEY = "screening_recall_check.csv", "screening_recall_key.csv"
 MODEL, ESTIMATE = "screening_recall_model.json", "screening_recall_estimate.json"
+LIST = "screening_recall_list.json"
+#: a person's verdicts from the app: ``Screening/recall - <Tag>.json``
+RECALL_PREFIX = "recall - "
+TOP, SAMPLE, ALSO = 200, 600, "C2"
 CHECK_COLS = ["check_id", "record_id", "title", "authors", "year", "doi", "abstract",
               "human_verdict", "human_note"]
 KEY_COLS = ["record_id", "stratum", "rank", "include_score", "screener_failed"]
@@ -98,7 +111,7 @@ def read_decisions(root):
     out = {}
     for name in sorted(os.listdir(folder)):
         tag = name[:-5]
-        if not name.endswith(".json") or name.startswith(("fulltext", "_")):
+        if not name.endswith(".json") or name.startswith(("fulltext", "_", RECALL_PREFIX)):
             continue
         with open(os.path.join(folder, name), encoding="utf-8") as fh:
             data = json.load(fh)
@@ -338,6 +351,7 @@ def build(root, out, screener, seed, top, sample, also=()):
     human = [r for r in rows if r["human"] and r["screener"]]
     model = {
         "seed": seed,
+        "screener": screener,
         "versions": {"python": platform.python_version(), "numpy": np.__version__,
                      "scipy": scipy.__version__},
         "classifier": {"features": "TF-IDF (sublinear, L2) of title + abstract, 1-2 grams",
@@ -374,6 +388,15 @@ def build(root, out, screener, seed, top, sample, also=()):
     }
     with open(os.path.join(out, MODEL), "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=1, ensure_ascii=False)
+    listed = []
+    for number, i in enumerate(order, 1):
+        r, s, name, rank = chosen[i]
+        listed.append({"check_id": number, "record_id": r["id"], "stratum": name, "rank": rank,
+                       "include_score": round(s, 6), "screener_failed": r["failed"],
+                       **{k: r[k] for k in ("title", "authors", "year", "doi", "abstract")}})
+    with open(os.path.join(out, LIST), "w", encoding="utf-8") as fh:
+        json.dump({"seed": seed, "screener": screener, "strata": strata,
+                   "screened_in": len(included), "records": listed}, fh, ensure_ascii=False)
     return model
 
 
@@ -403,22 +426,21 @@ def _read_csv(path):
         return list(csv.DictReader(fh, delimiter=delimiter))
 
 
-def filled(out):
+def filled(out, root=None):
+    """Whether anybody has checked a record (in the CSV, or in the app)."""
     path = os.path.join(out, CHECK)
     csv.field_size_limit(10 ** 7)
+    if root and any(read_recall(p) for p in recall_files(root).values()):
+        return True
     return os.path.isfile(path) and any((r.get("human_verdict") or "").strip() for r in _read_csv(path))
 
 
-def evaluate(out):
-    csv.field_size_limit(10 ** 7)
-    said = {r["record_id"]: verdict(r.get("human_verdict")) for r in _read_csv(os.path.join(out, CHECK))}
-    unreadable = sorted(k for k, v in said.items() if v == "?")
-    if unreadable:
-        raise SystemExit("human_verdict must be include, unsure or exclude; unreadable for: "
-                         + ", ".join(unreadable[:10]))
-    key = _read_csv(os.path.join(out, KEY))
-    with open(os.path.join(out, MODEL), encoding="utf-8") as fh:
-        model = json.load(fh)
+def estimate(said, key, model):
+    """The miss rates from one rater's verdicts: ``said`` is ``{record id: verdict}``,
+    ``key`` the rows of the key file (stratum per record), ``model`` the model json.
+
+    The one implementation: the command line and the app's Recall check both call it.
+    """
     strata = {}
     for name, info in model["strata"].items():
         mine = [said.get(r["record_id"], "") for r in key if r["stratum"] == name]
@@ -463,8 +485,56 @@ def evaluate(out):
             entry[1] += 1
     result["misses_by_screener_reason"] = {k: {"misses": a, "checked": b}
                                            for k, (a, b) in sorted(by_reason.items())}
-    with open(os.path.join(out, ESTIMATE), "w", encoding="utf-8") as fh:
-        json.dump(result, fh, indent=1)
+    return result
+
+
+def recall_files(root):
+    """``{tag: path}`` of the Recall check decision files of a project."""
+    folder = os.path.join(root, "Screening")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return {}
+    return {n[len(RECALL_PREFIX):-5]: os.path.join(folder, n) for n in names
+            if n.startswith(RECALL_PREFIX) and n.endswith(".json")}
+
+
+def read_recall(path):
+    """``{record id: verdict}`` of one ``Screening/recall - <Tag>.json``."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return {uid: verdict(d.get("verdict")) for uid, d in (data or {}).items()
+            if isinstance(d, dict) and verdict(d.get("verdict")) in ("include", "unsure", "exclude")}
+
+
+def csv_verdicts(out):
+    csv.field_size_limit(10 ** 7)
+    path = os.path.join(out, CHECK)
+    if not os.path.isfile(path):
+        return {}
+    said = {r["record_id"]: verdict(r.get("human_verdict")) for r in _read_csv(path)}
+    unreadable = sorted(k for k, v in said.items() if v == "?")
+    if unreadable:
+        raise SystemExit("human_verdict must be include, unsure or exclude; unreadable for: "
+                         + ", ".join(unreadable[:10]))
+    return {k: v for k, v in said.items() if v}
+
+
+def evaluate(out, said=None, write=True):
+    """Estimate from ``said`` (one rater), else from the CSV's ``human_verdict`` column."""
+    csv.field_size_limit(10 ** 7)
+    if said is None:
+        said = csv_verdicts(out)
+    key = _read_csv(os.path.join(out, KEY))
+    with open(os.path.join(out, MODEL), encoding="utf-8") as fh:
+        model = json.load(fh)
+    result = estimate(said, key, model)
+    if write:
+        with open(os.path.join(out, ESTIMATE), "w", encoding="utf-8") as fh:
+            json.dump(result, fh, indent=1)
     return result
 
 
@@ -490,20 +560,29 @@ def main(argv=None):
     ap.add_argument("--out", default=None, help="folder for the products (default <root>/Results)")
     ap.add_argument("--screener", default="OG", help="tag of the screener being checked")
     ap.add_argument("--seed", type=int, default=SEED)
-    ap.add_argument("--top", type=int, default=200)
-    ap.add_argument("--sample", type=int, default=300)
-    ap.add_argument("--also-check", default="", metavar="C2",
-                    help="also list every record excluded on this criterion alone (comma-separated)")
+    ap.add_argument("--top", type=int, default=TOP)
+    ap.add_argument("--sample", type=int, default=SAMPLE,
+                    help="random sample of the other exclusions (default %(default)s)")
+    ap.add_argument("--also-check", default=ALSO, metavar="C2",
+                    help="also list every record excluded on this criterion alone "
+                         "(comma-separated; default %(default)s, \"\" for none)")
     ap.add_argument("--evaluate", action="store_true", help="estimate the miss rate from the filled list")
     args = ap.parse_args(argv)
     root = os.path.abspath(args.root)
     out = os.path.abspath(args.out or os.path.join(root, "Results"))
-    if args.evaluate:
-        report(evaluate(out))
-        return 0
-    if filled(out):
-        print(f"{os.path.join(out, CHECK)} already holds verdicts and is kept; evaluating it.")
-        report(evaluate(out))
+    if args.evaluate or filled(out, root):
+        if not args.evaluate:
+            print(f"{os.path.join(out, CHECK)} already has checked records and is kept; evaluating them.")
+        raters = {"CSV": csv_verdicts(out)}
+        raters.update({tag: read_recall(path) for tag, path in recall_files(root).items()})
+        raters = {t: s for t, s in raters.items() if s}
+        best = max(raters, key=lambda t: len(raters[t])) if raters else None
+        for tag, said in raters.items():
+            print(f"--- {tag}")
+            result = evaluate(out, said, write=tag == best)
+            report(result)
+        if not raters:
+            report(evaluate(out))
         return 0
     also = tuple(c.strip() for c in args.also_check.split(",") if c.strip())
     model = build(root, out, args.screener, args.seed, args.top, args.sample, also)

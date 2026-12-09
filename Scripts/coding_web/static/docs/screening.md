@@ -4,6 +4,29 @@ Screening answers one question per paper: **does this paper belong in the review
 at all?** It is not about quality, and it is not about coding. Two stages, in
 order: the abstract, then the full text.
 
+## Recall check
+
+The abstract screener (the language model) excluded most of the records. The **Recall check**
+(Screening, left pane, next to *Abstracts*) tests how many of those exclusions were wrong.
+
+* **What you see:** records the screener excluded, in an order of your own, with title and
+  abstract. You do not see its verdict, its reasons, any ranking or why a record is on the list.
+* **What you do:** answer *Include*, *Unsure* or *Exclude* with **Y**, **U**, **N** (optional
+  reason). *Alt+Down* / *Alt+Up* move on, *Ctrl+J* jumps to the next unchecked record. The top of the
+  left pane shows "x of N checked". Open the full text only where the abstract cannot decide.
+* **What is kept:** your answers go to `Screening/recall - <your initials>.json`, separate from your
+  normal screening. They never change the screener's verdict, the master workbook or any count.
+* **The list:** the owner builds it with `python Scripts/screening_recall_audit.py`: the 200
+  highest-ranked exclusions, a random sample of 600 of the others, and every record excluded
+  only on the control-group criterion (C2). Without that list the check says so.
+* **Results** (project owner only): the miss rate per group and overall with its 95 % upper
+  bound, the screening recall with its lower bound, and the records a person would let through
+  (candidates for full-text screening; *Download as CSV*). One estimate per person: it rests on
+  whoever checked.
+* **Shared online project:** the list is hidden from screeners while abstract screening is
+  blinded, because it reveals which records the screener excluded. Until the owner ends the
+  blinding only the owner has the check; afterwards every screener gets it.
+
 ## Adding records
 
 **Import records** (left pane) adds a search export or a reference list: CSV, TSV,

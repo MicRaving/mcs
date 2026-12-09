@@ -429,6 +429,11 @@
 <main class="workspace screening" id="view-screening" hidden>
   <aside class="pane left" id="screen-left">
     <div class="side-search">
+      <div class="seg recall-mode" role="group" aria-label="Screening mode">
+        <button type="button" class="recall-mode-btn active" data-rmode="abstracts" aria-pressed="true">Abstracts</button>
+        <button type="button" class="recall-mode-btn" data-rmode="check" aria-pressed="false" title="Check what the abstract screener excluded, without seeing its verdict">Recall check</button>
+        <button type="button" class="recall-mode-btn" data-rmode="results" aria-pressed="false" hidden title="The miss rate (project owner)">Results</button>
+      </div>
       <div class="search-row">
         <div class="search-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-search"/></svg>
@@ -477,6 +482,34 @@
     </div>
     <div class="viewer" id="screen-viewer"></div>
   </section>
+</main>
+
+<main class="workspace screening recall" id="view-recall" hidden>
+  <aside class="pane left" id="recall-left">
+    <div class="side-search">
+      <div class="seg recall-mode" role="group" aria-label="Screening mode">
+        <button type="button" class="recall-mode-btn" data-rmode="abstracts" aria-pressed="false">Abstracts</button>
+        <button type="button" class="recall-mode-btn" data-rmode="check" aria-pressed="false" title="Check what the abstract screener excluded, without seeing its verdict">Recall check</button>
+        <button type="button" class="recall-mode-btn" data-rmode="results" aria-pressed="false" hidden title="The miss rate (project owner)">Results</button>
+      </div>
+      <div class="filters" id="recall-filters">
+        <button class="chip active" data-rfilter="all">All</button>
+        <button class="chip" data-rfilter="todo">To check</button>
+        <button class="chip" data-rfilter="done">Checked</button>
+      </div>
+      <div class="screen-progress" id="recall-progress"></div>
+    </div>
+    <div class="paper-list" id="recall-list"></div>
+  </aside>
+  <section class="pane mid">
+    <div class="toolstrip"><div class="ts-left"><span class="pill" id="recall-pos">-</span></div></div>
+    <div class="pane-body pad" id="recall-form"></div>
+  </section>
+  <section class="pane right">
+    <div class="pane-head"><b>Abstract</b></div>
+    <div class="viewer" id="recall-viewer"></div>
+  </section>
+  <section class="recall-results" id="recall-results" aria-live="polite"></section>
 </main>
 
 <main class="workspace agreement" id="view-agreement" hidden>
@@ -1087,6 +1120,7 @@
 <script src="static/coverage.js"></script>
 <script src="static/screening.js"></script>
 <script src="static/records.js"></script>
+<script src="static/recall.js"></script>
 <script src="static/agreement.js"></script>
 <script src="static/repro.js"></script>
 <script src="static/home.js"></script>

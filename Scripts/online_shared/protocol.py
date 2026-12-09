@@ -145,6 +145,7 @@ _CODING_HARM = re.compile(
     r"^Codings/(?P<key>.+?) - (?:harmonizer|assignments) - (?P<tag>[^/]+)\.json$")
 _FULLTEXT_AGREED = re.compile(r"^Screening/fulltext_agreed\.json$")
 _SCREENING_FT = re.compile(r"^Screening/fulltext - (?P<tag>[^/]+)\.json$")
+_SCREENING_RECALL = re.compile(r"^Screening/recall - (?P<tag>[^/]+)\.json$")
 _SCREENING = re.compile(r"^Screening/(?P<tag>[^/]+)\.json$")
 _FULLTEXT = re.compile(r"^Fulltext/(?P<tag>[^/]+)\.json$")
 
@@ -289,6 +290,12 @@ def classify(path: str) -> FileClass:
     m = _SCREENING_FT.match(p)
     if m is not None:
         return FileClass("owned", tag=m.group("tag"), stage="fulltext")
+
+    # 4c — the Recall check: a person's answers on records the abstract screener
+    #      excluded; theirs alone, and as blind as their abstract decisions
+    m = _SCREENING_RECALL.match(p)
+    if m is not None:
+        return FileClass("owned", tag=m.group("tag"), stage="abstract")
 
     # 4, 5 — whole-stage files, one per coder tag
     m = _SCREENING.match(p)
