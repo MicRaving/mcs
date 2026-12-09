@@ -673,7 +673,16 @@ SEMENOG 2020, Minihold 2024, Vanderhoven 2014: `domain_mismatch`; Okop 2025: `C1
 list on EVERY record of the file; `study_exclusions.fulltext_excluded_keys` and `prisma_report.coded_papers` read that field,
 so these studies leave every pool and the PRISMA box "coded but excluded at full text" counts
 them.  Every judgement and every other `Fulltext_Exclusion_Criterion` proposal is held and
-listed.  It is a dry run unless `--apply`, applies a
+listed.  Two change types need their own flag and are listed in their own report section:
+`<move row to experiment>` (`--move-rows`: new records at the end of the file with every
+record-level field copied from the source record except the `Study_ID`; the source record stays,
+possibly empty; per-sample fields such as `N_Analyzed` are copies that still have to be coded) and
+`Study_ID` changes (`--swap-study-ids`: all of a key's changes atomically; `Study_ID` is the IRR
+join key, so the report names the `Codings/<Key> - *.json` files that carry the old ids and the
+tool never edits them).  The proposal files keep growing, so a dry run writes
+`lane_apply_snapshot.json` (every proposal file with its SHA-256) and `--apply` takes
+`--snapshot <file>` and applies exactly those files (a changed, new or vanished file is listed
+and left out); `--apply` without a snapshot is refused unless `--allow-live-proposals`.  It is a dry run unless `--apply`, applies a
 change only where the file still holds the proposal's old value, archives every file to
 `archive/_lane_apply_<date>/` first, notes each changed record in `Rationale_Notes`, never
 touches `Codings/` or a key a running master batch holds, and is idempotent.  `--double-without-total hold`
