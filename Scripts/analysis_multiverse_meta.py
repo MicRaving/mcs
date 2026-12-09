@@ -860,6 +860,7 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                                 _row_ref(key, o.get("Study_ID"), i + 1, dv),
                                 detail=SC.intervention_id_of(dv))
             later_rows = later_immediate_rows(o)
+            aggregate_drop = CT.aggregate_rows(o.get("DV_Metrics"))[0]
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
                 if not isinstance(dv, dict):
@@ -884,6 +885,9 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                             _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 dv = SC.with_arm_context(dv, eff)
+                if i in aggregate_drop:
+                    _refuse(aggregate_drop[i], _row_ref(key, o.get("Study_ID"), i + 1, dv))
+                    continue
                 if i in later_rows:
                     dv = mark_later(dv, i, later_rows)
                     LATER_IMMEDIATE.append(_row_ref(key, o.get("Study_ID"), i + 1, dv))
@@ -2174,6 +2178,7 @@ def main():
 
     SC.include_fully_within_cli()
     CT.include_transfer_cli()
+    CT.prefer_parts_cli()
     SC.announce_fully_within("meta-layer multiverse")
     print("== meta-layer multiverse ==")
     coded, skipped, did_excluded, missing_dropped = load_contrasts()

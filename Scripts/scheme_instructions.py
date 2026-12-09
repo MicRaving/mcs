@@ -753,6 +753,21 @@ _add("contrast", {
         "the value. Empty for odds ratios and effects computed from the arm "
         "descriptives."
     ),
+    "aggregate_role": (
+        "total = a result that covers other results of the same comparison; part = one "
+        "of the results a total is made of: an item of a scale, a subscale, a subgroup "
+        "(age, gender, party ...) of the full sample, a re-scoring of the same answers, a "
+        "model-based variant of the main contrast. Code Primary result 1 on BOTH - never "
+        "set a part to 0 for being a part: the analysis pools the total by default and can "
+        "be switched to pool the parts. Put the totals' dv_name in part_of on every part. "
+        "A result that is no part of anything (a counterfactual policy, another sample) is "
+        "not a part: it is a different judgement (primary result 0 / another comparison)."
+    ),
+    "part_of": (
+        "On a part: the Outcome name of its total, copied exactly from the total's row "
+        "(same experiment). Without it the analysis cannot drop the total when it is "
+        "switched to the parts."
+    ),
     "prepost_r": (
         "The study's own pretest-posttest correlation for this outcome, from the "
         "paper or its data. Never an assumed or typical value."

@@ -814,7 +814,7 @@ def api_analysis_run():
     if kind not in ANALYSIS_RUN_KINDS:
         return jsonify({"ok": False, "error": "unknown run kind"}), 400
     status = start_background_run(kind, force, payload.get("fully_within"),
-                                  payload.get("transfer"))
+                                  payload.get("transfer"), payload.get("prefer_parts"))
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
     if status == "disabled":

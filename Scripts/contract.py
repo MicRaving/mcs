@@ -152,6 +152,86 @@ def raw_scale_variance_factor(dv, default_r=None):
 
 
 # ---------------------------------------------------------------------------
+# totals and their parts / the "prefer parts" switch
+# ---------------------------------------------------------------------------
+#: Owner decision 2026-12-09 (policy P-double, "keep the total, drop the parts"), with a
+#: switch: depending on the question either reading can be the better one.  A row says
+#: ``aggregate_role = part`` and names its total in ``part_of`` (the total's ``dv_name``,
+#: or a group id the total carries in its own ``part_of`` with ``aggregate_role = total``);
+#: both stay ``eligible_primary = 1``.  By default the TOTAL is pooled and every part is
+#: left out; with ``PREFER_PARTS=1`` / ``--prefer-parts`` the parts are pooled and the
+#: totals they name are left out.  Never both.
+PREFER_PARTS_ENV = "PREFER_PARTS"
+AGGREGATE_ROLES = ("total", "part")
+PART_REASON = "part of a total (the default pools the total)"
+TOTAL_REASON = "total replaced by its parts (prefer parts)"
+
+
+def prefer_parts():
+    """True when the parts are pooled instead of their totals (opt-in)."""
+    return _env_truthy(os.environ.get(PREFER_PARTS_ENV))
+
+
+def prefer_parts_cli(argv=None):
+    """Honour ``--prefer-parts`` on the command line, then report the switch."""
+    argv = sys.argv if argv is None else argv
+    if "--prefer-parts" in argv:
+        os.environ[PREFER_PARTS_ENV] = "1"
+    return prefer_parts()
+
+
+def aggregate_role(dv):
+    """The row's coded ``aggregate_role`` (``total`` / ``part``), or ``""``."""
+    value = str((dv or {}).get("aggregate_role") or "").strip().lower()
+    return value if value in AGGREGATE_ROLES else ""
+
+
+def _aggregate_name(value):
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+
+
+def _aggregate_cell(dv):
+    return (str(dv.get("Intervention_ID") or ""), _aggregate_name(dv.get("group1_label")),
+            _aggregate_name(dv.get("group2_label")), _aggregate_name(dv.get("timepoint_1")))
+
+
+def aggregate_rows(dvs, prefer=None):
+    """``({index: reason}, [unresolved parts])`` for the DV rows of ONE experiment.
+
+    Only ``eligible_primary == 1`` rows take part.  Default: every part is left out.
+    ``prefer`` (default: the switch): the totals the parts name are left out and the
+    parts stay.  A part names its total by ``part_of``; among the rows of that name (or
+    carrying that group id as a total) those of the part's own comparison (intervention,
+    arms, timepoint) are taken, else all of that intervention.  A part whose total cannot
+    be found is listed as unresolved and drops nothing: its total, if any, stays.
+    """
+    prefer = prefer_parts() if prefer is None else bool(prefer)
+    rows = [(i, dv) for i, dv in enumerate(dvs or [])
+            if isinstance(dv, dict) and dv.get("eligible_primary") == 1]
+    parts = [(i, dv) for i, dv in rows if aggregate_role(dv) == "part"]
+    if not parts:
+        return {}, []
+    if not prefer:
+        return {i: PART_REASON for i, _ in parts}, []
+    part_index = {i for i, _ in parts}
+    others = [(i, dv) for i, dv in rows if i not in part_index]
+    dropped, unresolved = {}, []
+    for i, part in parts:
+        target = _aggregate_name(part.get("part_of"))
+        named = [(j, dv) for j, dv in others if target and (
+            _aggregate_name(dv.get("dv_name")) == target
+            or (aggregate_role(dv) == "total" and _aggregate_name(dv.get("part_of")) == target))
+            and str(dv.get("Intervention_ID") or "") == str(part.get("Intervention_ID") or "")]
+        if not named:
+            unresolved.append(i)
+            continue
+        same = [(j, dv) for j, dv in named if _aggregate_cell(dv) == _aggregate_cell(part)]
+        for j, _dv in same or named:
+            dropped[j] = TOTAL_REASON
+    return dropped, unresolved
+
+
+# ---------------------------------------------------------------------------
 # outcome scope / the transfer switch
 # ---------------------------------------------------------------------------
 #: ``outcome_scope`` of a DV row; empty means "not judged", which counts as before.
@@ -180,18 +260,27 @@ def include_transfer_cli(argv=None):
     return include_transfer()
 
 
+def switch_state():
+    """The state of the switches that change a pooled table, as a marker text.
+
+    ``1`` / ``0`` for the fully-within switch, followed by ``p`` when "prefer parts"
+    is on (a table built under the default carries the same ``0`` / ``1`` as before).
+    """
+    return ("1" if include_fully_within() else "0") + ("p" if prefer_parts() else "")
+
+
 def write_fully_within_marker(path):
-    """Record the include/exclude state beside a spec table (cache correctness)."""
+    """Record the switch state beside a spec table (cache correctness)."""
     try:
         with open(str(path) + FULLY_WITHIN_MARKER_SUFFIX, "w", encoding="utf-8") as fh:
-            fh.write("1" if include_fully_within() else "0")
+            fh.write(switch_state())
     except OSError:
         pass
 
 
 def fully_within_marker_matches(path):
-    """True when ``path`` was last written under the current include switch."""
-    want = "1" if include_fully_within() else "0"
+    """True when ``path`` was last written under the current switches."""
+    want = switch_state()
     try:
         with open(str(path) + FULLY_WITHIN_MARKER_SUFFIX, encoding="utf-8") as fh:
             return fh.read().strip() == want

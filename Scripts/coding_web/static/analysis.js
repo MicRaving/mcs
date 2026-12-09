@@ -19,6 +19,7 @@
     cred: false,
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
     transfer: false,      // show the transfer outcomes' own pool
+    preferParts: false,   // pool the parts of a total instead of the total (next recompute)
     model: "freq",
     muSd: 10,
     tauSd: 0.5,
@@ -383,6 +384,7 @@
     const ex = $("#an-excl-on"); if (ex) ex.checked = state.exclusions !== "off";
     const fw = $("#an-fully-within"); if (fw) fw.checked = !!state.fullyWithin;
     const tr = $("#an-transfer"); if (tr) tr.checked = !!state.transfer;
+    const pp = $("#an-prefer-parts"); if (pp) pp.checked = !!state.preferParts;
     renderChips();
   }
 
@@ -400,6 +402,7 @@
     if (state.exclusions === "off") out.push(["Author exclusions ignored", () => { state.exclusions = "on"; }]);
     if (state.fullyWithin) out.push(["Fully-within included", () => { state.fullyWithin = false; }]);
     if (state.transfer) out.push(["Transfer outcomes shown", () => { state.transfer = false; }]);
+    if (state.preferParts) out.push(["Parts instead of totals", () => { state.preferParts = false; }]);
     return out;
   }
 
@@ -1636,7 +1639,8 @@
     try {
       const res = await api("api/analysis/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, fully_within: state.fullyWithin, transfer: state.transfer }),
+        body: JSON.stringify({ kind, fully_within: state.fullyWithin, transfer: state.transfer,
+          prefer_parts: state.preferParts }),
       });
       if (res && res.cached) {
         toast("Already up to date", "ok", "Nothing changed since the last run.");
@@ -1660,7 +1664,8 @@
   async function askRecompute() {
     if (state.runActive) return;
     const within = (state.fullyWithin ? " Fully-within studies will be included." : "") +
-      (state.transfer ? " Transfer outcomes will be pooled separately." : "");
+      (state.transfer ? " Transfer outcomes will be pooled separately." : "") +
+      (state.preferParts ? " The parts of a total will be pooled instead of the total." : "");
     const ok = await window.CS.confirmDialog("Recompute the analysis?",
       "This rebuilds the effect tables, the pooled models, the publication-bias tests and the " +
       "figures from the current codings and datasets, and replaces the saved results. " +
@@ -2003,6 +2008,11 @@
     });
     $("#an-transfer")?.addEventListener("change", (e) => {
       state.transfer = e.target.checked;
+      selectionChanged();
+    });
+    // Takes effect with the next Recompute: the saved tables were built under the old setting.
+    $("#an-prefer-parts")?.addEventListener("change", (e) => {
+      state.preferParts = e.target.checked;
       selectionChanged();
     });
     $("#an-filter")?.addEventListener("change", (e) => {

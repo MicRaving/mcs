@@ -236,3 +236,45 @@ def test_changing_only_the_switch_reruns_only_the_script_that_writes_the_pool(
     monkeypatch.setattr(AL.subprocess, "Popen", Child)
     AL._analysis_worker("full", include_transfer=wants)
     assert started == [(name, "1" if wants else None) for name in rerun]
+
+
+@pytest.mark.parametrize("had, wants", [(False, True), (True, False), (True, True), (False, False)])
+def test_the_prefer_parts_switch_reaches_the_run_and_a_change_reruns_every_script(
+        project, monkeypatch, had, wants):
+    scripts = project / "Scripts"
+    scripts.mkdir(exist_ok=True)
+    names = AL.ANALYSIS_RUN_KINDS["full"]
+    for name in names:
+        (scripts / name).write_text("", encoding="utf-8")
+    cache = {"fingerprint": "f", "fully_within": False, "prefer_parts": had,
+             "scripts": {name: True for name in names}}
+    started = []
+
+    class Child:
+        stdout = []
+
+        def __init__(self, cmd, **kwargs):
+            started.append((os.path.basename(cmd[-1]), kwargs["env"].get("PREFER_PARTS")))
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(AL, "_analysis_fingerprint", lambda: "f")
+    monkeypatch.setattr(AL, "_load_analysis_cache", lambda: cache)
+    monkeypatch.setattr(AL, "_save_analysis_cache", lambda value: None)
+    monkeypatch.setattr(AL, "_python_interpreter", lambda: "python")
+    monkeypatch.setattr(AL.subprocess, "Popen", Child)
+    monkeypatch.delenv("PREFER_PARTS", raising=False)
+    AL._analysis_worker("full", prefer_parts=wants)
+    if had == wants:
+        assert started == []
+    else:
+        assert started == [(name, "1" if wants else None) for name in names]
+
+
+def test_the_run_route_passes_the_prefer_parts_flag(client, monkeypatch):
+    got = []
+    monkeypatch.setattr(routes_analysis, "start_background_run",
+                        lambda *args, **kw: got.append(args) or "started")
+    client.post("/api/analysis/run", json={"kind": "full", "prefer_parts": True})
+    assert got[0][4] is True
