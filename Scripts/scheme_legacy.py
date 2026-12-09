@@ -179,6 +179,10 @@ CONTROLLED_VOCAB_FIELDS = (
 #:   the d/g spellings beside the eleven the scheme offers.
 LEGACY_OPTIONS = {
     "dv_domain": ["engagement_behavior", "confidence", "affect", "belief_accuracy"],
+    # which veracity a score is based on is the field ``veracity_basis`` (2026-12-09);
+    # the pipeline still reads these on a row that has no ``veracity_basis``
+    "score_types": ["separate_true", "separate_false", "separate_manipulative",
+                    "separate_nonmanipulative", "discernment_difference", "composite"],
     "effect_size_type_reported": [
         "t", "F", "chi2", "log_odds", "means_sd",
         "cohen_d", "cohens_d", "hedges_g", "smd", "d_val", "g_val",
@@ -223,12 +227,6 @@ VOCAB_OPTION_LABELS = {
         ("other", "Other"),
     ],
     "score_types": [
-        ("separate_true", "Separate true"),
-        ("separate_false", "Separate false"),
-        ("separate_manipulative", "Separate manipulative"),
-        ("separate_nonmanipulative", "Separate non-manipulative"),
-        ("discernment_difference", "Discernment difference"),
-        ("composite", "Composite"),
         ("signal_detection_auc", "SDT AUC"),
         ("signal_detection_d_prime", "SDT d'"),
         ("signal_detection_c", "SDT c"),
@@ -427,6 +425,12 @@ DEFAULT_RULES = {
     # mark a separate stimulus-veracity component.  These sets exist in
     # Scripts/contract.py and Scripts/suite_common.py; they must end up here
     # only once, because two copies are two answers.
+    # The coded answer to "which veracity is the score based on" and the family it
+    # puts the row in (it wins over the score types above when it is set).
+    "veracity_basis_families": {
+        "combined": "difference", "true_only": "component", "false_only": "component",
+        "not_veracity": "other",
+    },
     "score_type_families": {
         "difference": [
             "discernment_difference", "proportion_difference",

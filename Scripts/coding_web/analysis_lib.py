@@ -66,6 +66,7 @@ ANALYSIS_TABLES = [
     ("metric_family", "pb_metric_family.csv", "Metric family"),
     ("exclusions_onoff", "pb_exclusions_onoff.csv", "Exclusions ON/OFF"),
     ("r_sensitivity", "pb_r_sensitivity.csv", "r sensitivity"),
+    ("one_sided_sensitivity", "pb_one_sided_sensitivity.csv", "Stand-in sensitivity"),
     ("leave_one_out", "pb_leaveoneout.csv", "Leave-one-out"),
     ("spec_inventory", "pb_spec_inventory.csv", "Spec inventory"),
     ("specs_excluded", "meta_did_excluded.csv", "Excluded (quality guard)"),

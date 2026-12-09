@@ -330,8 +330,25 @@ def _as_token_set(value):
     return {s} if s else set()
 
 
-def dv_veracity(name, score_types=None, notes="", domains=None):
+#: What a DV's score is based on, as the coder says it (owner decision 2026-12-09):
+#: ``combined`` - true and false items together (a discernment difference, d', an
+#: overall accuracy over both veracities); ``true_only`` / ``false_only`` - one
+#: veracity; ``not_veracity`` - a scale or a behaviour that does not depend on it.
+VERACITY_BASES = ("combined", "true_only", "false_only", "not_veracity")
+
+
+def veracity_basis(dv_or_value):
+    """The coded ``veracity_basis`` of a DV row (or of a bare value), or ``""``."""
+    value = dv_or_value.get("veracity_basis") if isinstance(dv_or_value, dict) else dv_or_value
+    value = str(value or "").strip().lower()
+    return value if value in VERACITY_BASES else ""
+
+
+def dv_veracity(name, score_types=None, notes="", domains=None, basis=""):
     """Canonical true/false/'' stimulus-veracity label.
+
+    A coded ``basis`` (``veracity_basis``) decides: ``true_only`` -> ``"true"``,
+    ``false_only`` -> ``"false"``, the other two -> ``""``.  Without it:
 
     Mapping (see AGENTS.md / harmonizer_template.py):
       * ``separate_true`` / ``separate_nonmanipulative`` -> ``"true"``;
@@ -340,6 +357,9 @@ def dv_veracity(name, score_types=None, notes="", domains=None):
       * confidence/certainty DVs -> ``""``;
       * otherwise decode the DV-name tokens.
     """
+    basis = veracity_basis(basis)
+    if basis:
+        return {"true_only": "true", "false_only": "false"}.get(basis, "")
     st = _as_token_set(score_types)
     nm = str(name or "")
     doms = _as_token_set(domains)
@@ -361,8 +381,17 @@ def dv_veracity(name, score_types=None, notes="", domains=None):
     return ""
 
 
-def dv_family(name, score_types=None, defined=""):
-    """Classify a DV into a dependence family (difference / component / other)."""
+def dv_family(name, score_types=None, defined="", basis=""):
+    """Classify a DV into a dependence family (difference / component / other).
+
+    The coded ``basis`` (``veracity_basis``) decides when it is set: ``combined`` is
+    the difference family, ``true_only`` / ``false_only`` a component, ``not_veracity``
+    neither.  Without it the ``score_types`` tokens (then ``defined``) decide, as before.
+    """
+    basis = veracity_basis(basis)
+    if basis:
+        return {"combined": DV_FAMILY_DIFFERENCE, "true_only": DV_FAMILY_COMPONENT,
+                "false_only": DV_FAMILY_COMPONENT}.get(basis, DV_FAMILY_OTHER)
     st = _as_token_set(score_types)
     if st & _DIFFERENCE_SCORE_TYPES:
         return DV_FAMILY_DIFFERENCE
@@ -373,8 +402,11 @@ def dv_family(name, score_types=None, defined=""):
     return DV_FAMILY_OTHER
 
 
-def dv_component_side(name, score_types=None):
+def dv_component_side(name, score_types=None, basis=""):
     """Return ``'true'``/``'false'`` for a per-veracity component DV, else ``''``."""
+    basis = veracity_basis(basis)
+    if basis:
+        return {"true_only": "true", "false_only": "false"}.get(basis, "")
     st = _as_token_set(score_types)
     if st & _COMPONENT_TRUE_TYPES:
         return "true"

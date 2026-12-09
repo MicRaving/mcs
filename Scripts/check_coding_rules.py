@@ -76,8 +76,11 @@ RULES = {
     "items_beside_total": ("d", "high", "set the item/subscale rows to eligible_primary 0 (P-double)"),
     "simple_beside_main": ("d", "medium", "keep the main contrast (P-double)"),
     "components_not_marked": ("d", "medium",
-                              "mark the true/false rows separate_true / separate_false and the total "
-                              "as composite (P-double)"),
+                              "set veracity_basis on the true/false rows (true_only / false_only) and "
+                              "on the total (combined); parts of a total are eligible 0 (P-double)"),
+    "one_sided_stand_in": ("d", "low",
+                           "the row stands in for the combined index of its comparison: check the "
+                           "paper has no combined or true/false pair, else code veracity_basis"),
     "component_unpaired": ("d", "low",
                            "the composite pairs one true with one false set; code one total row "
                            "(parts eligible 0, P-double) or accept that the other set is not pooled"),
@@ -88,6 +91,9 @@ RULES = {
     "sd_looks_like_se": ("e", "high", "check whether the coded SD is a standard error"),
     "descriptives_impossible": ("e", "high", "check means/SDs against the scale"),
     "effect_implausibly_large": ("e", "high", "check the statistic type and the SD"),
+    "second_immediate": ("h", "medium",
+                         "a later measurement of the same participants is follow-up (timepoint / "
+                         "posttest_type 2, delay_weeks); keep one immediate row per comparison"),
     "route_two_against": ("f", "high", "both other routes differ from the canonical value: check the paper"),
     "route_one_against": ("f", "low", "one other route differs from the canonical value"),
     "contrast_vs_control": ("g", "low", "contrast_type contradicts control_group_type"),
@@ -183,12 +189,14 @@ def attach_pooled(rows, AM, SC):
         kept["contrast_id"] = [f"row{i}" for i in kept["row_id"]]
         primary = SC.build_primary_composite(kept, effect_col="spec_yi", var_col="spec_vi",
                                              src_col="spec_src")[0]
-        inside = set()
+        inside, stand_in = set(), set()
         for _, p in primary.iterrows():
             if str(p.get("spec_src")) == "derived:components":
                 inside.update((str(p["derived_from_true"]), str(p["derived_from_false"])))
             else:
                 inside.add(str(p["contrast_id"]))
+                if bool(p.get("one_sided")):
+                    stand_in.add(str(p["contrast_id"]))
         left_out = {}
         cell = [c for c in ("study_key", "experiment_id", "dv_domain", "Intervention_ID",
                             "group1_label", "group2_label", "timepoint_1") if c in kept.columns]
@@ -205,6 +213,7 @@ def attach_pooled(rows, AM, SC):
                 rows[uid]["pooled"][question] = {
                     "y": float(k["spec_yi"]), "v": float(k["spec_vi"]), "src": str(k["spec_src"]),
                     "primary": k["contrast_id"] in inside,
+                    "one_sided": k["contrast_id"] in stand_in,
                     "left_out": left_out.get(k["contrast_id"])}
 
 
@@ -468,15 +477,16 @@ def check_double(rows, ST, add_for):
 def check_components(rows, add_for):
     """True and false rows of one contrast that no score type marks as components.
 
-    The family rule reads ``score_types`` (separate_true / separate_false); names are
-    not read.  Rows named as the true and the false side of one contrast but marked
+    The family rule reads ``veracity_basis`` (else ``score_types``); names are not read.  Rows named as the true and the false side of one contrast but marked
     as neither never form a composite, and a total beside them is pooled with them.
     """
     cells = defaultdict(list)
     for uid, r in rows.items():
         dv = r["dv"]
-        family = CT.dv_family(dv.get("dv_name"), dv.get("score_types"), dv.get("discernment_defined_as"))
-        side = CT.dv_veracity(dv.get("dv_name"), dv.get("score_types"), "", dv.get("dv_domain"))
+        basis = dv.get("veracity_basis")
+        family = CT.dv_family(dv.get("dv_name"), dv.get("score_types"), dv.get("discernment_defined_as"),
+                              basis)
+        side = CT.dv_veracity(dv.get("dv_name"), dv.get("score_types"), "", dv.get("dv_domain"), basis)
         if family == "other" and side in ("true", "false"):
             cells[(r["key"], r["record"], str(dv.get("Intervention_ID") or ""), _norm(dv.get("group1_label")),
                    _norm(dv.get("group2_label")), _later(dv), str(dv.get("dv_domain")))].append((uid, side))
@@ -484,7 +494,40 @@ def check_components(rows, add_for):
         if {s for _u, s in members} == {"true", "false"}:
             for uid, side in members:
                 add_for(uid, "components_not_marked",
-                        f"named as the {side} side of a true/false pair, score_types marks neither side")
+                        f"named as the {side} side of a true/false pair, neither veracity_basis nor "
+                        "score_types marks it")
+
+
+def check_second_immediate(rows, add_for):
+    """Two immediate rows of one comparison and outcome that are different measurements.
+
+    Only the first measurement after the intervention is immediate; a later one of the same
+    participants, even within a week, is follow-up.  The pipeline moves such a row itself when
+    ``delay_weeks`` orders them (``analysis_multiverse_meta.later_immediate_rows``); what is left
+    here differs in its timepoint label or has no coded delay, which the fields cannot settle.
+    """
+    groups = defaultdict(list)
+    for uid, r in rows.items():
+        p = r["pooled"].get("posttest")
+        if not p or not p.get("primary"):
+            continue
+        dv = r["dv"]
+        groups[(r["key"], r["record"], str(dv.get("Intervention_ID") or ""), _norm(dv.get("dv_name")),
+                _norm(dv.get("group1_label")), _norm(dv.get("group2_label")),
+                str(dv.get("contrast_type")))].append((uid, dv))
+    for members in groups.values():
+        identity = {(_norm(dv.get("timepoint_1")), str(dv.get("delay_weeks") or ""),
+                     str(dv.get("posttest_type"))) for _u, dv in members}
+        if len(members) < 2 or len(identity) < 2:
+            continue
+        for uid, dv in members:
+            others = sorted({(_norm(o.get("timepoint_1")) or "-") + "/" + (str(o.get("delay_weeks")) or "-")
+                             + "/type " + str(o.get("posttest_type")) for _u, o in members if _u != uid})
+            add_for(uid, "second_immediate",
+                    f"{len(members)} immediate rows of this comparison and outcome differ in their "
+                    f"measurement; this one is {_norm(dv.get('timepoint_1')) or '-'}/"
+                    f"{dv.get('delay_weeks')}/type {dv.get('posttest_type')}, the others "
+                    + ", ".join(others[:4]))
 
 
 def check_statistic(r, AM, ST, add):
@@ -689,8 +732,13 @@ def collect(root, out):
         check_statistic(r, AM, ST, add)
     check_double(rows, ST, add_for)
     check_components(rows, add_for)
+    check_second_immediate(rows, add_for)
     for uid, r in rows.items():
         for q, p in r["pooled"].items():
+            if p.get("one_sided") and p.get("primary"):
+                add_for(uid, "one_sided_stand_in",
+                        f"{q}: one veracity only ({r['dv'].get('veracity_basis') or 'from score_types'}), "
+                        "stands in for the combined index")
             if p.get("left_out"):
                 t, f = p["left_out"]
                 add_for(uid, "component_unpaired",
@@ -725,7 +773,7 @@ def summarise(flags, rows):
 
 # --------------------------------------------------------------- calibration
 #: error classes of the audit (DQ brief) each check is meant to find
-TARGETS = {"a": {"E1", "E2", "E4"}, "b": {"E4"}, "c": {"E3"}, "d": {"E8"}, "e": {"E2", "E5"},
+TARGETS = {"h": {"E6", "E8"}, "a": {"E1", "E2", "E4"}, "b": {"E4"}, "c": {"E3"}, "d": {"E8"}, "e": {"E2", "E5"},
            "f": {"E1", "E2", "E3", "E4"}, "g": {"E5", "E6", "E8"}}
 
 

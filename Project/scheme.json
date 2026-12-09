@@ -3496,30 +3496,6 @@
     "editor": "multiselect",
     "options": [
      {
-      "value": "separate_true",
-      "label": "Separate true"
-     },
-     {
-      "value": "separate_false",
-      "label": "Separate false"
-     },
-     {
-      "value": "separate_manipulative",
-      "label": "Separate manipulative"
-     },
-     {
-      "value": "separate_nonmanipulative",
-      "label": "Separate non-manipulative"
-     },
-     {
-      "value": "discernment_difference",
-      "label": "Discernment difference"
-     },
-     {
-      "value": "composite",
-      "label": "Composite"
-     },
-     {
       "value": "signal_detection_auc",
       "label": "SDT AUC"
      },
@@ -3577,12 +3553,6 @@
      }
     ],
     "vocab": [
-     "separate_true",
-     "separate_false",
-     "separate_manipulative",
-     "separate_nonmanipulative",
-     "discernment_difference",
-     "composite",
      "signal_detection_auc",
      "signal_detection_d_prime",
      "signal_detection_c",
@@ -3599,12 +3569,6 @@
      "signal_detection_other"
     ],
     "controlled_values": [
-     "separate_true",
-     "separate_false",
-     "separate_manipulative",
-     "separate_nonmanipulative",
-     "discernment_difference",
-     "composite",
      "signal_detection_auc",
      "signal_detection_d_prime",
      "signal_detection_c",
@@ -3620,7 +3584,32 @@
      "change_score",
      "signal_detection_other"
     ],
-    "legacy_options": [],
+    "legacy_options": [
+     {
+      "value": "separate_true",
+      "label": "separate_true"
+     },
+     {
+      "value": "separate_false",
+      "label": "separate_false"
+     },
+     {
+      "value": "separate_manipulative",
+      "label": "separate_manipulative"
+     },
+     {
+      "value": "separate_nonmanipulative",
+      "label": "separate_nonmanipulative"
+     },
+     {
+      "value": "discernment_difference",
+      "label": "discernment_difference"
+     },
+     {
+      "value": "composite",
+      "label": "composite"
+     }
+    ],
     "columns": [],
     "role": "score_types",
     "layer": "outcome",
@@ -3628,8 +3617,8 @@
     "required": false,
     "derived": false,
     "moderator": true,
-    "description": "How the score is computed (choose all).\nseparate_true - Separate true: true items scored alone\nseparate_false - Separate false: false items scored alone\nseparate_manipulative - Separate manipulative: manipulative items scored alone\nseparate_nonmanipulative - Separate non-manipulative: clean items scored alone\ndiscernment_difference - Discernment difference: true minus false\ncomposite - Composite: items pooled into one score\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As",
-    "instruction": "Controlled list: separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference, composite, signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. Use separate_true / separate_false when the paper reports a score per stimulus veracity, and discernment_difference when the DV is the difference between them. The veracity component decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse.",
+    "description": "How the score is computed (choose all). Which items it is based on (true, false, both) is the separate field 'Based on veracity'.\nsignal_detection_auc - SDT AUC: area under the ROC curve\nsignal_detection_d_prime - SDT d': sensitivity (zHit minus zFA)\nsignal_detection_c - SDT c: response bias\nsignal_detection_other - SDT other: another signal-detection index\ndichotomous_accuracy - Dichotomous accuracy: 0/1 correct\ncontinuous_accuracy - Continuous accuracy: graded accuracy\nproportion - Proportion: a share of responses\nproportion_difference - Proportion difference: difference of shares\nbehavioral_choice - Behavioral choice: an option chosen\ncount - Count: a number of instances\nsingle_item - Single item: one item only\nbehavioral_intention - Behavioral intention: self-reported intent\nchange_score - Change score: post minus pre\nother - Other: describe it in Discernment Defined As",
+    "instruction": "Controlled list: signal_detection_auc, signal_detection_d_prime, signal_detection_c, signal_detection_other, dichotomous_accuracy, continuous_accuracy, proportion, proportion_difference, behavioral_choice, other, count, single_item, behavioral_intention, change_score. They say how the score is computed. Which veracity it is based on is veracity_basis, never a score type (the old tokens separate_true, separate_false, separate_manipulative, separate_nonmanipulative, discernment_difference and composite are no longer chosen; stored ones stay readable).",
     "show_if": null,
     "required_if": null,
     "module": null,
@@ -3639,6 +3628,56 @@
     "coder": {
      "auto": true,
      "hidden": true
+    }
+   },
+   {
+    "name": "veracity_basis",
+    "label": "Based on veracity",
+    "group": "DV_Metrics",
+    "scope": "metric",
+    "type": "string",
+    "base_type": "string",
+    "nullable": true,
+    "editor": "select",
+    "options": [
+     {
+      "value": "combined",
+      "label": "True and false combined"
+     },
+     {
+      "value": "true_only",
+      "label": "True only"
+     },
+     {
+      "value": "false_only",
+      "label": "False only"
+     },
+     {
+      "value": "not_veracity",
+      "label": "Not based on veracity"
+     }
+    ],
+    "vocab": [],
+    "controlled_values": [],
+    "legacy_options": [],
+    "columns": [],
+    "role": "veracity_basis",
+    "layer": "outcome",
+    "advanced": false,
+    "required": false,
+    "derived": false,
+    "moderator": true,
+    "description": "Which stimuli the score is based on.\ncombined - true and false items together: a discernment difference, d' or AUC, an overall accuracy over both veracities\ntrue_only - true items only\nfalse_only - false items only (the misinformation items)\nnot_veracity - not based on veracity: a scale, an attitude, a behaviour\nThe computation (SDT, proportion, count, change score ...) stays in Score types. Empty = not judged yet: the row is read from its old score types.",
+    "instruction": "ONE question with three answers. combined = the score uses true AND false items together (a discernment difference, d' or AUC, an overall accuracy over both veracities). true_only / false_only = one veracity only (false_only for the misinformation items, whatever the paper calls them). not_veracity = the score does not depend on veracity: an ordinary scale, an attitude, a behaviour. A multi-item scale is not_veracity unless its items are all true or all false. One-sided scores (true_only / false_only) stand in for the combined index when a comparison has none; if the paper reports both a total and the two parts, code the total combined and the parts true_only / false_only (the parts are then not pooled beside the total). The veracity decides dv_polarity: a score that is higher for true news is better, a score that is higher for false news is worse.",
+    "show_if": null,
+    "required_if": null,
+    "module": null,
+    "module_options": {},
+    "kind": null,
+    "source": {},
+    "coder": {
+     "auto": true,
+     "hidden": false
     }
    },
    {
@@ -11895,12 +11934,6 @@
    "other"
   ],
   "score_types": [
-   "separate_true",
-   "separate_false",
-   "separate_manipulative",
-   "separate_nonmanipulative",
-   "discernment_difference",
-   "composite",
    "signal_detection_auc",
    "signal_detection_d_prime",
    "signal_detection_c",
@@ -12462,6 +12495,12 @@
    "post_assumed",
    "other"
   ],
+  "veracity_basis_families": {
+   "combined": "difference",
+   "true_only": "component",
+   "false_only": "component",
+   "not_veracity": "other"
+  },
   "score_type_families": {
    "difference": [
     "discernment_difference",

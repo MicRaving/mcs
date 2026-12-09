@@ -557,6 +557,7 @@ def main():
     dom = pd.DataFrame(dom)
     mod = pd.DataFrame(mod)
     rsens = pd.DataFrame(AM.r_sensitivity_results())
+    oside = pd.DataFrame(AM.one_sided_sensitivity_results())
     excl_tbl = pd.DataFrame(exclusions_rows(pooled))
     inv = pd.DataFrame(inventory_rows(specs, pooled))
     metric = pd.DataFrame(metric)
@@ -590,6 +591,7 @@ def main():
         "Intervention_Membership": ivmem,
         "Exclusions_OnOff": excl_tbl,
         "r_Sensitivity": rsens,
+        "One_Sided_Sensitivity": oside,
         "Spec_Inventory": inv,
         "SDT_Components": sdtc,
         "Bayes_Pooled": bay,

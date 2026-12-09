@@ -910,8 +910,15 @@ def normalize_variables_file(var_path, sidecar_path):
     return n
 
 
-def expected_from_score_types(score_types, name, notes=""):
-    """Derive ('true'|'false'|'', is_composite) from coded ``score_types`` + name."""
+def expected_from_score_types(score_types, name, notes="", basis=""):
+    """Derive ('true'|'false'|'', is_composite) from coded ``score_types`` + name.
+
+    A coded ``basis`` (``veracity_basis``) names the side itself: true_only -> true,
+    false_only -> false, combined / not_veracity -> none.
+    """
+    basis = str(basis or "").strip().lower()
+    if basis in ("true_only", "false_only", "combined", "not_veracity"):
+        return {"true_only": "true", "false_only": "false"}.get(basis, ""), is_composite(name, notes)
     if isinstance(score_types, (list, tuple, set)):
         st = {str(x).strip().lower() for x in score_types}
     else:

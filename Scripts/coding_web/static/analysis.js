@@ -1777,6 +1777,7 @@
                   ["domain", "By outcome domain"],
                   ["intervention", "By intervention type"], ["data_available", "By data availability"],
                   ["metric", "By metric family"], ["r_sensitivity", "r sensitivity"],
+                  ["one_sided", "Sensitivity without one-sided stand-ins"],
                   ["exclusions", "Exclusions sensitivity"],
                   ["leave_one_out", "Leave-one-out influence"],
                   ["bias", "Publication bias"],

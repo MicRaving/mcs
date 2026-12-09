@@ -85,7 +85,8 @@ def _rows_extraction():
             for dv in (o.get("DV_Metrics") or []):
                 if not isinstance(dv, dict):
                     continue
-                ver, comp = DP.expected_from_score_types(dv.get("score_types"), dv.get("dv_name"))
+                ver, comp = DP.expected_from_score_types(dv.get("score_types"), dv.get("dv_name"), "",
+                                                 dv.get("veracity_basis"))
                 dom = DR.resolve_domain(dv.get("dv_domain"), key, dv.get("dv_name"))
                 out.append(dict(study=key, name=str(dv.get("dv_name")), dom=dom, ver=ver,
                                 comp=comp, pol=dv.get("dv_polarity"),
