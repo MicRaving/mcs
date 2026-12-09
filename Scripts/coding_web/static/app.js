@@ -153,6 +153,10 @@
     },
   };
 
+  /* Every number a statistic of the picker draws (and the "why none" box). */
+  const STAT_NAMES = new Set(["missing_metrics_reason",
+    ...Object.values(STAT_FAMILIES).flatMap((f) => f.groups.flatMap((g) => g.names))]);
+
   const DV_HEAD_GROUPS = [
     { title: "Completeness", names: ["missing_metrics_reason"] },
     {
@@ -2886,7 +2890,7 @@
       if (q) fields = fields.filter((f) => fieldMatches(f, q));
       fields = fields.filter((f) => !fieldHiddenFor(f, view.obj));
       if (!fields.length) return;
-      const { sec, body } = makeSection(g, g);
+      const { sec, body } = makeSection(g, (state.schema.group_labels || {})[g] || g);
       forceSection(sec, q);
       setProgress(sec, fieldProgress(fields, current, q));
       let known = [];
@@ -4076,6 +4080,10 @@
         if (f && (fam === "all" || !dvAdvanced(f) || !isEmptyVal(dv[name]))) add(box, name);
       });
     }
+    // fields the scheme puts under Numbers that are no statistic of the form:
+    // always offered, with every family ("Behind More" ones in the fold below)
+    const ownNumbers = layerFields("numbers").filter((f) => !STAT_NAMES.has(f.name));
+    ownNumbers.filter((f) => !dvAdvanced(f)).forEach((f) => add(box, f.name));
 
     const reason = el("div", "res-reason");
     const reasonDef = dvDef("missing_metrics_reason");
@@ -4097,6 +4105,7 @@
     familyNames.forEach(fold);
     layerFields("numbers").forEach((f) => { if (!isEmptyVal(dv[f.name])) fold(f.name); });
     ["p_val", "p_censored"].forEach(fold);
+    ownNumbers.forEach((f) => fold(f.name));
     state.schema.dv_fields
       .filter((f) => dvLayer(f) === "detail" || (dvLayer(f) === "contrast" && dvAdvanced(f)))
       .forEach((f) => { if (!["group1_label", "group2_label", "timepoint_1", "timepoint_2"].includes(f.name)) fold(f.name); });
@@ -7729,6 +7738,29 @@
     markDone,
   };
 
+  /* The form's fields come from the active scheme. */
+  async function loadSchema() {
+    const schema = await api("api/schema");
+    state.schema = schema;
+    fieldIndex.clear();
+    schema.common_fields.forEach((f) => fieldIndex.set(f.name, f));
+    Object.values(schema.modules).forEach((m) => m.fields.forEach((f) => { if (!fieldIndex.has(f.name)) fieldIndex.set(f.name, f); }));
+    condTargets.clear();
+    [schema.common_fields, schema.dv_fields,
+     ...Object.values(schema.modules).map((m) => m.fields)].forEach((list) =>
+      (list || []).forEach((f) => {
+        if (f && f.show_if && f.show_if.field) condTargets.add(f.show_if.field);
+      }));
+  }
+
+  /* The Scheme tab saved (or switched) the scheme: draw the open paper with
+     the new fields.  Nothing in the coding itself changes. */
+  window.addEventListener("cs:scheme-saved", async () => {
+    if (!state.schema) return;
+    await loadSchema();
+    if (state.key && state.records && state.records.length) renderForm();
+  });
+
   /* ================================================================ boot */
   /* The start-up screen of a big project: the papers index is built on the
      first visit (tens of seconds for ~800 studies) and is cached afterwards.
@@ -7804,16 +7836,7 @@
     // state.papers is [] until then, which every handler tolerates.
     wireEvents();
     const papersReq = api("api/papers");
-    const schema = await api("api/schema");
-    state.schema = schema;
-    schema.common_fields.forEach((f) => fieldIndex.set(f.name, f));
-    Object.values(schema.modules).forEach((m) => m.fields.forEach((f) => { if (!fieldIndex.has(f.name)) fieldIndex.set(f.name, f); }));
-    condTargets.clear();
-    [schema.common_fields, schema.dv_fields,
-     ...Object.values(schema.modules).map((m) => m.fields)].forEach((list) =>
-      (list || []).forEach((f) => {
-        if (f && f.show_if && f.show_if.field) condTargets.add(f.show_if.field);
-      }));
+    await loadSchema();
     renderTabs();
     $("#form").innerHTML = "";
     const ivPanelBoot = $("#interventions-panel");
