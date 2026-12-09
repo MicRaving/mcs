@@ -971,27 +971,33 @@
 </dialog>
 
 <main class="workspace scheme" id="view-scheme" hidden>
-  <div class="scheme-layout">
-    <aside class="scheme-left" id="scheme-left"></aside>
-    <section class="scheme-right">
-      <div class="scheme-right-head">
-        <div class="seg" id="scheme-tabs" role="tablist" aria-label="Scheme editor panes">
-          <button class="active" data-spane="field" role="tab" aria-selected="true">Field details</button>
-          <button data-spane="prompt" role="tab" aria-selected="false">Prompt</button>
-        </div>
-        <span class="grow" style="flex:1"></span>
-        <span class="pill" id="scheme-state">–</span>
-      </div>
-      <div class="scheme-right-body" id="scheme-right-body"></div>
-    </section>
-  </div>
-  <div class="scheme-problems" id="scheme-problems" hidden></div>
-  <div class="scheme-foot">
-    <span class="scheme-foot-note" id="scheme-note"></span>
-    <span class="grow" style="flex:1"></span>
-    <button class="btn ghost" id="scheme-cancel">Cancel</button>
-    <button class="btn primary" id="scheme-save">Save scheme</button>
-  </div>
+  <header class="sc-bar">
+    <button class="btn ghost sc-title" id="sc-title" type="button" aria-haspopup="menu" aria-expanded="false" title="Scheme details, load or switch schemes">
+      <span id="sc-title-text">Scheme</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-caret"/></svg>
+    </button>
+    <div class="seg sc-tabs" id="sc-tabs" role="tablist" aria-label="Parts of the scheme">
+      <button type="button" class="active" data-tab="fields" role="tab" aria-selected="true">Fields</button>
+      <button type="button" data-tab="screening" role="tab" aria-selected="false">Screening criteria</button>
+      <button type="button" data-tab="versions" role="tab" aria-selected="false">Versions</button>
+      <button type="button" data-tab="export" role="tab" aria-selected="false">Export</button>
+    </div>
+    <span class="sc-grow"></span>
+    <button class="sc-status" id="sc-status" type="button" aria-haspopup="dialog" aria-live="polite">Checking…</button>
+    <button class="btn ghost" id="sc-discard" type="button" hidden>Discard changes</button>
+    <button class="btn primary" id="sc-save" type="button">Review &amp; save</button>
+  </header>
+  <div class="sc-body" id="sc-body"></div>
+  <dialog class="sheet sc-dialog" id="sc-dialog">
+    <div class="sheet-body">
+      <h3 id="sc-dialog-title"></h3>
+      <div id="sc-dialog-body"></div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn ghost" id="sc-dialog-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="sc-dialog-ok" type="button">OK</button>
+    </div>
+  </dialog>
 </main>
 
 <div class="toasts" id="toasts"></div>

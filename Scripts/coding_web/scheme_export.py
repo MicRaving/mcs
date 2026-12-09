@@ -169,8 +169,18 @@ def _enum_with_null(values):
     return out
 
 
+#: How a condition's operator reads in a sentence.
+CONDITION_WORDS = {
+    "equals": "equals", "not_equals": "does not equal",
+    "in": "is one of", "not_in": "is none of", "contains": "includes",
+    "not_empty": "has a value", "empty": "is empty",
+    "gt": "is greater than", "gte": "is at least",
+    "lt": "is less than", "lte": "is at most",
+}
+
+
 def _condition_text(condition):
-    """``"<field> is <op> <value>"`` - the human reading of a condition."""
+    """``"<field> equals <value>"`` - the human reading of a condition."""
     if not isinstance(condition, dict):
         return ""
     field = _text(condition.get("field"))
@@ -182,7 +192,9 @@ def _condition_text(condition):
         rendered = _text(value)
     if not field or not op:
         return ""
-    return f"{field} is {op} {rendered}".strip()
+    if op in ("empty", "not_empty"):
+        rendered = ""
+    return f"{field} {CONDITION_WORDS.get(op, op)} {rendered}".strip()
 
 
 def _option_text(field, with_labels=True):

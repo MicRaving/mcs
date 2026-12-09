@@ -11,80 +11,109 @@ Open the **Scheme** tab to edit it.
 
 ```
 <the CodingStudio folder>/Schemes/<id>/
-    scheme.json      the blocks, fields, kinds, conditions
+    scheme.json      the sections, fields, choices, conditions
     criteria.json    the screening criteria and their rules
     manifest.json    name, version, description
-    bundle/          the same thing packaged for agents and other tools
+    bundles/         the same thing packaged for agents and other tools
 ```
 
 A project names its scheme in `Project/project.json`. Two projects can share one
 scheme; a project can switch to another without losing its codings, because the
 codings store field *names*, and the scheme keeps those names stable.
 
-## The pieces
+## The tab
 
-| Piece | What it is |
+The bar at the top has the scheme's name (open it for the name and
+description, effect-size settings, field templates, loading a scheme file and
+switching schemes), four parts, a status chip and **Review & save**.
+
+| Part | What you do there |
 |---|---|
-| **Field** | one thing you record: a name, a type, a label, an instruction |
-| **Block** | a group of fields, shown as a collapsible section of the form |
-| **Kind** | a closed field's levels — the numbers and names you pick from |
-| **Condition** | when a field or block appears (`show_if`) |
-| **Role** | what a field *means* to the pipeline, independent of its name |
-| **Criteria** | the screening criteria and the rules that pre-fill a verdict |
+| **Fields** | find a field on the left, change it in the middle, check the result on the right |
+| **Screening criteria** | the abstract and full-text criteria and their auto-approval rules |
+| **Versions** | every earlier version, with **Compare** and **Restore** |
+| **Export** | copy the AI prompts, download the files, see where the scheme is stored |
 
-### Field types
+Nothing is written until **Review & save**. It lists what changed and how many
+codings are affected. The status chip checks the draft as you type; click it
+for the list of problems and jump to one.
 
-`string`, `text`, `integer`, `number`, `boolean`, `list`, `object`, and the
-closed types: `select` (one level), `multiselect` (several).
+## A field
 
-A closed field's levels carry a **number and a name**. The form shows them merged
-(`1 - Lab`), so a coder never has to guess whether the schema wants the number or
-the word. Keep the number stable once coding has started: it is what the file
-stores.
+| In the editor | Meaning |
+|---|---|
+| **Question shown to coders** | the label in the coding form |
+| **Help (behind ⓘ)** | what a coder reads when unsure |
+| **Answer type** | One choice, Several, Number, Text or Yes/No |
+| **Choices** | code (what is stored), label (what is shown), explanation, and how many records use the code |
+| **Shown** | always, or only when another answer says so |
+| **Required** | always, or only in some cases |
+| **Place in the result row** | Outcome, Comparison, Numbers or Details, optionally behind *More* |
+| **Technical** | stored name, what the analysis reads it as, moderator, section, order, delete |
 
-### Conditions
+On the right: the field as coders see it, how the corpus has answered it, and
+its line in the AI prompt (with an extra instruction only AI coders read).
 
-A condition is written against other fields, for example `design == 2` or
-`intervention_type in [1, 3]`. Put it on a field or on a whole block, and the
-form only shows that part when the condition holds. Conditions are what keeps a
-long form short: you see the questions that apply to *this* paper.
+In the list on the left, a lock marks a field the analysis reads, and a dot
+marks a field with a problem. Sections are renamed, ordered and deleted from
+the `⋯` beside their name.
+
+A closed field's explanations are kept inside its help text, one line per
+choice (`1 - Lab: tested in a laboratory`). The editor shows them in the
+Choices table.
 
 ### Roles
 
 A field's name is yours to choose; its **role** is the contract with the
-analysis. The pipeline asks for *the field with the `eligible_primary` role*, not
-for a field called `eligible_primary`. That is what lets a scheme rename its
-fields without breaking the pipeline — and why changing a role is a bigger
-decision than renaming a field.
+analysis (*Analysis reads this as* under Technical). The pipeline asks for the
+field with a role, not for a field with a particular name. Changing a role is a
+bigger decision than renaming a field.
 
-## Editing
+## What the coding form shows
 
-* **Rename** a field or a block in place.
-* **Reorder** blocks by dragging the handle, and fields by dragging them within
-  their block.
-* **Delete** a field or block with the bin. Deleting a field that codings already
-  use does not delete their data; it stops the form from showing it.
-* **Add** a field, a block, a level, a condition, a criterion.
-* **Screening** (the toggle at the top of the left bar) is where the inclusion
-  criteria, their verdict values and their auto-approval rules are edited.
+The form takes its fields, their sections, their places in a result row and the
+intervention modules from the scheme, and picks up a save without a restart.
+The only fields it never offers are internal ones that something else writes:
+`Fully_Within`, `source_span`, `data_available`, the three corresponding-author
+fields and the retired `Covariates` (`INTERNAL_FIELDS` in
+`Scripts/scheme_legacy.py`).
 
-The editor refuses to save a scheme that would not render: a duplicate field
-name, a condition pointing at a field that does not exist, a level without a
-value. A broken *regular expression* in a rule is only a warning — that rule is
-skipped, the rest still works.
+Some field names are used by more than one intervention module. The scheme
+keeps one definition per name; the extra memberships and their module-specific
+wording come from the original `schema.json`.
 
-## The bundle
+Two settings are saved but not yet applied by the form: a condition on a whole
+**section**, and **Required only in some cases**.
 
-`Schemes/<id>/bundle/` holds the scheme as machine-readable files: the scheme
-itself, a JSON Schema, the prompt an agent should code with, the screening
-prompt, and an OpenAPI description of the endpoints. Regenerate it after a
-change so an agent and a person read the same definition.
+## The files
+
+`Schemes/<id>/bundles/` and the **Export** part hold the scheme as
+machine-readable files: the scheme itself, a JSON Schema, the coding prompt,
+the screening prompt and an OpenAPI description. The copied prompt includes the
+intervention modules and your unsaved changes.
+
+## Versions
+
+Each save keeps the version before it (the newest 20). **Restore** makes a
+version the current one and keeps what you had as a new version; restoring
+never removes one.
 
 ## Things to be careful about
 
-* **Renaming a field** breaks nothing in existing codings (the file keeps the old
-  key) but the form will look empty for that field. Prefer adding a new field.
-* **Changing a level's number** silently changes the meaning of every coding
-  that used it.
+* **A field that holds answers** (in the corpus or in coder files) keeps its
+  stored name, because saved codings are not rewritten: change the *Question
+  shown to coders* instead. It also cannot move between the experiment
+  (study and module fields) and the result row. Moving it to another section
+  or module, or to another place in the result row, is fine. A coding file
+  that cannot be read, or is not downloaded, locks every field.
+* **Changing a choice's code** changes the meaning of every coding that used
+  it.
+* **Deleting a field** leaves the stored values in the files; the form just no
+  longer shows them.
 * **Deleting a criterion** that screening already used leaves old verdicts
-  orphaned. Retire criteria rather than deleting them mid-project.
+  without a criterion.
+
+The save is refused when the scheme would not work: two fields with the same
+stored name, two choices with the same code, or a condition pointing at a field
+that does not exist. A broken rule expression in a screening criterion is only
+a warning: that rule is skipped.

@@ -23,7 +23,7 @@
     {
       "id": "scheme",
       "title": "The scheme",
-      "summary": "Fields, blocks, kinds, conditions, criteria."
+      "summary": "Fields, choices, criteria, versions, export."
     },
     {
       "id": "agreement",
