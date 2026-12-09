@@ -38,10 +38,10 @@ CHANGES = [
     change(0, "posttest_type", None, 1, "policy", "P-timing"),
     change(0, "contrast_type", 1, 2, "policy", "P-control"),
     change(None, "control_group_type", 1, 3),                                # record level
-    change(0, "eligible_primary", 1, 0, "policy", "P-scope"),                # held
+    change(0, "eligible_primary", 1, 0, "policy", "P-scope"),                # approved: scope
     change(0, "dv_domain", None, "trust", "judgement"),                      # held
     change(None, "Fulltext_Exclusion_Criterion", None, "C1", "judgement"),   # held
-    change(0, "veracity_basis", None, "combined", "policy", "P-onesided"),   # held (own switch)
+    change(0, "veracity_basis", None, "combined", "policy", "P-onesided"),   # approved
     change(2, "eligible_primary", 1, 0, "policy", "P-double",
            why="Item of the composite in row 0 (P-double keeps the total)."),
     change(1, "eligible_primary", 1, 0, "policy", "P-double", why="Item of row 0."),
@@ -94,20 +94,21 @@ def test_only_the_approved_changes_are_applied(project):
     assert dvs[0]["yi"] == 0.35 and dvs[0]["posttest_type"] == 1 and dvs[0]["contrast_type"] == 2
     assert dvs[1]["n1i"] == 50 and dvs[2]["effect_standardiser"] == "change_score"
     assert got["control_group_type"] == 3
-    # held: scope, judgement, full-text exclusion, veracity_basis
-    assert dvs[0]["eligible_primary"] == 1 and "dv_domain" not in dvs[0] and "veracity_basis" not in dvs[0]
-    assert "Fulltext_Exclusion_Criterion" not in got
+    # held: judgement, full-text exclusion (outside the owner's list)
+    assert "dv_domain" not in dvs[0] and "Fulltext_Exclusion_Criterion" not in got
+    # approved by the owner on 2026-12-09: scope and veracity_basis
+    assert dvs[0]["eligible_primary"] == 0 and dvs[0]["veracity_basis"] == "combined"
     out = outcomes(result)
-    assert out[("eligible_primary", 0, "P-scope")] == "held"
+    assert out[("eligible_primary", 0, "P-scope")] == "applied"
     assert out[("dv_domain", 0, "judgement")] == "held"
     assert out[("Fulltext_Exclusion_Criterion", None, "judgement")] == "held"
-    assert out[("veracity_basis", 0, "P-onesided")] == "held"
+    assert out[("veracity_basis", 0, "P-onesided")] == "applied"
 
 
-def test_the_veracity_basis_has_its_own_switch(project):
+def test_the_veracity_basis_can_be_left_out(project):
     root, proposals = project
-    AP.run(str(proposals), str(root), apply=True, include_veracity_basis=True)
-    assert read(root)[0]["DV_Metrics"][0]["veracity_basis"] == "combined"
+    AP.run(str(proposals), str(root), apply=True, include_veracity_basis=False)
+    assert "veracity_basis" not in read(root)[0]["DV_Metrics"][0]
 
 
 def test_a_part_is_marked_never_set_to_zero(project):
@@ -242,3 +243,71 @@ def test_the_default_pools_do_not_move_when_a_part_is_marked(project, monkeypatc
     dvs = read(root)[0]["DV_Metrics"]
     dropped = CT.aggregate_rows(dvs, prefer=False)[0]
     assert set(dropped) == {1, 2}
+
+
+# ---------------------------------------------------------------- owner decisions of 2026-12-09
+def scope_proposal(name_core, name_other):
+    rows = [dv(name_core), dv(name_other)]
+    recs = [record(rows)]
+    changes = []
+    for j in (0, 1):
+        changes += [change(j, "outcome_scope", None, "transfer", "policy", "P-scope"),
+                    change(j, "eligible_primary", 1, 0, "policy", "P-scope")]
+    return recs, {"changes": changes}
+
+
+def test_the_owner_correction_keeps_the_core_rows_core():
+    recs, prop = scope_proposal("COVID-19 vaccine knowledge (count of incorrect answers, 0-6)",
+                                "Influenza vaccine knowledge (count of incorrect answers, 0-6)")
+    study = AP.apply_study("Jones et al. (2026)", recs, prop)
+    core, other = recs[0]["DV_Metrics"]
+    assert core["outcome_scope"] == "core" and core["eligible_primary"] == 1
+    assert other["outcome_scope"] == "transfer" and other["eligible_primary"] == 0
+    assert any("OWNER OVERRIDE" in r["why"] for r in study.log)
+
+
+def test_the_override_table_touches_only_its_own_study():
+    recs, prop = scope_proposal("COVID-19 vaccine knowledge (count)", "Flu knowledge")
+    AP.apply_study("Somebody else (2026)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["outcome_scope"] == "transfer" \
+        and recs[0]["DV_Metrics"][0]["eligible_primary"] == 0
+
+
+def test_the_kobayashi_literacy_rows_are_transfer_as_proposed():
+    recs, prop = scope_proposal("HPV vaccine literacy (7 factual items, 0-7) - immediate", "Other")
+    AP.apply_study("Kobayashi et al. (2026)", recs, prop)
+    row = recs[0]["DV_Metrics"][0]
+    assert row["outcome_scope"] == "transfer" and row["eligible_primary"] == 0
+
+
+def test_the_five_owner_exclusions_are_written_on_every_record(tmp_path):
+    root = tmp_path / "p"
+    (root / "Extraction").mkdir(parents=True)
+    props = tmp_path / "props"
+    props.mkdir()
+    for key, crit in AP.OWNER_EXCLUSIONS.items():
+        two = [record([dv("A")]), record([dv("B")])]
+        two[1]["Fulltext_Exclusion_Criterion"] = []
+        (root / "Extraction" / f"{key}.json").write_text(json.dumps(two), encoding="utf-8")
+    # one key has a proposal that carries the change, the others have none (SEMENOG: empty list)
+    (props / "Okop et al. (2025).json").write_text(json.dumps({"key": "Okop et al. (2025)", "changes": [
+        change(None, "Fulltext_Exclusion_Criterion", None, "C1", "judgement")]}), encoding="utf-8")
+    result = AP.run(str(props), str(root), apply=True)
+    assert sorted(result["written"]) == sorted(AP.OWNER_EXCLUSIONS)
+    for key, crit in AP.OWNER_EXCLUSIONS.items():
+        recs = json.loads((root / "Extraction" / f"{key}.json").read_text(encoding="utf-8"))
+        assert [r["Fulltext_Exclusion_Criterion"] for r in recs] == [[crit], [crit]]
+    assert AP.run(str(props), str(root), apply=True)["written"] == []            # idempotent
+
+
+def test_no_other_full_text_exclusion_is_ever_set(project):
+    root, proposals = project           # S (2020) is not on the owner's list
+    AP.run(str(proposals), str(root), apply=True)
+    assert "Fulltext_Exclusion_Criterion" not in read(root)[0]
+
+
+def test_a_record_with_other_criteria_is_listed_not_overwritten():
+    recs = [record([dv("A")])]
+    recs[0]["Fulltext_Exclusion_Criterion"] = ["C2"]
+    study = AP.apply_study("Comer et al. (2008)", recs, {"changes": []})
+    assert recs[0]["Fulltext_Exclusion_Criterion"] == ["C2"] and study.log[0]["outcome"] == "stale"

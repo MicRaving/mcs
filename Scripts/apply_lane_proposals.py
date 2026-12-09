@@ -8,7 +8,9 @@ Input: the lane's proposal files (``<key>.json`` with ``changes``).  Output: the
 Approved (decision of 2026-12-09)
 ---------------------------------
 * kind ``rule`` - all of them;
-* kind ``policy`` with P-control, P-timing, P-data, P-standardiser;
+* kind ``policy`` with P-control, P-timing, P-data, P-standardiser, P-scope (with the two owner
+  corrections of ``SCOPE_OVERRIDES``) and P-onesided (``veracity_basis``; ``--exclude-veracity-basis``
+  leaves it out);
 * P-double, **translated**: a part is never set to ``eligible_primary 0``; the row gets
   ``aggregate_role = part`` and ``part_of`` (the pipeline pools the total by default and the
   parts with ``PREFER_PARTS=1``; ``Scripts/validate_aggregates.py``).  Only where the total
@@ -18,9 +20,18 @@ Approved (decision of 2026-12-09)
   anyway (the default pools then equal the plain ``eligible_primary 0`` result);
 * new and removed rows only as part of an approved change - they are listed in the report.
 
-Not applied (counted and listed as ``held``): P-scope, every ``judgement``, every change to
-``Fulltext_Exclusion_Criterion``, any other policy.  ``veracity_basis`` changes (P-onesided) are
-a separate switch, off: ``--include-veracity-basis``.
+* the full-text exclusions of ``OWNER_EXCLUSIONS`` - the five studies the owner approved
+  (2026-12-09), written on EVERY record of the canonical file as a one-item list, whether or not
+  the proposal files carry the change.
+
+Not applied (counted and listed as ``held``): every ``judgement``, every other change to
+``Fulltext_Exclusion_Criterion`` (the owner list above is the only way to set one), any other
+policy.
+
+Owner corrections to P-scope (``SCOPE_OVERRIDES``, a table in this file, not an edit of the
+proposal files): Jones et al. (2026) "COVID-19 vaccine knowledge" rows are CORE (``outcome_scope
+core``, ``eligible_primary`` stays 1); Kobayashi et al. (2026) "HPV vaccine literacy (7 factual
+items)" is transfer, as proposed.
 
 Safety
 ------
@@ -57,7 +68,35 @@ try:
 except Exception:
     pass
 
-APPROVED_POLICIES = ("P-control", "P-timing", "P-data", "P-standardiser", "P-double")
+APPROVED_POLICIES = ("P-control", "P-timing", "P-data", "P-standardiser", "P-double", "P-scope",
+                     "P-onesided")
+
+#: Owner decision 2026-12-09 on P-scope: per study key, the rows (matched on a substring of the
+#: row's ``dv_name``) whose scope fields are NOT what the proposal says.  ``fields`` replaces the
+#: ``new`` value of the proposal's change of that field; a field the table does not name stays as
+#: proposed.  Jones: the COVID-19 knowledge rows are core, so ``eligible_primary`` is not dropped.
+#: Kobayashi: confirmed as proposed (listed so the decision is on the record).
+SCOPE_OVERRIDES = {
+    "Jones et al. (2026)": [
+        {"match": "COVID-19 vaccine knowledge",
+         "fields": {"outcome_scope": "core", "eligible_primary": 1},
+         "note": "owner 2026-12-09: core, not transfer"}],
+    "Kobayashi et al. (2026)": [
+        {"match": "HPV vaccine literacy (7 factual items",
+         "fields": {"outcome_scope": "transfer", "eligible_primary": 0},
+         "note": "owner 2026-12-09: transfer, as proposed"}],
+}
+
+#: Owner decision 2026-12-09: full-text exclusions, written on every record of the canonical
+#: file.  Only these five; every other ``Fulltext_Exclusion_Criterion`` proposal stays held.
+OWNER_EXCLUSIONS = {
+    "Comer et al. (2008)": "domain_mismatch",
+    "Tjaden & Gninafon (2022)": "domain_mismatch",
+    "Schreurs & Vandenbosch (2026)": "domain_mismatch",
+    "SEMENOG et al. (2020)": "domain_mismatch",
+    "Okop et al. (2025)": "C1",
+}
+CRITERION_FIELD = "Fulltext_Exclusion_Criterion"
 NOTE_TAG = "Lane corrections"
 LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reason", "old", "new",
             "current", "why"]
@@ -65,16 +104,17 @@ SPECIAL = ("<new row>", "<remove row>")
 
 
 # ------------------------------------------------------------------ what is approved
-def classify(change, include_veracity_basis=False, skip_policies=()):
+def classify(change, include_veracity_basis=True, skip_policies=()):
     """``(approved, reason)`` for one proposed change, before the file is looked at."""
     field, kind, policy = change.get("field"), change.get("kind"), change.get("policy") or ""
     if (policy or kind) in skip_policies:
         return False, f"held: {policy or kind} skipped on request"
-    if field == "Fulltext_Exclusion_Criterion":
-        return False, "held: full-text exclusion"
+    if field == CRITERION_FIELD:
+        return False, "held: full-text exclusion (only the owner's list sets one)"
     if field == "veracity_basis":
-        return (include_veracity_basis and kind != "judgement",
-                "held: veracity_basis (--include-veracity-basis)")
+        return (include_veracity_basis and kind in ("rule", "policy"),
+                "held: veracity_basis (--exclude-veracity-basis)" if not include_veracity_basis
+                else "held: veracity_basis proposed as a judgement")
     if kind == "rule":
         return True, ""
     if kind == "policy":
@@ -176,19 +216,23 @@ def referenced_rows(why, record):
     return found
 
 
-def find_total(recs, record, row, why, parts):
+def find_total(recs, record, row, why, parts, original=None):
     """The ``dv_name`` of the total a part belongs to, or ``""``.
 
     Rows the explanation names come first (an eligible row that is no part), then a row of the
     same outcome name in the part's own comparison (a subgroup of the full sample).  A part
-    whose total cannot be found says so by an empty ``part_of``.
+    whose total cannot be found says so by an empty ``part_of``.  "Eligible" is read from the file
+    as it was BEFORE this run (``original``): a total the scope policy takes out of the pool is
+    still the total of its parts.
     """
+    original = original or recs
     dvs = recs[record]["DV_Metrics"]
     me = dvs[row]
 
     def eligible(i, j):
         return (i, j) not in parts and (i, j) != (record, row) and 0 <= i < len(recs) \
-            and 0 <= j < len(recs[i]["DV_Metrics"]) and recs[i]["DV_Metrics"][j].get("eligible_primary") == 1
+            and 0 <= j < len(recs[i]["DV_Metrics"]) and i < len(original) \
+            and j < len(original[i]["DV_Metrics"]) and original[i]["DV_Metrics"][j].get("eligible_primary") == 1
 
     named = [recs[i]["DV_Metrics"][j] for i, j in sorted(referenced_rows(why, record)) if eligible(i, j)]
     if named:
@@ -279,6 +323,23 @@ class Study:
             self.touched[i][label] += 1
             self.note(change, "applied", "row removed", obj.get("dv_name"))
 
+    def owner_exclusion(self, criterion):
+        """The owner's full-text exclusion on EVERY record of the file."""
+        for i, rec in enumerate(self.recs):
+            change = {"record": i, "row": None, "field": CRITERION_FIELD, "old": None,
+                      "new": [criterion], "kind": "owner", "policy": "owner-exclusion",
+                      "why": "owner decision 2026-12-09"}
+            current = rec.get(CRITERION_FIELD)
+            have = current if isinstance(current, list) else ([current] if not blank(current) else [])
+            if criterion in have:
+                self.note(change, "already", "", current)
+            elif have:
+                self.note(change, "stale", "the record already carries other criteria", current)
+            else:
+                rec[CRITERION_FIELD] = [criterion]
+                self.touched[i]["owner-exclusion"] += 1
+                self.note(change, "applied", "", current)
+
     def translate_double(self, change, without_total="hold"):
         """P-double: ``aggregate_role = part`` (+ ``part_of``), never ``eligible_primary 0``."""
         obj, i, why = self.target(change)
@@ -294,7 +355,7 @@ class Study:
         if obj.get("eligible_primary") != 1 and not same(obj.get("eligible_primary"), change.get("old")):
             self.note(change, "stale", "the row is no longer a primary result", obj.get("eligible_primary"))
             return
-        total = find_total(self.recs, i, change["row"], change.get("why"), self.parts)
+        total = find_total(self.recs, i, change["row"], change.get("why"), self.parts, self.original)
         if not total and without_total != "part":
             self.note(change, "held", "held: P-double without an identifiable total "
                                       "(--double-without-total part marks it a part anyway)",
@@ -313,16 +374,37 @@ def _short(value):
     return text if len(text) <= 120 else text[:117] + "..."
 
 
-def apply_study(key, recs, proposal, include_veracity_basis=False, without_total="hold",
-                skip_policies=()):
+def scope_override(key, recs, change):
+    """The owner's correction of a P-scope change, or ``None``: ``(note, fields)``."""
+    if change.get("policy") != "P-scope" or change.get("row") is None:
+        return None
+    try:
+        name = str(recs[change["record"]]["DV_Metrics"][change["row"]].get("dv_name") or "").lower()
+    except (IndexError, KeyError, TypeError):
+        return None
+    for entry in SCOPE_OVERRIDES.get(key, ()):
+        if entry["match"].lower() in name and change.get("field") in entry["fields"]:
+            return entry["note"], entry["fields"]
+    return None
+
+
+def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="hold",
+                skip_policies=(), owner_exclusions=True):
     """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log."""
     study = Study(key, recs)
     plain, doubles, news, removes = [], [], [], []
     for change in proposal.get("changes") or []:
         ok, reason = classify(change, include_veracity_basis, skip_policies)
         if not ok:
+            if change.get("field") == CRITERION_FIELD and key in OWNER_EXCLUSIONS and owner_exclusions:
+                reason = "held here: the owner exclusion list sets it on every record"
             study.note(change, "held", reason)
             continue
+        override = scope_override(key, recs, change)
+        if override:
+            note, fields = override
+            change = dict(change, new=fields[change["field"]], why=f"OWNER OVERRIDE ({note}). "
+                                                                       + (change.get("why") or ""))
         field, policy = change.get("field"), change.get("policy") or ""
         label = policy if policy else "rule"
         if policy == "P-double" and field == "eligible_primary":
@@ -352,6 +434,8 @@ def apply_study(key, recs, proposal, include_veracity_basis=False, without_total
         study.remove_row(change, label, removals)
     for i, j in sorted(set(removals), reverse=True):
         del study.recs[i]["DV_Metrics"][j]
+    if owner_exclusions and key in OWNER_EXCLUSIONS and "owner-exclusion" not in skip_policies:
+        study.owner_exclusion(OWNER_EXCLUSIONS[key])
     return study
 
 
@@ -368,13 +452,14 @@ def provenance(study, proposal_name):
 
 
 # ------------------------------------------------------------------ the run
-def run(proposals, root, apply=False, keys=None, include_veracity_basis=False, include_running=False,
-        out=None, stamp=None, without_total="hold", skip_policies=()):
+def run(proposals, root, apply=False, keys=None, include_veracity_basis=True, include_running=False,
+        out=None, stamp=None, without_total="hold", skip_policies=(), owner_exclusions=True):
     stamp = stamp or date.today().isoformat()
     extraction = os.path.join(root, "Extraction")
     busy = set() if include_running else busy_keys(root)
     log, per_key, written, notes = [], {}, [], []
     files = sorted(glob.glob(os.path.join(proposals, "*.json")))
+    items, have = [], set()
     for path in files:
         try:
             with open(path, encoding="utf-8") as fh:
@@ -385,6 +470,13 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=False, i
         if not isinstance(proposal, dict) or "changes" not in proposal or "key" not in proposal:
             notes.append((os.path.basename(path), "not a proposal"))
             continue
+        items.append((path, proposal))
+        have.add(proposal["key"])
+    if owner_exclusions:                       # an excluded study needs no proposal file
+        for key in OWNER_EXCLUSIONS:
+            if key not in have:
+                items.append((os.path.join(proposals, key + ".json"), {"key": key, "changes": []}))
+    for path, proposal in items:
         key = proposal["key"]
         if keys and key not in keys:
             continue
@@ -401,7 +493,8 @@ def run(proposals, root, apply=False, keys=None, include_veracity_basis=False, i
         data = json.loads(text.lstrip("﻿"))
         fmt = detect_format(text, data)
         recs = data if isinstance(data, list) else [data]
-        study = apply_study(key, recs, proposal, include_veracity_basis, without_total, skip_policies)
+        study = apply_study(key, recs, proposal, include_veracity_basis, without_total, skip_policies,
+                            owner_exclusions)
         study.round = proposal.get("round")
         counts = Counter(r["outcome"] for r in study.log)
         status = "unchanged"
@@ -483,8 +576,10 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true", help="write (default: dry run)")
     ap.add_argument("--out", default=None, help="folder for lane_apply_log.csv (default: none)")
     ap.add_argument("--key", action="append", help="only this study key (repeatable)")
-    ap.add_argument("--include-veracity-basis", action="store_true",
-                    help="also apply changes that set veracity_basis (P-onesided; off)")
+    ap.add_argument("--exclude-veracity-basis", action="store_true",
+                    help="leave the changes that set veracity_basis (P-onesided) out")
+    ap.add_argument("--no-owner-exclusions", action="store_true",
+                    help="do not write the owner's full-text exclusions (OWNER_EXCLUSIONS)")
     ap.add_argument("--double-without-total", choices=("hold", "part"), default="hold",
                     help="a P-double row with no identifiable total: hold it (default) or mark it "
                          "a part anyway")
@@ -495,7 +590,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     result = run(os.path.abspath(args.proposals), os.path.abspath(args.root), apply=args.apply,
                  keys=set(args.key) if args.key else None,
-                 include_veracity_basis=args.include_veracity_basis,
+                 include_veracity_basis=not args.exclude_veracity_basis,
+                 owner_exclusions=not args.no_owner_exclusions,
                  include_running=args.include_running, without_total=args.double_without_total,
                  skip_policies=tuple(args.skip_policy),
                  out=os.path.abspath(args.out) if args.out else None)
