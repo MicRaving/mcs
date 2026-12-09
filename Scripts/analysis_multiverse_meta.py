@@ -162,11 +162,11 @@ def timing(dv):
     (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
     ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
     marks a posttest; 2 ("delayed") makes a posttest a follow-up
-    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` names the timing of the
-    immediate posttest or the length of an intervention as often as a delay, so
-    only the term "follow-up" itself counts there ("followers" does not).
+    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` is a
+    last resort: it counts only when neither timepoint field names a measurement
+    and no ``posttest_type`` is coded, and then only the term "follow-up" itself.
     """
-    pre = post = follow = delayed = False
+    pre = post = follow = delayed = named = False
     kind = CT.pretest_only_kind(dv)
     if kind == "baseline":
         return False, False, False
@@ -176,6 +176,7 @@ def timing(dv):
         # a cross-sectional measurement is the study's posttest, not a pretest
         if text in ("", "none", "nan", "cross_sectional", "cross-sectional"):
             continue
+        named = True
         bucket = SC.classify_timepoint(raw, dv=dv)
         post = post or bucket == "post" or CT.says_post(text)
         follow = follow or bucket == "followup"
@@ -186,8 +187,9 @@ def timing(dv):
         pre = False
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
-    follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
-              or CT.is_delayed_posttest(dv))
+    uncoded = not named and str(dv.get("posttest_type") or "").strip() in ("", "None", "nan")
+    follow = (follow or (delayed and not post) or CT.is_delayed_posttest(dv)
+              or (uncoded and CT.says_followup(dv.get("comparison_label"))))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
     return bool(post), bool(follow), bool(spans)
 
