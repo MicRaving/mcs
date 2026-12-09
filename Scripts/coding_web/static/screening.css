@@ -131,7 +131,7 @@ body.view-screening #merge-btn { display: inline-flex !important; }
 .screen-keys .kbd { margin: 0 1px; }
 
 /* ------------------------------------------------------------ right viewer */
-#screen-viewer { padding: 14px 16px 28px; overflow: auto; transition: opacity .12s; }
+#screen-viewer, #recall-viewer { padding: 14px 16px 28px; overflow: auto; transition: opacity .12s; }
 #screen-viewer.loading { opacity: .45; cursor: progress; }
 .screen-abstract { font-size: 15px; line-height: 1.7; white-space: pre-wrap; }
 .screen-abstract .screen-abs-label {
@@ -185,3 +185,28 @@ body.view-screening #merge-btn { display: inline-flex !important; }
 .records-table small { display: block; color: var(--muted); overflow: hidden; max-width: 340px; white-space: nowrap; text-overflow: ellipsis; }
 .records-table tr.dup td { opacity: .55; }
 .records-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ------------------------------------------------------------ recall check */
+#view-recall[hidden] { display: none !important; }
+.recall-mode { display: flex; margin-bottom: 8px; }
+.recall-mode .recall-mode-btn { flex: 1; }
+.recall-mode .recall-mode-btn[hidden] { display: none; }
+.recall-mode .recall-mode-btn.active { background: var(--accent-soft); color: var(--accent-ink); }
+.recall-results { grid-column: 2 / -1; grid-row: 1 / -1; overflow: auto; padding: 18px 24px 32px; display: none; }
+#view-recall.showing-results .recall-results { display: block; }
+#view-recall.showing-results .pane.mid, #view-recall.showing-results .pane.right { display: none; }
+.recall-results h2 { margin: 0 0 8px; font-size: 18px; }
+.recall-results h3 { margin: 18px 0 6px; font-size: 14px; }
+.recall-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.recall-kpis > div { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); padding: 10px 12px; }
+.recall-kpis b { display: block; font-family: var(--serif); font-size: 22px; }
+.recall-kpis span { font-size: 12px; color: var(--muted); }
+.recall-rater { display: flex; gap: 8px; align-items: center; font-size: 12.5px; margin: 6px 0; }
+.recall-results table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.recall-results tr.total td { font-weight: 700; border-top: 2px solid var(--line-2); }
+.recall-results .records-table { max-height: none; margin: 8px 0; }
+@media (max-width: 1340px) { .recall-results { grid-column: 1 / -1; grid-row: 2; } .recall-kpis { grid-template-columns: 1fr; } }
+/* the screening buttons of the top bar mean nothing while checking recall */
+body.recall-mode #save-btn, body.recall-mode #merge-btn, body.recall-mode #blind-btn,
+body.recall-mode #shuffle-btn, body.recall-mode #coder-mode { display: none !important; }
+#view-recall.showing-results :is(#recall-filters, #recall-progress, #recall-list) { display: none; }

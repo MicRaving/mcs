@@ -7,18 +7,23 @@ decided about 40.
 ## Run
 
 ```
-python Scripts/screening_recall_audit.py                    # 200 top-ranked + 300 sampled
-python Scripts/screening_recall_audit.py --also-check C2    # + every C2-only exclusion (recommended)
-python Scripts/screening_recall_audit.py --evaluate         # after the verdicts are filled in
+python Scripts/screening_recall_audit.py             # 200 top-ranked + 600 sampled + every C2-only exclusion
+python Scripts/screening_recall_audit.py --evaluate  # after people have checked records
 ```
 
-Fill `human_verdict` in `Results/screening_recall_check.csv` with `include`, `unsure` or `exclude`,
-judging title and abstract against the abstract criteria (open the full text where the abstract
-cannot decide).  The list is in random order and shows no rank, score, stratum or screener verdict;
-those are in `screening_recall_key.csv`, which the person checking should not open.  A partly
-filled list can be evaluated; a list with verdicts is never overwritten.  While abstract screening
-is blinded, these files are hidden from coders in the online project.  The list itself consists of
-exclusions only, so the person knows that much.
+The check is done in the app: **Screening, Recall check**.  Every screener sees the records in
+their own random order, with no rank, score, stratum or screener verdict, and answers include,
+unsure or exclude (keys Y, U, N).  The answers are stored per person in
+`Screening/recall - <Tag>.json`, apart from their normal screening and never in the master.
+The project owner sees the estimate there, per person.  `--evaluate` gives the same numbers
+(both call `estimate()`).  The CSV `Results/screening_recall_check.csv` has the same list for
+R users: fill `human_verdict` with `include`, `unsure` or `exclude` and `--evaluate` reads it as one more
+rater.  A partly checked list can be evaluated; a list with answers is never overwritten.
+`screening_recall_list.json` (with the stratum) is what the app reads; `screening_recall_key.csv`
+holds the same strata and the person checking should not open it.  While abstract screening is
+blinded, these files are hidden from coders in the online project, so a screener gets the Recall
+check once the owner ends the blinding.  The list itself consists of exclusions only, so the person
+knows that much.
 
 ## What the classifier learns, and what it cannot
 
@@ -47,17 +52,17 @@ Observed on the corpus of December 2026:
 * All exclusions: the counts plus the sampled rate times the size of the sampled part.
   Screening recall = works passed / (works passed + estimated misses).
 
-With 300 sampled records and no miss among them, the upper bound for the sampled part is 1.0 %,
-which is still about 260 works.  A tighter statement needs a larger `--sample`
-(1,000 records: 0.3 %).
+With 600 sampled records and no miss among them, the upper bound for the sampled part is 0.5 %
+(300 records: 1.0 %); a tighter statement needs a larger `--sample` (1,000 records: 0.3 %).
+The estimate is per person: two screeners checking the same list give two estimates, not one.
 
 ## Reporting it
 
 > Abstract screening was performed by a language model.  To estimate its miss rate, a classifier
 > (TF-IDF, logistic regression; 5-fold cross-validated AUC = [auc]) trained on the screening
 > decisions ranked the excluded records.  A human rater, blind to the ranking, re-screened the
-> [200] highest-ranked exclusions and a random sample of [300] of the remaining [N] excluded
-> works, stratified by score.  [k] and [m] of them respectively should have passed to full text,
+> [200] highest-ranked exclusions, every exclusion made on the control-group criterion alone [m2] and a
+> random sample of [600] of the remaining [N] excluded works, stratified by score.  [k] and [m] of them respectively should have passed to full text,
 > giving an estimated miss rate of [x] % of exclusions (one-sided 95 % upper bound [u] %) and an
 > estimated screening recall of [r] % (lower bound [l] %).
 

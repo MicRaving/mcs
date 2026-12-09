@@ -67,6 +67,7 @@ CODER_ROUTE_PREFIXES = (
     "/api/harmonizer_agreement/",
     "/api/assignments/",
     "/api/screening/",
+    "/api/recall/",
     "/api/fulltext/",
 )
 

@@ -179,14 +179,15 @@ def screening_decisions(root):
     """``[(tag, {uid: record})]`` in application order (oldest file first).
 
     Only ``Screening/<Tag>.json`` files are abstract decisions; the full-text
-    files of that folder (``fulltext_agreed.json``, ``fulltext - <Tag>.json``)
+    files of that folder (``fulltext_agreed.json``, ``fulltext - <Tag>.json``,
+    the Recall check's ``recall - <Tag>.json``)
     and the non-JSON sources are skipped.
     """
     out, errors = [], []
     folder = os.path.join(root, "Screening")
     for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
         name = os.path.basename(path)
-        if name == "fulltext_agreed.json" or name.startswith("fulltext - "):
+        if name == "fulltext_agreed.json" or name.startswith(("fulltext - ", "recall - ")):
             continue
         try:
             decisions = _read_json(path)
