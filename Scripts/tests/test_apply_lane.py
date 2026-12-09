@@ -659,3 +659,39 @@ def test_b_validate_accepts_the_lane_rows_that_carry_only_pre_post_cells(tmp_pat
     cells = {k: 1.0 for k in ("m1i_pre", "sd1i_pre", "m2i_pre", "sd2i_pre", "m1i_post", "sd1i_post",
                               "m2i_post", "sd2i_post")}
     assert BV.has_fallback({"n1i": 40, "n2i": 40, **cells})
+
+
+# ---------------------------------------------------------------- owner decisions, second round (fix/overrides)
+def test_nagler_keeps_every_outcome_transfer_and_is_not_excluded():
+    rows = [dv("Counterarguing science"), dv("Science knowledge"), dv("Untouched outcome"),
+            dv("Already out", eligible_primary=0)]
+    recs = [record(rows)]
+    changes = [change(0, "outcome_scope", None, "unrelated", "policy", "P-scope"),
+               change(0, "eligible_primary", 1, 0, "policy", "P-scope"),
+               change(1, "outcome_scope", None, "unrelated", "policy", "P-scope"),
+               change(None, "Fulltext_Exclusion_Criterion", None, "domain_mismatch", "judgement")]
+    study = AP.apply_study("Nagler et al. (2023)", recs, {"changes": changes})
+    got = [(d["outcome_scope"], d["eligible_primary"]) for d in recs[0]["DV_Metrics"]]
+    assert got == [("transfer", 0), ("transfer", 1), ("transfer", 1), ("transfer", 0)]
+    assert "Fulltext_Exclusion_Criterion" not in recs[0]
+    assert "Nagler et al. (2023)" not in AP.OWNER_EXCLUSIONS
+    assert [r["outcome"] for r in study.log if r["field"] == "Fulltext_Exclusion_Criterion"] == ["held"]
+
+
+def test_the_decisions_the_proposals_already_carry_need_no_override():
+    for key in ("Tommasi et al. (2023)", "Jalbert et al. (2025)", "Hirshleifer et al. (2026)"):
+        assert key not in AP.SCOPE_OVERRIDES and key not in AP.OWNER_EXCLUSIONS
+    rows = [dv("California Critical Thinking Scale"), dv("Self-nudging: managing data"),
+            dv("Truth rating of false Tweet (pooled)"), dv("Number of shares - Misinformation posts"),
+            dv("Number of shares - Overall platform usage")]
+    recs = [record(rows)]
+    changes = [change(0, "outcome_scope", None, "unrelated", "policy", "P-scope"),
+               change(0, "eligible_primary", 1, 0, "policy", "P-scope"),
+               change(1, "outcome_scope", None, "transfer", "policy", "P-scope"),
+               change(2, "eligible_primary", 1, 0, "rule"),
+               change(3, "outcome_scope", None, "core", "policy", "P-scope"),
+               change(4, "outcome_scope", None, "unrelated", "policy", "P-scope"),
+               change(4, "eligible_primary", 1, 0, "policy", "P-scope")]
+    AP.apply_study("Whatever (2026)", recs, {"changes": changes})
+    got = [(d.get("outcome_scope"), d["eligible_primary"]) for d in recs[0]["DV_Metrics"]]
+    assert got == [("unrelated", 0), ("transfer", 1), (None, 0), ("core", 1), ("unrelated", 0)]

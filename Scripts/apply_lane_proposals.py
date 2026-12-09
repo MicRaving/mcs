@@ -29,6 +29,12 @@ Not applied (counted and listed as ``held``): every ``judgement``, every other c
 ``Fulltext_Exclusion_Criterion`` (the owner list above is the only way to set one), any other
 policy.
 
+Owner decisions of 2026-12-09 that need NO override because the proposals already say it (the
+tests keep the reading): Tommasi et al. (2023) is kept without exclusion (critical thinking
+unrelated, self-nudging transfer); Jalbert et al. (2025) keeps its individual experiments and the
+pooled "Experiment 4" rows are ineligible; Hirshleifer et al. (2026): exposure to / sharing of
+misinformation core, platform usage unrelated.
+
 Owner corrections to P-scope (``SCOPE_OVERRIDES``, a table in this file, not an edit of the
 proposal files): Jones et al. (2026) "COVID-19 vaccine knowledge" rows are CORE (``outcome_scope
 core``, ``eligible_primary`` stays 1); Kobayashi et al. (2026) "HPV vaccine literacy (7 factual
@@ -139,6 +145,12 @@ SCOPE_OVERRIDES = {
          "note": "owner 2026-12-09: guideline adherence is transfer"},
         {"match": "", "fields": {"outcome_scope": "unrelated"}, "extra": True,
          "note": "owner 2026-12-09: everything else is unrelated"}],
+    # kept (no exclusion; its domain_mismatch proposal stays held): ALL outcomes are transfer.
+    # eligible_primary stays as proposed (0 where the proposal sets it); the rows the proposal does
+    # not touch get outcome_scope transfer too.
+    "Nagler et al. (2023)": [
+        {"match": "", "fields": {"outcome_scope": "transfer"}, "extra": True,
+         "note": "owner 2026-12-09: all outcomes are transfer"}],
     # every rating of manipulativeness (manipulation / emotion discernment, technique
     # recognition) is a core outcome.  Confidence in such a rating stays transfer.
     "Pennycook et al. (2024)": [
