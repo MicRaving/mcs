@@ -674,9 +674,14 @@ list on EVERY record of the file; `study_exclusions.fulltext_excluded_keys` and 
 so these studies leave every pool and the PRISMA box "coded but excluded at full text" counts
 them.  Every judgement and every other `Fulltext_Exclusion_Criterion` proposal is held and
 listed.  Two change types need their own flag and are listed in their own report section:
-`<move row to experiment>` (`--move-rows`: new records at the end of the file with every
-record-level field copied from the source record except the `Study_ID`; the source record stays,
-possibly empty; per-sample fields such as `N_Analyzed` are copies that still have to be coded) and
+`<move row to experiment>` (`--move-rows`: a target `Study_ID` not in the file becomes a new
+record at the end with every record-level field copied from the source record except the
+`Study_ID`; one that is in the file receives the rows and the source's `Interventions` entries it
+lacks; a source record the move EMPTIES is dropped - never one that still holds rows - after the
+file is archived and with a line in the report; per-sample fields such as `N_Analyzed` of new
+records are copies that still have to be coded; a rerun finds the mark in `Rationale_Notes` and
+treats the proposal as `already`), `<field>@<Study_ID>` (a record-level change for the record with
+that id, applied after the moves) and
 `Study_ID` changes (`--swap-study-ids`: all of a key's changes atomically; `Study_ID` is the IRR
 join key, so the report names the `Codings/<Key> - *.json` files that carry the old ids and the
 tool never edits them).  The proposal files keep growing, so a dry run writes
