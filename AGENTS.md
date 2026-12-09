@@ -207,18 +207,34 @@ organisational authors are expected non-"canonical" matches).
    timepoints and `posttest_type` decide; the comparison label is read only when both timepoints
    are empty and no `posttest_type` is coded, and then only for the word "follow-up" - a word like
    "pretest" or "baseline" in a label never routes a row.
-   **The composite family rule** (`suite_common.build_primary_composite`): a DV that is
-   veracity-differentiated is coded `separate_true` / `separate_false` and is a **component**; a DV
-   that combines both veracities into one index is a **composite**; a DV that is not
-   veracity-differentiated is `other`-family and stays in the primary pool as it is. The primary
-   question is the composite (built from the component pair when both are available, otherwise the
-   directly reported composite), the secondary question is the components — a composite is never
-   pooled together with its own components.  The family comes from `score_types`, never from the
-   DV name: `composite` marks an index of BOTH veracities (a one-sided item set is
-   `separate_true` / `separate_false`, with nothing else that reads as a difference), and
-   components are paired one true to one false row, so a third set stays in the secondary strand
-   (`check_coding_rules.py`: `components_not_marked`, `component_unpaired`) - code one total row
-   for the sets and set the parts to `eligible_primary` 0 (P-double).
+   **The veracity family rule** (`suite_common.build_primary_composite`, owner decision
+   2026-12-09).  ONE coded question per outcome row, `veracity_basis`: **combined** (true and
+   false items together: a discernment difference, d' / AUC, an overall accuracy over both
+   veracities), **true_only** / **false_only** (one veracity) or **not_veracity** (a scale, an
+   attitude, a behaviour).  The computation (SDT, proportion, count, change score ...) stays in
+   `score_types`; the tokens `separate_*`, `discernment_difference` and `composite` are no longer
+   offered in the form (stored values stay readable, `legacy_options`).  The family is
+   `veracity_basis` when it is set - combined = **difference** family, true_only / false_only =
+   **component**, not_veracity = `other` - and otherwise today's `score_types` reading
+   (`contract.dv_family`), so no estimate moves until rows get the field (the correction lane
+   fills it; `Scripts/propose_veracity_basis.py` only PROPOSES values to a CSV, nothing writes a
+   coding).  The primary question is the combined index (built from a true/false component pair
+   of one comparison, otherwise the directly reported index); the secondary question is the
+   components - a combined index is never pooled together with its own components.
+   **One-sided stand-ins**: when a comparison (same D9/D9b keys) has components of ONE veracity
+   only - no combined index and no true/false pair - those components stand in for the primary
+   question and carry `one_sided = True` (spec table, pooled table, log rule `one_sided_stand_in`).
+   A stand-in is never pooled with a combined index or a pair of the same comparison, and a third
+   set beside a pair stays secondary.  The sensitivity analysis without stand-ins is the
+   `one_sided_sensitivity` sheet (suite workbook), `pb_one_sided_sensitivity.csv` and the APA table
+   "Sensitivity to One-Sided Stand-Ins" (`AM.one_sided_sensitivity_results`).  Code a total row
+   (combined) when the paper reports one, and set parts of it to `eligible_primary` 0 (P-double).
+   **Only the first measurement after the intervention is immediate** (owner, 2026-12-09): of
+   several immediate rows of one comparison and outcome (intervention, outcome, both arms,
+   contrast type, second timepoint) the one with the shortest coded `delay_weeks` is immediate,
+   every row with a longer coded delay is follow-up (`AM.later_immediate_rows`, logged as
+   `second_immediate_routed_to_followup`).  Rows without a coded delay are never moved; the rule
+   check `second_immediate` lists what the fields cannot settle.
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's

@@ -448,7 +448,8 @@ def dv_veracity(dv):
     """
     return CT.dv_veracity(dv.get("dv_name") if isinstance(dv, dict) else "",
                           (dv.get("score_types") if isinstance(dv, dict) else None),
-                          "", (dv.get("dv_domain") if isinstance(dv, dict) else None))
+                          "", (dv.get("dv_domain") if isinstance(dv, dict) else None),
+                          basis=(dv.get("veracity_basis") if isinstance(dv, dict) else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -491,7 +492,8 @@ def dv_component_side(dv):
     Thin adapter over :func:`contract.dv_component_side`.
     """
     return CT.dv_component_side(dv.get("dv_name") if isinstance(dv, dict) else "",
-                                (dv.get("score_types") if isinstance(dv, dict) else None))
+                                (dv.get("score_types") if isinstance(dv, dict) else None),
+                                basis=(dv.get("veracity_basis") if isinstance(dv, dict) else ""))
 
 
 # Metacognition / confidence is a separate strand (AGENTS.md / DR.NON_OUTCOME_DOMAINS):
@@ -545,7 +547,8 @@ def dv_family(dv):
     """
     return CT.dv_family(dv.get("dv_name") if isinstance(dv, dict) else "",
                         (dv.get("score_types") if isinstance(dv, dict) else None),
-                        (dv.get("discernment_defined_as") if isinstance(dv, dict) else ""))
+                        (dv.get("discernment_defined_as") if isinstance(dv, dict) else ""),
+                        basis=(dv.get("veracity_basis") if isinstance(dv, dict) else ""))
 
 
 def _norm_arm_label(x):
@@ -1490,7 +1493,8 @@ def borrowed_duplicates(d, native):
 
 def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None,
                             group_cols=("study_key", "experiment_id", "dv_domain"),
-                            family_col="dv_family", side_col="component_side"):
+                            family_col="dv_family", side_col="component_side",
+                            stand_in=True):
     """Route a contrast frame into a PRIMARY composite pool and a SECONDARY components strand.
 
     PI-corrected family rule (DEPENDENT_EFFECTS / Option C, 2026-09-19):
@@ -1510,13 +1514,22 @@ def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None
       never mixed into a primary model.
     * ``other``-family DVs (generic accuracy, single-item outcomes, ...) always stay
       in the primary pool; they are not components of a veracity difference.
+    * **One-sided stand-ins** (owner decision 2026-12-09): when a comparison (the same
+      grouping keys) has components of ONE veracity only - no combined index and no
+      true/false pair - those components stand in for the primary question and are
+      marked ``one_sided``.  They are never pooled with a combined index or a pair of
+      the same comparison (those win, the components stay secondary).  ``stand_in=False``
+      leaves them out: the sensitivity analysis without stand-ins.
 
     Returns ``(primary, secondary, log, stats)``.  ``log`` is a list of
-    suppressed/derouted contrast records; ``stats`` counts the derived composites.
+    suppressed/derouted contrast records; ``stats`` counts the derived composites and
+    the stand-ins (``stand_in_rows`` / ``stand_in_cells``).  The primary frame carries
+    a boolean ``one_sided`` column.
     """
     if df is None or not len(df):
         return (df.copy() if df is not None else pd.DataFrame()), pd.DataFrame(), [], {}
     d = df.copy().reset_index(drop=True)
+    d["one_sided"] = False
     for c in (family_col, side_col):
         if c not in d.columns:
             d[c] = "" if c == side_col else DV_FAMILY_OTHER
@@ -1555,14 +1568,15 @@ def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None
     primary_labels, secondary_labels = [], []
     stats = {"derived_composite_pairs": 0, "cells_with_derived": 0,
              "cells_with_pair": 0, "cells": 0,
-             "derived_pairs_cross_intervention": 0}
+             "derived_pairs_cross_intervention": 0,
+             "stand_in_rows": 0, "stand_in_cells": 0}
 
-    def rec(row, rule):
+    def rec(row, rule, strand="components_sensitivity"):
         log.append({"study_key": row.get("study_key"), "experiment_id": row.get("experiment_id"),
                     "dv_domain": row.get("dv_domain"), "spec": row.get("spec"),
                     "exclusions": row.get("exclusions"), "dv_name": row.get("dv_name"),
                     "contrast_id": row.get("contrast_id"), "family": row.get(family_col),
-                    "rule": rule, "strand": "components_sensitivity"})
+                    "rule": rule, "strand": strand})
 
     grouped = list(d.groupby(keys, dropna=False, sort=False)) if keys else [((), d)]
     for _key, g in grouped:
@@ -1665,6 +1679,16 @@ def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None
             for l in t_lab + f_lab:
                 secondary_labels.append(l)
                 rec(d.loc[l], "components_moved_to_secondary")
+        elif stand_in and bool(t_lab) != bool(f_lab):
+            # components of one veracity and nothing else of this comparison: they
+            # stand in for the combined index, marked, and stay in the components strand
+            primary_labels += list(glab[is_o]) + t_lab + f_lab
+            stats["stand_in_cells"] += 1
+            for l in t_lab + f_lab:
+                d.loc[l, "one_sided"] = True
+                stats["stand_in_rows"] += 1
+                secondary_labels.append(l)
+                rec(d.loc[l], "one_sided_stand_in", "primary_stand_in")
         else:
             primary_labels += list(glab[is_o])
             for l in t_lab + f_lab:
@@ -2321,6 +2345,10 @@ def _normalize_specs(df, layer_hint):
         df["dv_family"] = DV_FAMILY_OTHER
     if "component_side" not in df.columns:
         df["component_side"] = ""
+    if "one_sided" not in df.columns:
+        df["one_sided"] = False
+    df["one_sided"] = df["one_sided"].map(
+        lambda v: str(v).strip().lower() in ("true", "1", "1.0")).astype(bool)
     if "effect_type_reported" not in df.columns:
         df["effect_type_reported"] = ""
     if "cluster_id" not in df.columns:
@@ -2432,7 +2460,7 @@ def _specs_stale(path, layer="meta"):
     table.
     """
     try:
-        if layer == "meta" and not _specs_has_cols(path, ("r_used",)):
+        if layer == "meta" and not _specs_has_cols(path, ("r_used", "one_sided")):
             return True
         return os.path.getmtime(path) < _newest_spec_input_mtime(layer)
     except OSError:
@@ -2459,7 +2487,7 @@ def ensure_specs(force=False):
     # Rebuild such a file in place so the spec-based pool and metaanalysis.xlsx
     # agree (the builder is now the workbook's own derivation).
     meta_schema_old = (os.path.exists(META_SPECS)
-                       and not _specs_has_cols(META_SPECS, ("r_used",)))
+                       and not _specs_has_cols(META_SPECS, ("r_used", "one_sided")))
     if force or not _specs_usable(META_SPECS) or meta_stale or fw_meta_mismatch or meta_schema_old:
         why = ("forced" if force else "pre-unification schema" if meta_schema_old
                else "stale" if meta_stale

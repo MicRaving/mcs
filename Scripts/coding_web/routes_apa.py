@@ -1467,7 +1467,7 @@ def _apa_context(payload):
                + " The most common level is the reference category. A study with several codes "
                  "for one moderator was assigned its first code.")
     subgroup_keys = {"domain", "intervention", "data_available", "metric", "r_sensitivity",
-                     "exclusions", "leave_one_out"}
+                     "one_sided", "exclusions", "leave_one_out"}
     if subgroup_keys & set(analyses) and (use_stored or domain_ok):
         refs.add("dl")
         method("Subgroup and sensitivity analyses",
@@ -1721,6 +1721,7 @@ def _apa_context(payload):
     _stored_sections = [("domain", "outcome domain"), ("intervention", "intervention type"),
                         ("data_available", "primary-data availability"),
                         ("metric", "effect-size metric"), ("r_sensitivity", "pretest correlation"),
+                        ("one_sided", "one-sided stand-ins"),
                         ("exclusions", "author exclusions"), ("leave_one_out", "leave-one-out"),
                         ("bias", "publication bias")]
     omitted = [label for key, label in _stored_sections
@@ -1779,6 +1780,24 @@ def _apa_context(payload):
         else:
             sub_paras.append("Sensitivity to the assumed pretest–posttest correlation is not "
                              "reported: the stored tables hold only one value of r.")
+    if "one_sided" in analyses and layer == "meta" and use_stored:
+        both = stored("pb_one_sided_sensitivity.csv")
+        if len({r.get("scenario") for r in both}) > 1:
+            t = [dict({"Reading of the primary question": r.get("scenario"), "k": _n(r.get("k")),
+                       "Studies": _n(r.get("n_studies")), "Stand-ins": _n(r.get("n_stand_in"))},
+                      **est_ci(r)) for r in both]
+            sub_tables.append({
+                "title": "Sensitivity to One-Sided Stand-Ins",
+                "columns": ["Reading of the primary question", "k", "Studies", "Stand-ins",
+                            "Estimate", "95% CI"], "rows": t,
+                "note": dl_note + " A comparison measured only on true or only on false items "
+                                  "stands in for the combined index (a discernment difference, "
+                                  "d', an overall accuracy) when it has neither a combined index "
+                                  "nor a true/false pair; the second line leaves those "
+                                  "comparisons out."})
+        else:
+            sub_paras.append("Sensitivity to one-sided stand-ins is not reported: the stored "
+                             "tables hold only one reading of the primary question.")
     if "exclusions" in analyses and use_stored:
         # one stored row compares both settings
         t = [{"k (applied)": _n(r.get("on_k")), "Estimate (applied)": _ap_num(r.get("on_est")),

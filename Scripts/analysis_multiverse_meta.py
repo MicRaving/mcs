@@ -95,6 +95,9 @@ STD_DROPPED = []
 DUPLICATE_ROWS = {}
 #: eligible rows of the last load whose value is an unadjusted conversion of an adjusted F
 ADJUSTED_F = []
+#: eligible rows of the last load that are a LATER measurement of an immediate posttest
+#: (same comparison and outcome, a longer coded delay): routed to the follow-up question
+LATER_IMMEDIATE = []
 #: eligible rows of the last load converted to the raw-score SD, rows whose coding
 #: says the paper does not name the SD, and reported changes with the field empty
 CONVERTED = []
@@ -162,7 +165,9 @@ def timing(dv):
     (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
     ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
     marks a posttest; 2 ("delayed") makes a posttest a follow-up
-    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` is a
+    (``contract.is_delayed_posttest``).  A row marked ``_later_immediate``
+    (:func:`later_immediate_rows`) is a later measurement of an immediate posttest and
+    answers the follow-up question.  The free-text ``comparison_label`` is a
     last resort: it counts only when neither timepoint field names a measurement
     and no ``posttest_type`` is coded, and then only the term "follow-up" itself.
     """
@@ -191,7 +196,51 @@ def timing(dv):
     follow = (follow or (delayed and not post) or CT.is_delayed_posttest(dv)
               or (uncoded and CT.says_followup(dv.get("comparison_label"))))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
+    if dv.get("_later_immediate") and post and not spans:
+        return False, True, False
     return bool(post), bool(follow), bool(spans)
+
+
+def _norm_text(x):
+    return re.sub(r"[^a-z0-9]+", " ", str(x or "").lower()).strip()
+
+
+def later_immediate_rows(record):
+    """Indices of the DV rows of ``record`` that are a LATER immediate measurement.
+
+    Owner decision 2026-12-09: only the FIRST measurement after the intervention is
+    immediate; a later measurement of the same participants, even within 7 days, is
+    follow-up.  The coded fields can say so only through ``delay_weeks``: rows of one
+    comparison and outcome (intervention, outcome name, both arm labels, contrast type,
+    second timepoint) that all read as an immediate posttest and carry a coded delay
+    are ordered by it, and every row with a longer delay than the first is later.  A
+    row without a coded delay is never moved (``check_coding_rules`` flags the
+    ``second_immediate`` ones the fields cannot settle).
+    """
+    groups = {}
+    for i, dv in enumerate((record or {}).get("DV_Metrics") or []):
+        if not isinstance(dv, dict):
+            continue
+        delay = num(dv.get("delay_weeks"))
+        if np.isnan(delay) or delay < 0:
+            continue
+        post, follow, spans = timing({k: v for k, v in dv.items() if k != "_later_immediate"})
+        if not post or follow or spans:
+            continue
+        key = (str(dv.get("Intervention_ID") or ""), _norm_text(dv.get("dv_name")),
+               _norm_text(dv.get("group1_label")), _norm_text(dv.get("group2_label")),
+               str(dv.get("contrast_type")), _norm_text(dv.get("timepoint_2")))
+        groups.setdefault(key, []).append((delay, i))
+    later = set()
+    for members in groups.values():
+        first = min(delay for delay, _i in members)
+        later |= {i for delay, i in members if delay > first + 1e-9}
+    return later
+
+
+def mark_later(dv, index, later):
+    """``dv`` marked as a later immediate measurement when its index is in ``later``."""
+    return {**dv, "_later_immediate": True} if index in later else dv
 
 
 def pol_mult(dv):
@@ -718,6 +767,9 @@ def log_refusals(rows, where):
                         ("standardiser_not_stated", STANDARDISER_NOT_STATED)):
         if found:
             AL.log(kind, where=where, count=len(found), records=list(found))
+    if LATER_IMMEDIATE:
+        AL.log("second_immediate_routed_to_followup", where=where, count=len(LATER_IMMEDIATE),
+               records=list(LATER_IMMEDIATE))
     if ADJUSTED_F:
         AL.log("adjusted_f_converted_as_unadjusted", where=where, count=len(ADJUSTED_F),
                records=list(ADJUSTED_F))
@@ -751,6 +803,7 @@ def load_contrasts(verbose=True, force=False, scope="core"):
     OMNIBUS_SKIPPED.clear()
     REFUSED.clear()
     ADJUSTED_F.clear()
+    LATER_IMMEDIATE.clear()
     CONVERTED.clear()
     STANDARDISER_UNKNOWN.clear()
     STANDARDISER_NOT_STATED.clear()
@@ -806,6 +859,7 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                         _refuse("bound to an Intervention_ID the experiment does not define",
                                 _row_ref(key, o.get("Study_ID"), i + 1, dv),
                                 detail=SC.intervention_id_of(dv))
+            later_rows = later_immediate_rows(o)
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 _iid = str(iv.get("Intervention_ID") or "").strip() if explicit_iv else ""
                 if not isinstance(dv, dict):
@@ -830,6 +884,9 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                             _row_ref(key, o.get("Study_ID"), i + 1, dv))
                     continue
                 dv = SC.with_arm_context(dv, eff)
+                if i in later_rows:
+                    dv = mark_later(dv, i, later_rows)
+                    LATER_IMMEDIATE.append(_row_ref(key, o.get("Study_ID"), i + 1, dv))
                 uncontrolled = CT.is_uncontrolled_within(dv)
                 if uncontrolled and not SC.include_fully_within():
                     _refuse("within-person change without a control contrast (fully-within switch)",
@@ -1015,8 +1072,8 @@ TRANSFER_PRODUCT = "pb_transfer.csv"
 @contextlib.contextmanager
 def keeping_diagnostics():
     """Build another pool without overwriting what the core load recorded."""
-    kept = (METACOG_DROPPED, STD_DROPPED, OMNIBUS_SKIPPED, REFUSED, ADJUSTED_F, FW_STUDY_KEYS,
-            DUPLICATE_ROWS, CONVERTED, STANDARDISER_UNKNOWN, STANDARDISER_NOT_STATED)
+    kept = (METACOG_DROPPED, STD_DROPPED, OMNIBUS_SKIPPED, REFUSED, ADJUSTED_F, LATER_IMMEDIATE,
+            FW_STUDY_KEYS, DUPLICATE_ROWS, CONVERTED, STANDARDISER_UNKNOWN, STANDARDISER_NOT_STATED)
     saved = [type(store)(store) for store in kept]
     try:
         yield
@@ -1056,6 +1113,47 @@ def r_sensitivity_results(coded=None):
                                          pool["study_key"])
                 rows.append({"layer": "meta", "spec": spec, "exclusions": "on", "r_used": r,
                              "k": dl["k"], "n_studies": pool["study_key"].nunique(),
+                             **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
+                             **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
+                                                    "rve_est", "rve_lo", "rve_hi")}})
+    return rows
+
+
+#: the two readings of the primary question in the stand-in sensitivity table
+STAND_IN_WITH = "with one-sided stand-ins (primary)"
+STAND_IN_WITHOUT = "without stand-ins"
+
+
+def one_sided_sensitivity_results(coded=None):
+    """Every pool with and without the one-sided stand-ins (owner decision 2026-12-09).
+
+    A comparison whose only measure is of one veracity (true only / false only) stands
+    in for the combined index in the primary pool; this is the same pool without those
+    rows, per spec, for the exclusions-ON reading.
+    """
+    rows = []
+    with keeping_diagnostics():
+        if coded is None:
+            coded = load_contrasts(verbose=False, force=True)[0]
+        for spec in SPECS if len(coded) else ():
+            d = build_spec(coded, spec)
+            if not len(d):
+                continue
+            d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
+            for scenario, keep in ((STAND_IN_WITH, True), (STAND_IN_WITHOUT, False)):
+                pool = primary_composite_frames(d, stand_in=keep)[0]
+                if spec.startswith("did") and len(pool):
+                    pool = pool[pool["spec_yi"].abs() <= DID_ABS_MAX]
+                if not len(pool):
+                    continue
+                dl = SC.dl_random(pool["spec_yi"], pool["spec_vi"])
+                dep = SC.pool_dependence(pool["spec_yi"], pool["spec_vi"], pool["cluster_id"],
+                                         pool["study_key"])
+                stand = pool["one_sided"].astype(bool) if "one_sided" in pool else pool["spec_yi"] != pool["spec_yi"]
+                rows.append({"layer": "meta", "spec": spec, "exclusions": "on", "scenario": scenario,
+                             "k": dl["k"], "n_studies": pool["study_key"].nunique(),
+                             "n_stand_in": int(stand.sum()),
+                             "n_stand_in_studies": pool.loc[stand, "study_key"].nunique(),
                              **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
                              **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
                                                     "rve_est", "rve_lo", "rve_hi")}})
@@ -1512,7 +1610,7 @@ def apply_exclusions_off(d, spec, r=R_PRIMARY):
     return d
 
 
-def primary_composite_frames(d0):
+def primary_composite_frames(d0, stand_in=True):
     """Canonical primary/secondary split for one spec frame (W2-parity2).
 
     ``build_spec`` returns the coded frame carrying ``Study_ID`` but **no**
@@ -1525,6 +1623,8 @@ def primary_composite_frames(d0):
 
     Returns ``(prim_on, sec_on, log_on, st_on, prim_off, sec_off, log_off, st_off)``
     for the exclusions-ON (coded) and exclusions-OFF (re-derived) effect columns.
+    ``stand_in=False`` leaves the one-sided stand-ins out of the primary frame (the
+    sensitivity analysis without them, :func:`one_sided_sensitivity_results`).
     """
     if d0 is None or not len(d0):
         e = pd.DataFrame()
@@ -1533,9 +1633,9 @@ def primary_composite_frames(d0):
         d0 = d0.copy()
         d0["experiment_id"] = d0["Study_ID"]
     prim_on, sec_on, log_on, st_on = SC.build_primary_composite(
-        d0, effect_col="spec_yi", var_col="spec_vi", src_col="spec_src")
+        d0, effect_col="spec_yi", var_col="spec_vi", src_col="spec_src", stand_in=stand_in)
     prim_off, sec_off, log_off, st_off = SC.build_primary_composite(
-        d0, effect_col="off_yi", var_col="off_vi", src_col="off_src")
+        d0, effect_col="off_yi", var_col="off_vi", src_col="off_src", stand_in=stand_in)
     return prim_on, sec_on, log_on, st_on, prim_off, sec_off, log_off, st_off
 
 
@@ -1586,6 +1686,8 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         "dv_family": df.get("dv_family", pd.Series([""] * len(df))),
         "component_side": df.get("component_side", pd.Series([""] * len(df))),
         "cluster_id": df.get("cluster_id", pd.Series([""] * len(df))),
+        # a one-sided set standing in for the combined index of its comparison
+        "one_sided": df.get("one_sided", pd.Series(False, index=df.index)).fillna(False).astype(bool),
         "derived_from_true": df.get("derived_from_true", pd.Series([""] * len(df))),
         "derived_from_false": df.get("derived_from_false", pd.Series([""] * len(df))),
         "effect_type_reported": df.get("reported_type", pd.Series([""] * len(df))),
@@ -2323,6 +2425,7 @@ def main():
                                "k": rr["k"], "est": rr["est"], "lo": rr["lo"], "hi": rr["hi"],
                                "tau2": rr["tau2"], "i2": rr["i2"]})
     sheets["r_sensitivity"] = pd.DataFrame(r_rows)
+    sheets["one_sided_sensitivity"] = pd.DataFrame(one_sided_sensitivity_results(coded))
 
     # credibility fallbacks table
     fb = []

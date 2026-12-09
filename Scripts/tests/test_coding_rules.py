@@ -60,6 +60,10 @@ def project(tmp_path_factory):
         "Unmarked (2020)": [row("True headline accuracy", score_types=["dichotomous_accuracy"]),
                             row("False headline accuracy", score_types=["dichotomous_accuracy"],
                                 dv_polarity=0)],
+        # a one-sided set standing in for the combined index; two immediate measurements
+        "Standin (2020)": [row("Belief in false claims", score_types=["separate_false"], dv_polarity=0)],
+        "Second (2020)": [row("Belief in claims", timepoint_1="post"),
+                          row("Belief in claims", timepoint_1="post_training", m1i=5.3)],
         "Unpaired (2020)": [row("Belief in true claims", score_types=["separate_true"]),
                             row("Belief in false claims A", score_types=["separate_false"],
                                 dv_polarity=0),
@@ -133,6 +137,17 @@ def test_a_paired_d_is_flagged_as_unmarked_not_as_wrong(flags):
 def test_true_and_false_rows_without_a_component_score_type(flags):
     assert "components_not_marked" in rules(flags, "Unmarked (2020)")
     assert "components_not_marked" not in rules(flags, "Unpaired (2020)")
+
+
+def test_a_stand_in_is_flagged_for_the_lane(flags):
+    assert "one_sided_stand_in" in rules(flags, "Standin (2020)")
+    assert "one_sided_stand_in" not in rules(flags, "Unpaired (2020)")
+
+
+def test_two_immediate_measurements_of_one_comparison(flags):
+    mine = [f for f in flags[1] if f["key"] == "Second (2020)" and f["rule"] == "second_immediate"]
+    assert sorted(f["row"] for f in mine) == ["0", "1"] and mine[0]["check"] == "h"
+    assert "second_immediate" not in rules(flags, "Clean (2020)")
 
 
 def test_a_set_the_composite_does_not_use_is_flagged(flags):

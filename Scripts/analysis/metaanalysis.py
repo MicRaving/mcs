@@ -222,10 +222,12 @@ def main():
                         {k: v for k, v in eff.items() if k not in ("DV_Metrics", "Covariates")}
                         | {"study_key": key, "study_excluded": excl, "fully_within": fw,
                            "fulltext_excluded": ft_excl})
+            import analysis_multiverse_meta as _AM
+            later_rows = _AM.later_immediate_rows(o)
             for iv, eff, i, dv in SC.effective_dvs_unique(o, key):
                 if not isinstance(dv, dict):
                     continue
-                dv = SC.with_arm_context(dv, eff)
+                dv = _AM.mark_later(SC.with_arm_context(dv, eff), i, later_rows)
                 _iid = (str(iv.get("Intervention_ID") or "").strip() if explicit_iv else "")
                 pre, post, follow, spans = dv_timing(dv)
                 yi, vi, how = effect(dv, change=spans)
