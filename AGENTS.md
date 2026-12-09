@@ -660,12 +660,16 @@ python Scripts/screening_recall_audit.py --evaluate       # miss rate from the f
 route: kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
 P-onesided (`veracity_basis`; `--exclude-veracity-basis` leaves it out) and P-double (translated
 to `aggregate_role` / `part_of`).  Two owner corrections to P-scope live in the tool's
-`SCOPE_OVERRIDES` table, not in the proposal files: Jones (2026) "COVID-19 vaccine knowledge" and
+`SCOPE_OVERRIDES` table, not in the proposal files: Nagler (2023) is kept (its `domain_mismatch`
+proposal stays held) and ALL its outcomes are transfer; Jones (2026) "COVID-19 vaccine knowledge" and
 every rating of manipulativeness (Pennycook 2024 manipulation / emotion discernment, Roozenbeek
 2022 a and Fendt 2026 d technique recognition) are `outcome_scope core` with `eligible_primary` 1;
 Kobayashi (2026) "HPV vaccine literacy", Zhang (2024) and Ahmad (2024) are transfer only (kept, no
 exclusion); Gidron (2023): guideline adherence transfer, everything else unrelated (also rows the
-proposal does not touch).  A P-double row with no identifiable total is marked a part with an
+proposal does not touch).  Decisions the proposals already carry need no override: Tommasi (2023)
+kept (critical thinking unrelated, self-nudging transfer), Jalbert (2025) individual experiments
+kept with the pooled "Experiment 4" rows ineligible, Hirshleifer (2026) exposure / sharing of
+misinformation core and platform usage unrelated.  A P-double row with no identifiable total is marked a part with an
 empty `part_of` (so the default pools equal the approved "keep the total" result; with prefer-parts
 it drops no total).  The only full-text exclusions it writes are the seven of its
 `OWNER_EXCLUSIONS` list (Comer 2008, Tjaden & Gninafon 2022, Schreurs & Vandenbosch 2026,
