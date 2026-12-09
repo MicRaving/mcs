@@ -43,6 +43,7 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(SCRIPTS)
 sys.path.insert(0, SCRIPTS)
 sys.path.insert(0, os.path.join(SCRIPTS, "analysis"))
+import contract as CT  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -60,6 +61,7 @@ TOLERANCE = 0.1
 RULES = {
     "effect_not_reproduced": ("a", "high", "recompute the effect from the paper's statistics"),
     "statistics_disagree": ("a", "low", "check which of the row's statistics is the right one"),
+    "paired_d_unmarked": ("a", "low", "set effect_standardiser = change_score: the effect is a paired d"),
     "sign_vs_means": ("b", "high", "check arm order and sign against the cell means"),
     "sign_vs_favors": ("b", "high", "check yi sign, dv_polarity and effect_favors in the paper"),
     "unsigned_statistic": ("b", "medium", "confirm the direction in the paper: the source statistic has no sign"),
@@ -73,6 +75,12 @@ RULES = {
     "subgroup_beside_total": ("d", "high", "set the subgroup rows to eligible_primary 0 (P-double)"),
     "items_beside_total": ("d", "high", "set the item/subscale rows to eligible_primary 0 (P-double)"),
     "simple_beside_main": ("d", "medium", "keep the main contrast (P-double)"),
+    "components_not_marked": ("d", "medium",
+                              "mark the true/false rows separate_true / separate_false and the total "
+                              "as composite (P-double)"),
+    "component_unpaired": ("d", "low",
+                           "the composite pairs one true with one false set; code one total row "
+                           "(parts eligible 0, P-double) or accept that the other set is not pooled"),
     "two_controls": ("d", "medium", "keep the exposure-matched control (P-control)"),
     "odds_or_coefficient_as_effect": ("e", "high", "convert the coefficient/odds ratio, or leave the effect empty"),
     "adjusted_f": ("e", "medium", "use unadjusted descriptives, or mark the standardiser"),
@@ -129,8 +137,13 @@ def _load(root):
 
 
 def read_rows(root, AM, SE, SC):
-    """``{(key, record, row): info}`` for the eligible rows of included studies."""
+    """``({(key, record, row): info}, siblings)`` for the eligible rows of included studies.
+
+    ``siblings`` maps ``(key, dv_name)`` to every coded row of that name, eligible or
+    not (the route check needs them to tell a misaligned value from a different one).
+    """
     rows = {}
+    siblings = defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, "Extraction", "*.json"))):
         key = os.path.basename(path)[:-5]
         if SE.is_fulltext_excluded(key):
@@ -144,11 +157,13 @@ def read_rows(root, AM, SE, SC):
             if not isinstance(rec, dict) or SE.is_excluded(key, rec.get("Study_ID")):
                 continue
             for j, dv in enumerate(rec.get("DV_Metrics") or []):
+                if isinstance(dv, dict):
+                    siblings[(key, str(dv.get("dv_name")))].append((ri, j, dv))
                 if isinstance(dv, dict) and dv.get("eligible_primary") == 1:
                     rows[(key, ri, j)] = {"key": key, "record": ri, "row": j, "rec": rec,
                                           "sid": str(rec.get("Study_ID") or ""),
                                           "dv": SC.with_arm_context(dv, rec), "pooled": {}}
-    return rows
+    return rows, siblings
 
 
 def attach_pooled(rows, AM, SC):
@@ -174,13 +189,23 @@ def attach_pooled(rows, AM, SC):
                 inside.update((str(p["derived_from_true"]), str(p["derived_from_false"])))
             else:
                 inside.add(str(p["contrast_id"]))
+        left_out = {}
+        cell = [c for c in ("study_key", "experiment_id", "dv_domain", "Intervention_ID",
+                            "group1_label", "group2_label", "timepoint_1") if c in kept.columns]
+        for _key, g in kept.groupby(cell, dropna=False, sort=False):
+            parts = g[g["dv_family"] == "separate_component"]
+            sides = parts["component_side"]
+            if (sides == "true").any() and (sides == "false").any():
+                for _, k in parts[~parts["contrast_id"].isin(inside)].iterrows():
+                    left_out[k["contrast_id"]] = (int((sides == "true").sum()), int((sides == "false").sum()))
         for _, k in kept.iterrows():
             ids = where.get((k["study_key"], str(k["Study_ID"] or ""), int(k["contrast"]),
                              str(k["dv_name"])), [])
             for uid in ids:
                 rows[uid]["pooled"][question] = {
                     "y": float(k["spec_yi"]), "v": float(k["spec_vi"]), "src": str(k["spec_src"]),
-                    "primary": k["contrast_id"] in inside}
+                    "primary": k["contrast_id"] in inside,
+                    "left_out": left_out.get(k["contrast_id"])}
 
 
 # --------------------------------------------------------------- helpers
@@ -255,6 +280,14 @@ def estimates(r, AM, ST):
     return coded, out, change
 
 
+def paired_t_g(dv, ST):
+    """d_z = t / sqrt(pairs) of a paired t, with the pairs from the df or the arm size."""
+    t, df = _num(ST, dv.get("t_val")), _num(ST, dv.get("df_den") or dv.get("df"))
+    n1, n2 = ST.arm_n(dv, 1), ST.arm_n(dv, 2)
+    pairs = df + 1 if df and df > 1 else (n1 if n1 == n2 and n1 > 1 else None)
+    return t / math.sqrt(pairs) if t is not None and pairs else None
+
+
 def check_recompute(r, AM, ST, add):
     coded, est, change = estimates(r, AM, ST)
     if change:
@@ -271,10 +304,20 @@ def check_recompute(r, AM, ST, add):
     if not others:
         return
     gaps = {k: abs(abs(value) - abs(est[k])) for k in others}
+    paired = paired_t_g(r["dv"], ST)
+    if paired is not None and "t" in gaps and gaps["t"] > TOLERANCE:
+        # a paired t is standardised by the pairs, not by 1/n1 + 1/n2: not a wrong number, but
+        # an effect on the change-score SD, which the row has to say
+        if abs(abs(value) - abs(paired)) <= TOLERANCE:
+            gaps["t"] = 0.0
+            if not CT.effect_standardiser(r["dv"]):
+                add("paired_d_unmarked", f"{name} {value:+.3f} is the paired d of t "
+                                         f"({paired:+.3f}); the between-groups d is {est['t']:+.3f}")
     listed = ", ".join(f"{k} {est[k]:+.3f}" for k in others)
     if all(g > TOLERANCE for g in gaps.values()):
         add("effect_not_reproduced", f"{name} {value:+.3f} against {listed}")
-    elif any(g > TOLERANCE for k, g in gaps.items() if k != "change"):
+    # r and z may be a rank-test or a partial coefficient: only the tests of the contrast itself
+    elif any(g > TOLERANCE for k, g in gaps.items() if k in ("means", "t", "F")):
         add("statistics_disagree", f"{name} {value:+.3f} against {listed}")
 
 
@@ -422,6 +465,28 @@ def check_double(rows, ST, add_for):
                                           f"{twice[0]['r']['row']}")
 
 
+def check_components(rows, add_for):
+    """True and false rows of one contrast that no score type marks as components.
+
+    The family rule reads ``score_types`` (separate_true / separate_false); names are
+    not read.  Rows named as the true and the false side of one contrast but marked
+    as neither never form a composite, and a total beside them is pooled with them.
+    """
+    cells = defaultdict(list)
+    for uid, r in rows.items():
+        dv = r["dv"]
+        family = CT.dv_family(dv.get("dv_name"), dv.get("score_types"), dv.get("discernment_defined_as"))
+        side = CT.dv_veracity(dv.get("dv_name"), dv.get("score_types"), "", dv.get("dv_domain"))
+        if family == "other" and side in ("true", "false"):
+            cells[(r["key"], r["record"], str(dv.get("Intervention_ID") or ""), _norm(dv.get("group1_label")),
+                   _norm(dv.get("group2_label")), _later(dv), str(dv.get("dv_domain")))].append((uid, side))
+    for members in cells.values():
+        if {s for _u, s in members} == {"true", "false"}:
+            for uid, side in members:
+                add_for(uid, "components_not_marked",
+                        f"named as the {side} side of a true/false pair, score_types marks neither side")
+
+
 def check_statistic(r, AM, ST, add):
     dv = r["dv"]
     coded, est, change = estimates(r, AM, ST)
@@ -482,6 +547,8 @@ def check_statistic(r, AM, ST, add):
 
 
 # --------------------------------------------------------------- routes
+#: the arm statistics: a route that mixes up two rows may put one into another's field
+ARM_FIELDS = ("m1i", "m2i", "sd1i", "sd2i", "n1i", "n2i")
 EFFECT_FIELDS = ("yi", "vi", "d_val", "g_val", "m1i", "m2i", "sd1i", "sd2i", "n1i", "n2i",
                  "t_val", "F_val", "r_val", "dv_polarity")
 
@@ -494,7 +561,7 @@ def _same(a, b):
         return _norm(a) == _norm(b)
 
 
-def check_routes(root, rows, add_for):
+def check_routes(root, rows, siblings, add_for):
     path = os.path.join(root, "Results", "dv_route_alignment_conflicts.csv")
     if not os.path.isfile(path):
         return False
@@ -511,6 +578,14 @@ def check_routes(root, rows, add_for):
                 value = rows[uid]["dv"].get(field)
                 # a value that no longer matches was corrected since the file was written
                 if value in (None, "") or not _same(value, line["value_a"]):
+                    continue
+                # the other route's value is another row's, or the other arm's of this one: its
+                # rows or arms are not aligned with the canonical ones, which is no disagreement
+                mine = (rows[uid]["record"], rows[uid]["row"])
+                shared = ARM_FIELDS if field in ARM_FIELDS else (field,)
+                if any(_same(other.get(f), line["value_b"])
+                       for ri, j, other in siblings[(line["study_key"], line["dv_name_a"])]
+                       for f in shared if (ri, j, f) != (*mine, field) and other.get(f) not in (None, "")):
                     continue
                 found[(uid, field)][line["route_b"]] = line["value_b"]
     per_row = defaultdict(lambda: ([], []))
@@ -581,7 +656,7 @@ def collect(root, out):
     """All flags of the project at ``root``; the older checkers write into ``out``."""
     AM, SE, SC, ST = _load(root)
     os.makedirs(out, exist_ok=True)
-    rows = read_rows(root, AM, SE, SC)
+    rows, siblings = read_rows(root, AM, SE, SC)
     attach_pooled(rows, AM, SC)
     flags = {}
 
@@ -613,7 +688,15 @@ def collect(root, out):
         check_n(r, AM, ST, add)
         check_statistic(r, AM, ST, add)
     check_double(rows, ST, add_for)
-    routes = check_routes(root, rows, add_for)
+    check_components(rows, add_for)
+    for uid, r in rows.items():
+        for q, p in r["pooled"].items():
+            if p.get("left_out"):
+                t, f = p["left_out"]
+                add_for(uid, "component_unpaired",
+                        f"{q}: the cell has {t} true and {f} false component rows, a composite pairs "
+                        "them one to one, this row is in none")
+    routes = check_routes(root, rows, siblings, add_for)
     run_existing(root, out, rows, add_for, study_flag)
     order = {"high": 0, "medium": 1, "low": 2}
     listed = sorted(flags.values(), key=lambda f: (f["key"], str(f["record"]).zfill(3),

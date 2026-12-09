@@ -45,6 +45,26 @@ def project(tmp_path_factory):
                             row("Belief in claims (female)", m1i=5.2, n1i=30, n2i=30)],
         "Standard error (2020)": [row("Belief in claims", sd1i=0.1, sd2i=0.1, m1i=4.2)],
         "Disagree (2020)": [row("Belief in claims")],
+        # the other route's values belong to a sibling row / the other arm: no disagreement
+        "Misaligned (2020)": [row("Belief in claims", m1i=5.0, m2i=4.0, comparison_label="A vs control"),
+                              row("Belief in claims", m1i=5.5, m2i=4.0, comparison_label="B vs control")],
+        # paired t: the effect is d_z = t / sqrt(pairs), a change-score effect
+        "Paired (2020)": [row("Belief in claims", t_val=8.0, df_den=99, n1i=100, n2i=100, m1i=None,
+                              m2i=None, sd1i=None, sd2i=None, yi=0.8, vi=0.012,
+                              effect_size_type_reported="d")],
+        "Paired marked (2020)": [row("Belief in claims", t_val=8.0, df_den=99, n1i=100, n2i=100,
+                                     m1i=None, m2i=None, sd1i=None, sd2i=None, yi=0.8, vi=0.012,
+                                     effect_size_type_reported="d",
+                                     effect_standardiser="change_score")],
+        # true and false rows no score type marks, and three sets for two sides
+        "Unmarked (2020)": [row("True headline accuracy", score_types=["dichotomous_accuracy"]),
+                            row("False headline accuracy", score_types=["dichotomous_accuracy"],
+                                dv_polarity=0)],
+        "Unpaired (2020)": [row("Belief in true claims", score_types=["separate_true"]),
+                            row("Belief in false claims A", score_types=["separate_false"],
+                                dv_polarity=0),
+                            row("Belief in false claims B", score_types=["separate_false"],
+                                dv_polarity=0, m1i=5.5)],
     }
     for key, rows in studies.items():
         (root / "Extraction" / f"{key}.json").write_text(json.dumps(study(key, rows)), encoding="utf-8")
@@ -55,6 +75,9 @@ def project(tmp_path_factory):
         w.writerow(["Disagree (2020)", "canonical", "MM", "Belief in claims", "x", "m1i", "5.0", "6.0"])
         # corrected since the file was written: no flag
         w.writerow(["Clean (2020)", "canonical", "SB", "Belief in claims", "x", "m1i", "9.0", "6.0"])
+        # the route put row 2's mean into row 1 (or arm 1's into arm 2)
+        w.writerow(["Misaligned (2020)", "canonical", "MM", "Belief in claims", "x", "m1i", "5.0", "5.5"])
+        w.writerow(["Misaligned (2020)", "canonical", "MM", "Belief in claims", "x", "m2i", "4.0", "5.0"])
     return root
 
 
@@ -95,6 +118,27 @@ def test_a_consistent_row_is_not_flagged(flags):
 ])
 def test_each_error_is_flagged(flags, key, rule):
     assert rule in rules(flags, key)
+
+
+def test_route_values_that_belong_to_another_row_or_arm_are_no_disagreement(flags):
+    assert not rules(flags, "Misaligned (2020)") & {"route_one_against", "route_two_against"}
+
+
+def test_a_paired_d_is_flagged_as_unmarked_not_as_wrong(flags):
+    assert "paired_d_unmarked" in rules(flags, "Paired (2020)")
+    assert "effect_not_reproduced" not in rules(flags, "Paired (2020)")
+    assert not rules(flags, "Paired marked (2020)") & {"paired_d_unmarked", "effect_not_reproduced"}
+
+
+def test_true_and_false_rows_without_a_component_score_type(flags):
+    assert "components_not_marked" in rules(flags, "Unmarked (2020)")
+    assert "components_not_marked" not in rules(flags, "Unpaired (2020)")
+
+
+def test_a_set_the_composite_does_not_use_is_flagged(flags):
+    mine = [f for f in flags[1] if f["key"] == "Unpaired (2020)" and f["rule"] == "component_unpaired"]
+    assert len(mine) == 1 and mine[0]["severity"] == "low"
+    assert "1 true and 2 false" in mine[0]["detail"]
 
 
 def test_a_flag_names_the_row_and_says_what_to_do(flags):
