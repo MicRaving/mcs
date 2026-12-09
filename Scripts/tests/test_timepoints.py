@@ -22,7 +22,7 @@ def question(dv):
     ("pre", "post", 5, "Shares by the users' followers", BOTH),
     ("post", None, 1, "Unfollow intentions: treatment vs control", POST),
     ("post", None, 1, "Instruction to follow the source vs control", POST),
-    # follow-ups, in the fields or named in the label
+    # follow-ups, in the fields; the label only when the fields say nothing
     ("followup_2w", None, 2, "Inoculation vs control", PERSIST),
     ("follow-up", None, 2, "", PERSIST),
     ("follow_up", None, None, "", PERSIST),
@@ -32,7 +32,10 @@ def question(dv):
     ("post+followup_pooled", None, 3, "", PERSIST),
     ("Time 2 (7-day)", None, 2, "", PERSIST),
     ("T2_2weeks", None, 2, "", PERSIST),
-    ("post", None, 1, "Treatment vs control at the one-week follow-up", PERSIST),
+    (None, None, None, "Treatment vs control at the one-week follow-up", PERSIST),
+    ("post", None, 1, "Treatment vs control, before the one-week follow-up", POST),
+    ("post", None, 1, "Intervention vs control, controlling for pretest", POST),
+    ("post", None, 1, "Baseline vs fact-check label", POST),
     ("T0", "T3", 3, "", PERSIST),
     # waves are resolved by posttest_type
     ("wave3", None, 2, "", PERSIST),
@@ -95,8 +98,9 @@ def test_words_are_not_matched_inside_other_words(label):
 def test_the_workbook_router_agrees_about_followers():
     dv = {"timepoint_1": "post", "comparison_label": "reach among followers"}
     assert MA.dv_bucket(dv) == "posttest"
-    dv["comparison_label"] = "effect at follow up"
-    assert MA.dv_bucket(dv) == "followup"
+    dv["comparison_label"] = "PIP (pretest-intervention-posttest) vs control"
+    assert MA.dv_bucket(dv) == "posttest"
+    assert MA.dv_bucket({"comparison_label": "effect at follow up"}) == "followup"
 
 
 def test_the_workbook_router_reads_before_a_later_step_as_a_posttest():

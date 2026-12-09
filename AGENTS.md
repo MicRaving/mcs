@@ -188,9 +188,12 @@ organisational authors are expected non-"canonical" matches).
    Arm sizes are the row's own; an `n_total` is halved only when it can belong to the two compared
    arms (`stat_core.split_arm_size`), with equal arms it is `N / n_arms`, otherwise the row is
    refused.  **Change effects are on the raw-score scale**: a value coded
-   `effect_standardiser = change_score` or `model_residual` is converted with the row's
-   `prepost_r`, else `contract.DEFAULT_PREPOST_R` (.6), which is also the r of the derived
-   differences in differences; r = .3 / .7 are the sensitivity values.  **Confidence and
+   `effect_standardiser = change_score` or `model_residual` is put on the pretest SD
+   (`stat_core.raw_scale_conversion`): from the arms' pretest SDs with the change SD of the cells,
+   else the coded mean change, else the posttest SDs and r; only without a pretest SD are equal pre
+   and post SDs assumed.  The r is the row's `prepost_r`, else `contract.DEFAULT_PREPOST_R` (.6),
+   which is also the r of the derived differences in differences; r = .3 / .7 are the
+   sensitivity values.  The log (`standardiser_converted`) names the basis of each row.  **Confidence and
    metacognition** are the domain `confidence` or `outcome_scope = transfer`, never a word in
    the DV name.  **One cell feeds a question once**: the study's own row for a question wins over a
    row borrowed from the other kind (`suite_common.borrowed_duplicates`).  Every eligible row
@@ -200,13 +203,22 @@ organisational authors are expected non-"canonical" matches).
    coded `posttest_type` 2 (delayed) belongs to (2) even when its timepoint says "post" (owner
    decision 2026-12-08); for `posttest_type` 3 (both) the timepoint text decides. Never
    pool follow-up with the immediate posttest and never treat a pretest/baseline row as an outcome.
+   **One routing rule** (`analysis_multiverse_meta.timing`, also used by the workbook): the coded
+   timepoints and `posttest_type` decide; the comparison label is read only when both timepoints
+   are empty and no `posttest_type` is coded, and then only for the word "follow-up" - a word like
+   "pretest" or "baseline" in a label never routes a row.
    **The composite family rule** (`suite_common.build_primary_composite`): a DV that is
    veracity-differentiated is coded `separate_true` / `separate_false` and is a **component**; a DV
    that combines both veracities into one index is a **composite**; a DV that is not
    veracity-differentiated is `other`-family and stays in the primary pool as it is. The primary
    question is the composite (built from the component pair when both are available, otherwise the
    directly reported composite), the secondary question is the components — a composite is never
-   pooled together with its own components.
+   pooled together with its own components.  The family comes from `score_types`, never from the
+   DV name: `composite` marks an index of BOTH veracities (a one-sided item set is
+   `separate_true` / `separate_false`, with nothing else that reads as a difference), and
+   components are paired one true to one false row, so a third set stays in the secondary strand
+   (`check_coding_rules.py`: `components_not_marked`, `component_unpaired`) - code one total row
+   for the sets and set the parts to `eligible_primary` 0 (P-double).
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's

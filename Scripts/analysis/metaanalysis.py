@@ -17,6 +17,7 @@
 
 Run:  python metaanalysis.py
 """
+from collections import Counter
 import glob
 import json
 import math
@@ -113,26 +114,15 @@ def dl_random(yi, vi):
 def dv_timing(dv):
     """Classify a coded contrast's timepoint: (pre, post, follow, spans_pre_post).
 
-    Mirrors `Scripts/analysis_multiverse_meta.timing` so the two reported-effects entry
-    points agree.  `timepoint_1`/`timepoint_2` and the comparison label are all consulted.
+    The rule is ``analysis_multiverse_meta.timing``, the one the pooled models use:
+    the coded timepoint fields and ``posttest_type`` decide, never a word such as
+    "pretest" or "baseline" in the comparison label.
     """
-    c1 = SC.classify_timepoint(dv.get("timepoint_1"))
-    c2 = SC.classify_timepoint(dv.get("timepoint_2"))
-    label = str(dv.get("comparison_label") or "").lower()
-    pre = c1 == "pre" or c2 == "pre" or "baseline" in label or "pretest" in label
-    post = c1 in ("post", "post_assumed") or c2 in ("post", "post_assumed")
-    follow = (c1 == "followup" or c2 == "followup" or CT.says_followup(label)
-              or CT.is_delayed_posttest(dv))
-    # An empty second field reads as an assumed posttest, so a pretest-only row
-    # would look like a pre->post contrast.  "pre_verification" is measured after
-    # the intervention (a posttest); a real pretest is never an outcome.
-    kind = CT.pretest_only_kind(dv)
-    if kind == "baseline":
-        return True, False, False, False
-    if kind == "step" and str(dv.get("posttest_type")) in ("1", "4"):
-        pre, post = False, True
-    spans = bool(pre and post)
-    return bool(pre), bool(post), bool(follow), spans
+    if CT.pretest_only_kind(dv) == "baseline":
+        return True, False, False, False          # a real pretest is never an outcome
+    import analysis_multiverse_meta as AM
+    post, follow, spans = AM.timing(dv)
+    return spans, post, follow, spans
 
 
 def dv_bucket(dv):
@@ -143,8 +133,8 @@ def dv_bucket(dv):
     then the immediate posttest.  `pre` and `other` are never outcomes.
     """
     pre, post, follow, spans = dv_timing(dv)
-    c1 = SC.classify_timepoint(dv.get("timepoint_1"))
-    c2 = SC.classify_timepoint(dv.get("timepoint_2"))
+    c1 = SC.classify_timepoint(dv.get("timepoint_1"), dv=dv)
+    c2 = SC.classify_timepoint(dv.get("timepoint_2"), dv=dv)
     change = c1 == "change" or c2 == "change"
     if follow:
         return "followup"
@@ -625,10 +615,13 @@ def main():
         # the run's audit, so record why they are missing.
         AL.log("am_import_failed", error=f"{type(e).__name__}: {e}")
         print(f"  ! canonical guard diagnostics unavailable: {type(e).__name__}: {e}")
+    bases = Counter(c["basis"] for c in AM.CONVERTED)
     print(f"raw-score standardiser: {len(AM.CONVERTED)} value(s) converted "
           f"(default r = {CT.DEFAULT_PREPOST_R}); {len(AM.STANDARDISER_UNKNOWN)} coded 'unknown' "
           f"and {len(AM.STANDARDISER_NOT_STATED)} reported change(s) without the field are used "
           f"as reported (Results/analysis_log.jsonl kind=standardiser_*)")
+    if bases:
+        print("  converted by: " + ", ".join(f"{k} {v}" for k, v in sorted(bases.items())))
     print("eligible rows refused from the pools (sheet 'Refused_Rows', "
           "Results/analysis_log.jsonl kind=rows_refused):")
     for (question, reason), n in refused_counts.items():

@@ -162,11 +162,11 @@ def timing(dv):
     (``contract.classify_timepoint``: exact vocabulary, T-labels, waves resolved by
     ``posttest_type``, terms matched as words).  ``posttest_type`` 1 or 4 also
     marks a posttest; 2 ("delayed") makes a posttest a follow-up
-    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` names the timing of the
-    immediate posttest or the length of an intervention as often as a delay, so
-    only the term "follow-up" itself counts there ("followers" does not).
+    (``contract.is_delayed_posttest``).  The free-text ``comparison_label`` is a
+    last resort: it counts only when neither timepoint field names a measurement
+    and no ``posttest_type`` is coded, and then only the term "follow-up" itself.
     """
-    pre = post = follow = delayed = False
+    pre = post = follow = delayed = named = False
     kind = CT.pretest_only_kind(dv)
     if kind == "baseline":
         return False, False, False
@@ -176,6 +176,7 @@ def timing(dv):
         # a cross-sectional measurement is the study's posttest, not a pretest
         if text in ("", "none", "nan", "cross_sectional", "cross-sectional"):
             continue
+        named = True
         bucket = SC.classify_timepoint(raw, dv=dv)
         post = post or bucket == "post" or CT.says_post(text)
         follow = follow or bucket == "followup"
@@ -186,8 +187,9 @@ def timing(dv):
         pre = False
     if str(dv.get("posttest_type")) in ("1", "4"):
         post = True
-    follow = (follow or (delayed and not post) or CT.says_followup(dv.get("comparison_label"))
-              or CT.is_delayed_posttest(dv))
+    uncoded = not named and str(dv.get("posttest_type") or "").strip() in ("", "None", "nan")
+    follow = (follow or (delayed and not post) or CT.is_delayed_posttest(dv)
+              or (uncoded and CT.says_followup(dv.get("comparison_label"))))
     spans = pre and post          # the coded effect itself is a pre->post change / DiD
     return bool(post), bool(follow), bool(spans)
 
@@ -351,8 +353,12 @@ def did_effect(dv, r):
     # (1) explicit pre/post fields
     m1p, s1p, n1p = num(dv.get("m1i_pre")), num(dv.get("sd1i_pre")), num(dv.get("n1i_pre"))
     m2p, s2p, n2p = num(dv.get("m2i_pre")), num(dv.get("sd2i_pre")), num(dv.get("n2i_pre"))
-    m1q, s1q = first_num(dv, "m1i_post", "m1i"), first_num(dv, "sd1i_post", "sd1i")
-    m2q, s2q = first_num(dv, "m2i_post", "m2i"), first_num(dv, "sd2i_post", "sd2i")
+    changes = SC._sc.holds_change_means(dv)   # then m1i / sd1i are not posttest values
+    plain = (lambda name: []) if changes else (lambda name: [name])
+    m1q, s1q = (first_num(dv, "m1i_post", *plain("m1i")),
+                first_num(dv, "sd1i_post", *plain("sd1i")))
+    m2q, s2q = (first_num(dv, "m2i_post", *plain("m2i")),
+                first_num(dv, "sd2i_post", *plain("sd2i")))
     n1q, n2q = first_num(dv, "n1i_post", "n1i"), first_num(dv, "n2i_post", "n2i")
     did, var, info = _did_from_prepost(m1p, s1p, n1p, m1q, s1q, n1q,
                                        m2p, s2p, n2p, m2q, s2q, n2q, r)
@@ -687,13 +693,14 @@ def refusals(coded):
 
 def note_standardiser(dv, y, spans, ref):
     """Remember what the raw-score rule did to one row (``y`` is the value used)."""
-    factor = CT.raw_scale_variance_factor(dv)
+    coded = SC._sc._coded_effect(dv, spans)[0]
+    converted = SC._sc.raw_scale_conversion(dv, coded)
     kind = CT.effect_standardiser(dv)
-    if factor is not None:
+    if converted is not None:
         r, own = CT.prepost_r(dv)
-        CONVERTED.append({**ref, "effect_standardiser": kind, "r": r,
+        CONVERTED.append({**ref, "effect_standardiser": kind, "basis": converted[1], "r": r,
                           "r_source": "coded" if own else "project default",
-                          "coded_value": y / math.sqrt(factor), "value_used": y})
+                          "coded_value": coded, "value_used": y})
     elif kind == "unknown":
         STANDARDISER_UNKNOWN.append(ref)
     elif not kind and spans:
