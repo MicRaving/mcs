@@ -959,3 +959,22 @@ def test_the_lane_pass_tag_is_in_the_log_and_the_report(project, tmp_path, capsy
     assert "r59-scope / judgement / P-scope / outcome_scope" in text
     with open(tmp_path / "out" / "lane_apply_log.csv", encoding="utf-8-sig") as fh:
         assert {r["pass"] for r in csv.DictReader(fh)} >= {"", "r59-randomisation", "r59-scope"}
+
+
+def test_a_later_change_that_continues_an_earlier_one_wins_the_chain():
+    """Round 1 moved 1.04 -> 1.08 (applied earlier); the paired-variance pass moves 1.08 -> 0.77."""
+    prop = {"changes": [change(0, "yi", 1.04, 1.08, "policy", "P-data"), change(0, "yi", 1.08, 0.77, "policy", "P-data")]}
+    for current, outcomes in ((1.08, ["already", "applied"]), (1.04, ["already", "applied"])):
+        recs = [record([dv("A", yi=current)])]
+        study = AP.apply_study("E (2024)", recs, prop)
+        assert recs[0]["DV_Metrics"][0]["yi"] == 0.77 and [r["outcome"] for r in study.log] == outcomes
+    assert AP.apply_study("E (2024)", recs, prop).log[1]["outcome"] == "already"             # idempotent
+    other = [record([dv("A", yi=0.5)])]                                                       # a value off the chain
+    assert [r["outcome"] for r in AP.apply_study("E (2024)", other, prop).log] == ["already", "stale"]
+
+
+def test_two_unrelated_changes_of_one_cell_still_keep_the_first():
+    prop = {"changes": [change(0, "yi", 0.5, 0.6, "policy", "P-data"), change(0, "yi", 0.5, 0.8, "policy", "P-data")]}
+    recs = [record([dv("A", yi=0.5)])]
+    study = AP.apply_study("E (2024)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["yi"] == 0.6 and [r["outcome"] for r in study.log] == ["applied", "stale"]

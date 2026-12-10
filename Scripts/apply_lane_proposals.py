@@ -887,7 +887,14 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
     winner = {}
     for cell, members in groups.items():
         owners = [n for n in members if plain[n][0].get("kind") == "owner"]
-        winner[cell] = owners[-1] if owners else members[0]
+        if owners:
+            winner[cell] = owners[-1]
+            continue
+        win = members[0]                    # the first change wins, unless a later one CONTINUES it:
+        for m in members[1:]:               # a change whose old value is the earlier change's new value
+            if same(plain[m][0].get("old"), plain[win][0].get("new")) and not blank(plain[win][0].get("new")):
+                win = m
+        winner[cell] = win
     for n, (change, label) in enumerate(plain):
         cell = (change.get("record"), change.get("row"), change.get("field"))
         w = winner[cell]
@@ -895,13 +902,17 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
             keep = plain[w][0]
             if same(change.get("new"), keep.get("new")):
                 study.note(change, "already", "the same change is proposed twice in this proposal")
+            elif same(change.get("new"), keep.get("old")) and keep.get("kind") != "owner":
+                study.note(change, "already", "an earlier step of a chain that the later change of this "
+                                              "proposal continues")
             elif keep.get("kind") == "owner":
                 study.note(change, "stale", f"superseded by the owner decision {keep.get('decision')} "
                                             "(the same field, a later change)")
             else:
                 study.note(change, "stale", "the same field is changed twice in this proposal")
             continue
-        study.set_field(change, label, [plain[m][0].get("new") for m in groups[cell] if m != n])
+        study.set_field(change, label, [v for m in groups[cell] if m != n
+                                        for v in (plain[m][0].get("new"), plain[m][0].get("old"))])
     for change, label in doubles:
         study.translate_double(change, without_total)
     for change, label in news:
