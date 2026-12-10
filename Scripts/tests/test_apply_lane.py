@@ -943,3 +943,19 @@ def test_an_owner_decision_applies_after_an_earlier_change_of_the_same_proposal_
     other = [record([dv("A"), dv("B", yi=0.8)])]                                   # an unrelated value stays stale
     assert [r["outcome"] for r in AP.apply_study("C (2024)", other, prop).log] == ["stale", "stale"]
 
+
+
+def test_the_lane_pass_tag_is_in_the_log_and_the_report(project, tmp_path, capsys):
+    import csv
+    root, proposals = project
+    prop = json.loads((proposals / "S (2020).json").read_text(encoding="utf-8"))
+    prop["changes"] += [dict(change(None, "randomisation", None, "individual", "policy", "P-design"), **{"pass": "r59-randomisation"}),
+                        dict(change(0, "outcome_scope", None, "core", "judgement", "P-scope"), **{"pass": "r59-scope"})]
+    (proposals / "S (2020).json").write_text(json.dumps(prop), encoding="utf-8")
+    result = AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "out"))
+    AP.report(result, False)
+    text = capsys.readouterr().out
+    assert "LANE PASSES" in text and "r59-randomisation / policy / P-design / randomisation" in text
+    assert "r59-scope / judgement / P-scope / outcome_scope" in text
+    with open(tmp_path / "out" / "lane_apply_log.csv", encoding="utf-8-sig") as fh:
+        assert {r["pass"] for r in csv.DictReader(fh)} >= {"", "r59-randomisation", "r59-scope"}

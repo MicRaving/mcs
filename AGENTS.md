@@ -289,6 +289,16 @@ organisational authors are expected non-"canonical" matches).
    families) are built by ONE function, `AM.leave_out_sensitivity_results`.  Confirmed duplicates
    of 2026-12-10: Basol (2022) Exp1 (= Basol et al. 2020) and Orosz et al. (2024 a) Exp2 (= Orosz
    et al. 2023) in `CONFIRMED_DUPLICATE_TRIALS` (decision D-2026-12-10).
+   **Research paradigm** (owner decision 2026-12-10, "mark the family (moderator)").  The
+   record-level field `paradigm` (Stimuli group, after `Stimuli_Topic`; role `paradigm`):
+   `news_misinformation` | `eyewitness_misinformation` | `health_misinformation` | `other`; empty =
+   not coded and its OWN level (never read as news).  No older field says it (`Stimuli_Topic` /
+   `Intervention_Topic` are free text, `Assessment_Paradigm` is how learning is assessed and lives in
+   three intervention modules).  Only the owner's decisions fill it (the lane proposes it as a
+   record-level `owner` change; the 7 eyewitness studies are `eyewitness_misinformation`).  Every pool
+   keeps every paradigm; it is a featured moderator of the Analysis tab, an APA descriptive and
+   a suite `Moderator` table (the pool per level, "(not coded)" included, and the difference of
+   every other coded level from `news_misinformation`, else the most frequent one).
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's
@@ -697,7 +707,9 @@ python Scripts/screening_recall_audit.py --evaluate       # miss rate from the f
 ```
 
 `apply_lane_proposals.py` is the one way the correction lane's proposals reach the canonical
-route: kind `owner` (a judgement the owner has settled; `"decision": "<Q-id>"` is required, no
+route (the owner policies P-design - `randomisation`, design notes in `study_issues` - and
+P-informative are approved like the others; the report lists the proposals' own `pass` tags
+(r59-randomisation, r59-paired, r59-scope ...) per kind / policy): kind `owner` (a judgement the owner has settled; `"decision": "<Q-id>"` is required, no
 flag; every field is allowed; `Fulltext_Exclusion_Criterion` is set on EVERY record of the file -
 a string or list, empty = the study is included - where the record still holds the proposal's old
 set; an owner change wins its cell over a policy change; the report and the log CSV list them per

@@ -194,7 +194,7 @@ OWNER_EXCLUSIONS = {
 CRITERION_FIELD = "Fulltext_Exclusion_Criterion"
 NOTE_TAG = "Lane corrections"
 LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reason", "old", "new",
-            "current", "why", "decision"]
+            "current", "why", "decision", "pass"]
 SPECIAL = ("<new row>", "<remove row>")
 STRUCT_MOVE = "<move row to experiment>"
 #: free-text note fields: several proposals for one note are joined, never one against the other
@@ -376,7 +376,8 @@ class Study:
             "field": change.get("field"), "kind": change.get("kind"), "policy": change.get("policy") or "",
             "outcome": outcome, "reason": reason, "old": _short(change.get("old")),
             "new": _short(change.get("new") if new is None else new), "current": _short(current),
-            "why": (change.get("why") or "")[:160], "decision": change.get("decision") or ""})
+            "why": (change.get("why") or "")[:160], "decision": change.get("decision") or "",
+            "pass": change.get("pass") or ""})
 
     # -- locating the target ------------------------------------------------
     def target(self, change):
@@ -1124,6 +1125,7 @@ def report(result, apply):
              else " (frozen: --snapshot, live folder)" if result["frozen"] else " (live folder)")
           + (f"; written to {result['snapshot_path']}" if result["snapshot_path"] else ""))
     owner_report(log)
+    pass_report(log)
     structure_report(result["structure"])
 
 
@@ -1147,6 +1149,22 @@ def owner_report(log):
     for r in owner:
         if r["outcome"] in ("stale", "held"):
             print(f"   {r['outcome']:6s} {r['decision'] or '(no id)'} {r['key']} [{r['record']}] {r['field']}: {r['reason']}")
+
+
+def pass_report(log):
+    """The lane's tagged passes (``pass``: r59-randomisation, r59-paired, ...), per kind / policy."""
+    tagged = [r for r in log if r.get("pass")]
+    print("LANE PASSES (the proposals' own `pass` tag), per kind / policy:")
+    if not tagged:
+        print("   none")
+        return
+    by = defaultdict(Counter)
+    for r in tagged:
+        by[(r["pass"], r["kind"], r["policy"] or "-", r["field"] if not str(r["field"]).startswith("<") else r["field"])][r["outcome"]] += 1
+    print(f"   {'pass / kind / policy / field':62s}{'applied':>8s}{'already':>8s}{'stale':>7s}{'held':>7s}")
+    for k in sorted(by):
+        c = by[k]
+        print(f"   {' / '.join(k):62s}{c['applied']:8d}{c['already']:8d}{c['stale']:7d}{c['held']:7d}")
 
 
 def structure_report(struct):
