@@ -443,6 +443,13 @@ _add("marking_record", {
         "paper does not say). Mark the sentence that states it. Leave the field empty when you "
         "have not read it - never infer a value from the design alone."
     ),
+    "quality_concern": (
+        "Leave empty unless the paper, its data or a notice raise a doubt that the coding cannot "
+        "express: an expression of concern or retraction, printed statistics that contradict each "
+        "other, a dataset that does not reproduce the paper. Write what the concern is, in one "
+        "sentence. The study stays in every pool; it is left out only of the sensitivity analysis "
+        "'without studies with a quality concern'."
+    ),
     "unit_of_analysis": (
         "1 = participant, 2 = item/headline, 3 = dyad/group, 4 = other. Mark "
         "the sentence that states the unit the analysis treats as the "

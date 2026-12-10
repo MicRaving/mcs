@@ -1784,6 +1784,8 @@
                   ["metric", "By metric family"], ["r_sensitivity", "r sensitivity"],
                   ["one_sided", "Sensitivity without one-sided stand-ins"],
                   ["non_randomised", "Sensitivity without non-randomised designs"],
+                  ["quality", "Sensitivity without studies with a quality concern"],
+                  ["family", "Sensitivity without report families (e.g. Apuke)"],
                   ["exclusions", "Exclusions sensitivity"],
                   ["leave_one_out", "Leave-one-out influence"],
                   ["bias", "Publication bias"],

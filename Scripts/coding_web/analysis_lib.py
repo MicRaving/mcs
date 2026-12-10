@@ -68,6 +68,8 @@ ANALYSIS_TABLES = [
     ("r_sensitivity", "pb_r_sensitivity.csv", "r sensitivity"),
     ("one_sided_sensitivity", "pb_one_sided_sensitivity.csv", "Stand-in sensitivity"),
     ("non_randomised_sensitivity", "pb_non_randomised_sensitivity.csv", "Non-randomised sensitivity"),
+    ("quality_sensitivity", "pb_quality_sensitivity.csv", "Quality-concern sensitivity"),
+    ("family_sensitivity", "pb_family_sensitivity.csv", "Report-family sensitivity"),
     ("leave_one_out", "pb_leaveoneout.csv", "Leave-one-out"),
     ("spec_inventory", "pb_spec_inventory.csv", "Spec inventory"),
     ("specs_excluded", "meta_did_excluded.csv", "Excluded (quality guard)"),

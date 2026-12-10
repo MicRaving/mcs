@@ -1476,7 +1476,8 @@ def _apa_context(payload):
                + " The most common level is the reference category. A study with several codes "
                  "for one moderator was assigned its first code.")
     subgroup_keys = {"domain", "intervention", "data_available", "metric", "r_sensitivity",
-                     "one_sided", "non_randomised", "exclusions", "leave_one_out"}
+                     "one_sided", "non_randomised", "quality", "family", "exclusions",
+                     "leave_one_out"}
     if subgroup_keys & set(analyses) and (use_stored or domain_ok):
         refs.add("dl")
         method("Subgroup and sensitivity analyses",
@@ -1732,6 +1733,8 @@ def _apa_context(payload):
                         ("metric", "effect-size metric"), ("r_sensitivity", "pretest correlation"),
                         ("one_sided", "one-sided stand-ins"),
                         ("non_randomised", "non-randomised designs"),
+                        ("quality", "studies with a quality concern"),
+                        ("family", "report families"),
                         ("exclusions", "author exclusions"), ("leave_one_out", "leave-one-out"),
                         ("bias", "publication bias")]
     omitted = [label for key, label in _stored_sections
@@ -1825,6 +1828,37 @@ def _apa_context(payload):
         else:
             sub_paras.append("Sensitivity to non-randomised designs is not reported: the stored "
                              "tables hold only one reading of the primary question.")
+    if "quality" in analyses and layer == "meta" and use_stored:
+        both = stored("pb_quality_sensitivity.csv")
+        if len({r.get("scenario") for r in both}) > 1:
+            t = [dict({"Reading of the primary question": r.get("scenario"), "k": _n(r.get("k")),
+                       "Studies": _n(r.get("n_studies")),
+                       "With a concern": _n(r.get("n_quality_concern"))}, **est_ci(r)) for r in both]
+            sub_tables.append({
+                "title": "Sensitivity to Studies With a Quality Concern",
+                "columns": ["Reading of the primary question", "k", "Studies", "With a concern",
+                            "Estimate", "95% CI"], "rows": t,
+                "note": dl_note + " A study marked with a quality concern (a doubt about its data "
+                                  "or reporting that the coding cannot express) is kept in the "
+                                  "primary analysis; the second line leaves it out."})
+        else:
+            sub_paras.append("Sensitivity to studies with a quality concern is not reported: the "
+                             "stored tables hold only one reading of the primary question.")
+    if "family" in analyses and layer == "meta" and use_stored:
+        rows_f = stored("pb_family_sensitivity.csv")
+        for fam_name in sorted({r.get("family") for r in rows_f if r.get("family")}):
+            mine = [r for r in rows_f if r.get("family") == fam_name]
+            if len({r.get("scenario") for r in mine}) > 1:
+                t = [dict({"Reading of the primary question": r.get("scenario"), "k": _n(r.get("k")),
+                           "Studies": _n(r.get("n_studies")),
+                           "In the family": _n(r.get("n_family"))}, **est_ci(r)) for r in mine]
+                sub_tables.append({
+                    "title": f"Sensitivity Without the {fam_name}",
+                    "columns": ["Reading of the primary question", "k", "Studies", "In the family",
+                                "Estimate", "95% CI"], "rows": t,
+                    "note": dl_note + f" The reports of the {fam_name} are one trial: the primary "
+                                      "analysis keeps one report of it; the second line leaves the "
+                                      "whole family out."})
     if "exclusions" in analyses and use_stored:
         # one stored row compares both settings
         t = [{"k (applied)": _n(r.get("on_k")), "Estimate (applied)": _ap_num(r.get("on_est")),

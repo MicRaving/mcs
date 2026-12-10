@@ -602,6 +602,8 @@ def main():
     rsens = pd.DataFrame(AM.r_sensitivity_results())
     oside = pd.DataFrame(AM.one_sided_sensitivity_results())
     nonrand = pd.DataFrame(AM.non_randomised_sensitivity_results())
+    qual = pd.DataFrame(AM.quality_sensitivity_results())
+    fam = pd.DataFrame(AM.family_sensitivity_results())
     excl_tbl = pd.DataFrame(exclusions_rows(pooled))
     inv = pd.DataFrame(inventory_rows(specs, pooled))
     metric = pd.DataFrame(metric)
@@ -637,6 +639,8 @@ def main():
         "r_Sensitivity": rsens,
         "One_Sided_Sensitivity": oside,
         "Non_Randomised_Sensitivity": nonrand,
+        "Quality_Sensitivity": qual,
+        "Family_Sensitivity": fam,
         "Spec_Inventory": inv,
         "SDT_Components": sdtc,
         "Bayes_Pooled": bay,

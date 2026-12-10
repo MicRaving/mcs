@@ -849,6 +849,18 @@
    ]
   },
   {
+   "name": "quality_concern",
+   "label": "Quality concern",
+   "group": "Open Science & Design",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "text",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "description": "A doubt about the study's data or reporting that does not change the coding (an expression of concern, a retraction notice, inconsistent printed statistics, a dataset that does not reproduce the paper). Write what the concern is. Empty = none noted. The study stays in every pool; the sensitivity analysis 'without studies with a quality concern' leaves out the studies that carry any text here."
+  },
+  {
    "name": "unit_of_analysis",
    "label": "Unit of Analysis",
    "group": "Open Science & Design",

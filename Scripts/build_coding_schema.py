@@ -205,6 +205,31 @@ def ensure_randomisation(payload):
     fields.insert(at + 1, dict(RANDOMISATION_FIELD, options=[dict(o) for o in RANDOMISATION_FIELD["options"]]))
 
 
+# 2026-12-10 (owner, question Q-H2): a study whose data or reporting raise a doubt is KEPT with its
+# coding unchanged and marked, so a sensitivity analysis can leave it out.  Free text on purpose:
+# the text says what the concern is; any non-empty value is a concern.  Never filled by a script.
+QUALITY_CONCERN_FIELD = {
+    "name": "quality_concern", "label": "Quality concern", "group": "Open Science & Design",
+    "type": "string|null", "base_type": "string", "editor": "text",
+    "required": False, "derived": False, "module": None,
+    "description": (
+        "A doubt about the study's data or reporting that does not change the coding (an expression "
+        "of concern, a retraction notice, inconsistent printed statistics, a dataset that does not "
+        "reproduce the paper). Write what the concern is. Empty = none noted. The study stays in "
+        "every pool; the sensitivity analysis 'without studies with a quality concern' leaves out "
+        "the studies that carry any text here."),
+}
+
+
+def ensure_quality_concern(payload):
+    """Add the record-level ``quality_concern`` field after ``randomisation``."""
+    fields = payload.get("common_fields") or []
+    if any(f.get("name") == QUALITY_CONCERN_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "randomisation"), len(fields) - 1)
+    fields.insert(at + 1, dict(QUALITY_CONCERN_FIELD))
+
+
 # ---------------------------------------------------------------------------
 # Campaign-level schema corrections (2026-09-19, analysis-tab fix).
 #
@@ -822,6 +847,7 @@ def apply_campaign_overrides(payload):
     ensure_veracity_basis(payload)
     ensure_aggregate_fields(payload)
     ensure_randomisation(payload)
+    ensure_quality_concern(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

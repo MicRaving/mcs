@@ -810,6 +810,24 @@ CONFIRMED_DUPLICATE_TRIALS = {
 
         kept='Banks & Brannon (2026)'),
 
+    ('Basol (2022)', 'Basol2022_Exp1'): dict(
+
+        duplicate_of='Basol et al. (2020)',
+
+        reason=(
+            'Same trial as Basol et al. (2020), confirmed by the owner (decision D-2026-12-10, open question Q-A5): the thesis repeats the 2020 experiment (the same F, n = 96/102 and d, N = 198); D4 missed it'),
+
+        kept='Basol et al. (2020)'),
+
+    ('Orosz et al. (2024 a)', 'Orosz2024a_Exp2'): dict(
+
+        duplicate_of='Orosz et al. (2023)',
+
+        reason=(
+            'Same trial as Orosz et al. (2023), confirmed by the owner (decision D-2026-12-10, open question Q-A5): the preregistered two-arm RCT among Hungarian university students (801 randomised, N = 577 at the 4-week follow-up, six testimonials and an advice letter to a relative) is reported again in the 2024 Scientific Reports paper; its Study 1 is a survey excluded as C1'),
+
+        kept='Orosz et al. (2023)'),
+
     ('Basol (2022)', 'Basol2022_Exp3'): dict(
 
         duplicate_of='Basol et al. (2021)',
@@ -1025,6 +1043,16 @@ FOREIGN_RECORD_EXCLUSIONS = {
 
         kept=''),
 
+}
+
+
+# --- families of reports that are ONE trial: the primary pools keep one report (the exclusion lists
+# above drop the others); a sensitivity analysis leaves the WHOLE family out (owner decision
+# D-2026-12-10, Q-A5).  ``{family name: (study keys, ...)}`` - any list of keys works; the suite builds
+# one "without the <family>" table per entry (``analysis_multiverse_meta.family_sensitivity_results``).
+SENSITIVITY_FAMILIES = {
+    "Apuke family": ("Apuke & Gever (2023)", "Apuke et al. (2023)", "Apuke et al. (2023 a)",
+                     "Apuke et al. (2023 b)", "Zhao et al. (2025)"),
 }
 
 
