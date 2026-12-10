@@ -443,6 +443,14 @@ _add("marking_record", {
         "paper does not say). Mark the sentence that states it. Leave the field empty when you "
         "have not read it - never infer a value from the design alone."
     ),
+    "paradigm": (
+        "The kind of misinformation research the experiment belongs to: news_misinformation "
+        "(headlines, posts, claims about the news and politics), eyewitness_misinformation "
+        "(the eyewitness / false-memory paradigm: post-event misinformation about a witnessed "
+        "event, tested on a memory test), health_misinformation (health claims and health "
+        "communication), other. Leave the field empty when you have not read the paper - an empty "
+        "field is its own level in the analyses and is never taken for news."
+    ),
     "quality_concern": (
         "Leave empty unless the paper, its data or a notice raise a doubt that the coding cannot "
         "express: an expression of concern or retraction, printed statistics that contradict each "

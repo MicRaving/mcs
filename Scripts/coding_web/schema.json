@@ -1525,6 +1525,36 @@
    "editor": "textarea"
   },
   {
+   "name": "paradigm",
+   "label": "Research paradigm",
+   "group": "Stimuli",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "select",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "description": "The kind of misinformation research the experiment belongs to.\nnews_misinformation - headlines, posts or claims about the news and politics\neyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test\nhealth_misinformation - health claims and health communication\nother - none of these\nEmpty = not coded; it is its own level in the analyses (never read as news).",
+   "options": [
+    {
+     "value": "news_misinformation",
+     "label": "News misinformation"
+    },
+    {
+     "value": "eyewitness_misinformation",
+     "label": "Eyewitness misinformation"
+    },
+    {
+     "value": "health_misinformation",
+     "label": "Health misinformation"
+    },
+    {
+     "value": "other",
+     "label": "Other"
+    }
+   ]
+  },
+  {
    "name": "Rationale_Notes",
    "label": "Rationale Notes",
    "group": "Metadata & Identification",

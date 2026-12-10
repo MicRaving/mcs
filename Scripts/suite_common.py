@@ -2353,6 +2353,9 @@ def _normalize_specs(df, layer_hint):
         df["randomisation"] = ""
     df["randomisation"] = (df["randomisation"].astype(object)
                            .where(df["randomisation"].notna(), "").astype(str))
+    if "paradigm" not in df.columns:
+        df["paradigm"] = ""
+    df["paradigm"] = df["paradigm"].astype(object).where(df["paradigm"].notna(), "").astype(str)
     if "quality_concern" not in df.columns:
         df["quality_concern"] = False
     df["quality_concern"] = df["quality_concern"].map(
@@ -2469,7 +2472,7 @@ def _specs_stale(path, layer="meta"):
     """
     try:
         if layer == "meta" and not _specs_has_cols(path, ("r_used", "one_sided", "randomisation",
-                                                      "quality_concern")):
+                                                      "quality_concern", "paradigm")):
             return True
         return os.path.getmtime(path) < _newest_spec_input_mtime(layer)
     except OSError:
@@ -2497,7 +2500,7 @@ def ensure_specs(force=False):
     # agree (the builder is now the workbook's own derivation).
     meta_schema_old = (os.path.exists(META_SPECS)
                        and not _specs_has_cols(META_SPECS, ("r_used", "one_sided", "randomisation",
-                                                "quality_concern")))
+                                                "quality_concern", "paradigm")))
     if force or not _specs_usable(META_SPECS) or meta_stale or fw_meta_mismatch or meta_schema_old:
         why = ("forced" if force else "pre-unification schema" if meta_schema_old
                else "stale" if meta_stale

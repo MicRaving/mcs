@@ -591,6 +591,14 @@ def _apa_descriptive_tables(keys, records, pooled_rows):
                            "rows": [{"Assignment": k, "Experiments": v} for k, v in c.most_common()],
                            "note": "How participants were assigned to the arms, as coded; "
                                    "experiments without a coded value are not counted."})
+    if "paradigm" in keys:
+        c = dist("paradigm")
+        if c:
+            tables.append({"title": "Research Paradigm",
+                           "columns": ["Paradigm", "Experiments"],
+                           "rows": [{"Paradigm": k, "Experiments": v} for k, v in c.most_common()],
+                           "note": "The kind of misinformation research, as coded; experiments "
+                                   "without a coded value are not counted."})
     if "control" in keys:
         c = dist("control_group_type")
         tables.append({"title": "Control Group Type",
@@ -1261,7 +1269,8 @@ def _apa_context(payload):
     scope = (payload.get("scope") or "unrestricted").strip()
     model = (payload.get("model") or "freq").strip().lower()
     descriptives = payload.get("descriptives") or ["sample", "age", "setting", "design",
-                                                   "randomisation", "control", "intervention",
+                                                   "randomisation", "paradigm", "control",
+                                                   "intervention",
                                                    "domains", "year"]
     analyses = payload.get("analyses") or ["pooled_freq", "heterogeneity", "bias"]
     priors = payload.get("priors") or {}

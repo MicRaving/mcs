@@ -301,6 +301,12 @@ Other: say which A list-valued field: mark a passage that supports the listed va
 8 - Images: picture stimuli
 9 - Other: say which 1 = headlines, 2 = claims, 3 = source, 4 = headline+claim, 5 = claim+source, 6 = headline+source, 7 = video, 8 = images, 9 = other. Mark the stimuli-section sentence (or the table heading) that names the material. Options: 1, 2, 3, 4, 5, 6, 7, 8, 9. Where to look: headlines, claims, stimuli. [role: stimuli]
 * **Stimuli_Topic** — Stimuli Topic: Topic or domain of the stimuli, or null. A free-text field: write the topic or domain of the stimuli, e.g. vaccines, climate change. Leave it empty when the paper does not report one - never invent a value. [role: stimuli_topic]
+* **paradigm** — Research paradigm: The kind of misinformation research the experiment belongs to.
+news_misinformation - headlines, posts or claims about the news and politics
+eyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test
+health_misinformation - health claims and health communication
+other - none of these
+Empty = not coded; it is its own level in the analyses (never read as news). The kind of misinformation research the experiment belongs to: news_misinformation (headlines, posts, claims about the news and politics), eyewitness_misinformation (the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test), health_misinformation (health claims and health communication), other. Leave the field empty when you have not read the paper - an empty field is its own level in the analyses and is never taken for news. Options: news_misinformation (News misinformation), eyewitness_misinformation (Eyewitness misinformation), health_misinformation (Health misinformation), other. [role: paradigm]
 
 ## Intervention modules
 

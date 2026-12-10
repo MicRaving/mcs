@@ -318,6 +318,7 @@ FEATURED_MODERATORS = [
     ("Stimuli", "Stimulus type"),
     ("control_group_type", "Control type"),
     ("randomisation", "Randomisation"),
+    ("paradigm", "Research paradigm"),
     ("WEIRD_Western", "WESTERN sample"),
 ]
 

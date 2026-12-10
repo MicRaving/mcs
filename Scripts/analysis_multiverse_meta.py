@@ -1026,6 +1026,7 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     "outcome_scope": CT.outcome_scope(dv),
                     "randomisation": CT.randomisation(o),
                     "quality_concern": bool(CT.quality_concern(o)),
+                    "paradigm": CT.paradigm(o),
                     "transfer_family": "metacognition/confidence" if confidence else dom,
                     "dv_polarity": dv.get("dv_polarity"),
                     "dv_family": SC.dv_family(dv),
@@ -1796,6 +1797,8 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         "randomisation": df.get("randomisation", pd.Series("", index=df.index)).fillna("").astype(str),
         # a quality concern was noted on the record (a doubt the coding cannot express)
         "quality_concern": df.get("quality_concern", pd.Series(False, index=df.index)).fillna(False).astype(bool),
+        # the research paradigm of the record (empty = not coded)
+        "paradigm": df.get("paradigm", pd.Series("", index=df.index)).fillna("").astype(str),
         "derived_from_true": df.get("derived_from_true", pd.Series([""] * len(df))),
         "derived_from_false": df.get("derived_from_false", pd.Series([""] * len(df))),
         "effect_type_reported": df.get("reported_type", pd.Series([""] * len(df))),

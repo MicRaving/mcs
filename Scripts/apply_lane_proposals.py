@@ -8,9 +8,10 @@ Input: the lane's proposal files (``<key>.json`` with ``changes``).  Output: the
 Approved (decision of 2026-12-09)
 ---------------------------------
 * kind ``rule`` - all of them;
-* kind ``policy`` with P-control, P-timing, P-data, P-standardiser, P-scope (with the two owner
-  corrections of ``SCOPE_OVERRIDES``) and P-onesided (``veracity_basis``; ``--exclude-veracity-basis``
-  leaves it out);
+* kind ``policy`` with P-control, P-timing, P-data, P-standardiser, P-scope (with the owner
+  corrections of ``SCOPE_OVERRIDES``), P-onesided (``veracity_basis``; ``--exclude-veracity-basis``
+  leaves it out), P-design (non-randomised designs are kept: the ``randomisation`` field, the design
+  notes in ``study_issues``) and P-informative (general accurate information against a control);
 * P-double, **translated**: a part is never set to ``eligible_primary 0``; the row gets
   ``aggregate_role = part`` and ``part_of`` (the pipeline pools the total by default and the
   parts with ``PREFER_PARTS=1``; ``Scripts/validate_aggregates.py``).  Only where the total
@@ -126,7 +127,7 @@ except Exception:
     pass
 
 APPROVED_POLICIES = ("P-control", "P-timing", "P-data", "P-standardiser", "P-double", "P-scope",
-                     "P-onesided")
+                     "P-onesided", "P-design", "P-informative")
 
 #: Owner decision 2026-12-09 on P-scope: per study key, the rows (matched on a substring of the
 #: row's ``dv_name``; ``""`` matches every row, the first entry that matches wins) whose scope

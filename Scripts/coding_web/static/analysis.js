@@ -1773,7 +1773,8 @@
 
   // ---------------------------------------------------------------- APA7 report
   const APA_DESC = [["sample", "Sample sizes"], ["age", "Age group"], ["setting", "Setting"],
-                    ["design", "Design"], ["randomisation", "Randomisation"], ["control", "Control type"], ["intervention", "Intervention type"],
+                    ["design", "Design"], ["randomisation", "Randomisation"], ["paradigm", "Research paradigm"],
+                    ["control", "Control type"], ["intervention", "Intervention type"],
                     ["domains", "Outcome domains"], ["year", "Publication year"],
                     ["wereid", "Western sample"]];
   const APA_AN = [["pooled_freq", "Pooled estimates (multilevel, RVE, DL)"],
