@@ -787,3 +787,107 @@ def test_an_old_snapshot_without_a_frozen_folder_still_reads_the_live_folder(pro
         AP.main(["--root", str(root), "--snapshot", str(snap_path)])           # no folder to read at all
     assert AP.main(["--root", str(root), "--proposals", str(proposals), "--apply",
                     "--snapshot", str(snap_path)]) == 0
+
+
+# ---------------------------------------------------------------- kind owner (owner decisions of 2026-12-10)
+def owner(row, field, old, new, decision="Q-B3", record_=0, **extra):
+    return change(row, field, old, new, "owner", "", record_, decision=decision, **extra)
+
+
+def test_an_owner_change_with_a_decision_is_applied_and_labelled():
+    recs = [record([dv("Trait scale"), dv("Mechanism")])]
+    prop = {"changes": [owner(0, "outcome_scope", None, "transfer"), owner(1, "outcome_scope", None, "unrelated")]}
+    study = AP.apply_study("T (2026)", recs, prop)
+    assert [d["outcome_scope"] for d in recs[0]["DV_Metrics"]] == ["transfer", "unrelated"]
+    assert {r["decision"] for r in study.log} == {"Q-B3"} and {r["outcome"] for r in study.log} == {"applied"}
+    assert study.touched[0]["owner Q-B3"] == 2
+
+
+def test_an_owner_change_without_a_decision_and_a_plain_judgement_stay_held():
+    recs = [record([dv("A")])]
+    prop = {"changes": [owner(0, "outcome_scope", None, "transfer", decision=""),
+                        change(0, "dv_domain", None, "trust", "judgement", decision="Q-B3")]}
+    study = AP.apply_study("T (2026)", recs, prop)
+    assert "outcome_scope" not in recs[0]["DV_Metrics"][0] and "dv_domain" not in recs[0]["DV_Metrics"][0]
+    assert [r["outcome"] for r in study.log] == ["held", "held"]
+    assert "without a decision" in study.log[0]["reason"]
+
+
+def test_an_owner_decision_wins_the_cell_over_a_policy_change():
+    recs = [record([dv("A")])]
+    prop = {"changes": [change(0, "outcome_scope", None, "unrelated", "policy", "P-scope"),
+                        owner(0, "outcome_scope", None, "core", "Q-B2")]}
+    AP.apply_study("T (2026)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["outcome_scope"] == "core"
+
+
+def test_an_owner_change_is_stale_safe_and_idempotent():
+    recs = [record([dv("A", outcome_scope="core")])]
+    prop = {"changes": [owner(0, "outcome_scope", "transfer", "unrelated")]}
+    assert AP.apply_study("T (2026)", recs, prop).log[0]["outcome"] == "stale"
+    recs = [record([dv("A")])]
+    prop = {"changes": [owner(0, "outcome_scope", None, "unrelated")]}
+    AP.apply_study("T (2026)", recs, prop)
+    assert AP.apply_study("T (2026)", recs, prop).log[0]["outcome"] == "already"
+
+
+def crit(new, old=None, decision="Q-A1"):
+    return owner(None, "Fulltext_Exclusion_Criterion", old, new, decision)
+
+
+def test_an_owner_exclusion_is_written_on_every_record_as_a_list():
+    recs = [record([dv("A")]), record([dv("B")]), record([dv("C")])]
+    study = AP.apply_study("Other (2026)", recs, {"changes": [crit("domain_mismatch")]})
+    assert [r["Fulltext_Exclusion_Criterion"] for r in recs] == [["domain_mismatch"]] * 3
+    assert [r["outcome"] for r in study.log] == ["applied"] * 3 and {r["decision"] for r in study.log} == {"Q-A1"}
+    assert AP.apply_study("Other (2026)", recs, {"changes": [crit("domain_mismatch")]}).log[0]["outcome"] == "already"
+
+
+def test_a_relabel_needs_the_old_criterion_and_a_clearing_means_include():
+    recs = [record([dv("A")]), record([dv("B")])]
+    recs[0]["Fulltext_Exclusion_Criterion"] = ["C1"]
+    recs[1]["Fulltext_Exclusion_Criterion"] = "C1"                                  # the string form
+    AP.apply_study("O (2026)", recs, {"changes": [crit("domain_mismatch", old=["C1"], decision="Q-T2")]})
+    assert [r["Fulltext_Exclusion_Criterion"] for r in recs] == [["domain_mismatch"]] * 2
+    AP.apply_study("O (2026)", recs, {"changes": [crit([], old="domain_mismatch", decision="Q-T2")]})
+    assert [r["Fulltext_Exclusion_Criterion"] for r in recs] == [[], []]                      # included
+    import study_exclusions as SE
+    assert not any(str(r.get("Fulltext_Exclusion_Criterion") or "").strip() for r in recs)
+
+
+def test_dropping_one_criterion_keeps_the_other():
+    recs = [record([dv("A")])]
+    recs[0]["Fulltext_Exclusion_Criterion"] = ["C1", "C4"]
+    AP.apply_study("Saman (2025)", recs, {"changes": [crit(["C1"], old=["C1", "C4"], decision="Q-T2")]})
+    assert recs[0]["Fulltext_Exclusion_Criterion"] == ["C1"]
+
+
+def test_a_record_with_another_criterion_is_listed_not_overwritten_by_an_owner_change():
+    recs = [record([dv("A")]), record([dv("B")])]
+    recs[1]["Fulltext_Exclusion_Criterion"] = ["C2"]
+    study = AP.apply_study("O (2026)", recs, {"changes": [crit("domain_mismatch")]})
+    assert [r["outcome"] for r in study.log] == ["applied", "stale"]
+    assert recs[1]["Fulltext_Exclusion_Criterion"] == ["C2"]
+
+
+def test_an_owner_exclusion_beside_the_owner_list_is_not_applied_twice():
+    recs = [record([dv("A")])]
+    study = AP.apply_study("Comer et al. (2008)", recs, {"changes": [crit("domain_mismatch")]})
+    assert recs[0]["Fulltext_Exclusion_Criterion"] == ["domain_mismatch"]
+    assert [r["outcome"] for r in study.log if r["field"] == "Fulltext_Exclusion_Criterion"] == ["applied", "already"]
+
+
+def test_the_report_lists_the_owner_changes_per_q_id(project, tmp_path, capsys):
+    root, proposals = project
+    prop = json.loads((proposals / "S (2020).json").read_text(encoding="utf-8"))
+    prop["changes"] += [owner(0, "outcome_scope", None, "transfer", "Q-B3", record_=0),
+                        crit("domain_mismatch", decision="Q-A1")]
+    (proposals / "S (2020).json").write_text(json.dumps(prop), encoding="utf-8")
+    import csv
+    result = AP.run(str(proposals), str(root), apply=False, out=str(tmp_path / "out"))
+    AP.report(result, False)
+    text = capsys.readouterr().out
+    assert "OWNER DECISIONS" in text and "Q-A1" in text and "Q-B3" in text
+    with open(tmp_path / "out" / "lane_apply_log.csv", encoding="utf-8-sig") as fh:
+        assert {r["decision"] for r in csv.DictReader(fh)} >= {"", "Q-A1", "Q-B3"}
+

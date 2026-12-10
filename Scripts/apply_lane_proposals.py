@@ -25,6 +25,14 @@ Approved (decision of 2026-12-09)
   (2026-12-09), written on EVERY record of the canonical file as a one-item list, whether or not
   the proposal files carry the change.
 
+* kind ``owner`` (owner decision 2026-12-10): a judgement the owner has settled, converted by the
+  lane into ``kind: "owner"`` with ``"decision": "<Q-id>"`` (``Q-A1`` ...).  Every field is allowed,
+  including ``Fulltext_Exclusion_Criterion``: that one is set on EVERY record of the file (a string
+  or list becomes the record's list; empty clears the criterion = the study is included), where the
+  record still holds the proposal's ``old`` set.  An owner change wins over a policy change of the
+  same cell.  No flag; the report lists them per Q-id.  A ``judgement`` and an ``owner`` change
+  without a decision id stay held.
+
 Not applied (counted and listed as ``held``): every ``judgement``, every other change to
 ``Fulltext_Exclusion_Criterion`` (the owner list above is the only way to set one), any other
 policy.
@@ -185,7 +193,7 @@ OWNER_EXCLUSIONS = {
 CRITERION_FIELD = "Fulltext_Exclusion_Criterion"
 NOTE_TAG = "Lane corrections"
 LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reason", "old", "new",
-            "current", "why"]
+            "current", "why", "decision"]
 SPECIAL = ("<new row>", "<remove row>")
 STRUCT_MOVE = "<move row to experiment>"
 SNAPSHOT_NAME = "lane_apply_snapshot.json"
@@ -198,6 +206,10 @@ def classify(change, include_veracity_basis=True, skip_policies=()):
     field, kind, policy = change.get("field"), change.get("kind"), change.get("policy") or ""
     if (policy or kind) in skip_policies:
         return False, f"held: {policy or kind} skipped on request"
+    if kind == "owner":
+        if not str(change.get("decision") or "").strip():
+            return False, "held: owner change without a decision id"
+        return True, ""
     if field == CRITERION_FIELD:
         return False, "held: full-text exclusion (only the owner's list sets one)"
     if field == "veracity_basis":
@@ -216,6 +228,15 @@ def classify(change, include_veracity_basis=True, skip_policies=()):
 # ------------------------------------------------------------------ the file
 def blank(v):
     return v is None or v == "" or v == [] or v == {}
+
+
+def crit_set(value):
+    """The criteria a ``Fulltext_Exclusion_Criterion`` value names (string, list or empty)."""
+    if blank(value):
+        return frozenset()
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return frozenset(str(x).strip() for x in value if str(x).strip())
+    return frozenset([str(value).strip()])
 
 
 def same(a, b):
@@ -352,7 +373,7 @@ class Study:
             "field": change.get("field"), "kind": change.get("kind"), "policy": change.get("policy") or "",
             "outcome": outcome, "reason": reason, "old": _short(change.get("old")),
             "new": _short(change.get("new") if new is None else new), "current": _short(current),
-            "why": (change.get("why") or "")[:160]})
+            "why": (change.get("why") or "")[:160], "decision": change.get("decision") or ""})
 
     # -- locating the target ------------------------------------------------
     def target(self, change):
@@ -603,6 +624,26 @@ class Study:
             self.note(c, "applied", "atomic with the other Study_ID changes of this key",
                       c.get("old"))
 
+    def owner_criterion(self, change):
+        """An owner-decided ``Fulltext_Exclusion_Criterion`` on EVERY record of the file."""
+        target, old = crit_set(change.get("new")), crit_set(change.get("old"))
+        value = sorted(target)
+        for i, rec in enumerate(self.recs):
+            one = dict(change, record=i, row=None)
+            current = rec.get(CRITERION_FIELD)
+            have = crit_set(current)
+            if have == target:
+                self.note(one, "already", "", current)
+            elif have == old:
+                if not target and CRITERION_FIELD not in rec:
+                    self.note(one, "already", "", current)
+                    continue
+                rec[CRITERION_FIELD] = value
+                self.touched[i][f"owner {change.get('decision')}"] += 1
+                self.note(one, "applied", "", current)
+            else:
+                self.note(one, "stale", "the record holds another criterion than the proposal's old one", current)
+
     def owner_exclusion(self, criterion):
         """The owner's full-text exclusion on EVERY record of the file."""
         for i, rec in enumerate(self.recs):
@@ -767,8 +808,13 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
                                           "its row indices no longer apply")
         study.round = proposal.get("round")
         return study
-    plain, doubles, news, removes, moves, swaps, ats = [], [], [], [], [], [], []
+    plain, doubles, news, removes, moves, swaps, ats, criteria = [], [], [], [], [], [], [], []
     for change in proposal.get("changes") or []:
+        if change.get("field") == CRITERION_FIELD and change.get("row") is None:
+            ok, reason = classify(change, include_veracity_basis, skip_policies)
+            if ok and change.get("kind") == "owner":
+                criteria.append(change)
+                continue
         if "@" in str(change.get("field")):
             ats.append(change)
             continue
@@ -791,6 +837,8 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
                                                                        + (change.get("why") or ""))
         field, policy = change.get("field"), change.get("policy") or ""
         label = policy if policy else "rule"
+        if change.get("kind") == "owner":
+            label = f"owner {change.get('decision')}"
         if policy == "P-double" and field == "eligible_primary":
             doubles.append((change, label))
             study.parts.add((change.get("record"), change.get("row")))
@@ -800,6 +848,9 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
             removes.append((change, label))
         else:
             plain.append((change, label))
+    plain.sort(key=lambda t: 0 if t[0].get("kind") == "owner" else 1)       # an owner decision wins its cell
+    for change in criteria:
+        study.owner_criterion(change)
     scoped = {(c.get("record"), c.get("row")) for c, _ in plain if c.get("field") == "outcome_scope"}
     plain += [(c, "P-scope") for c in scope_extras(key, recs, scoped)]
     # the same cell proposed twice: the first one wins, the rest are listed
@@ -1033,7 +1084,30 @@ def report(result, apply):
           + (f" (read from the frozen copy {result['proposals_dir']}, hashes verified)" if result.get("from_frozen")
              else " (frozen: --snapshot, live folder)" if result["frozen"] else " (live folder)")
           + (f"; written to {result['snapshot_path']}" if result["snapshot_path"] else ""))
+    owner_report(log)
     structure_report(result["structure"])
+
+
+def owner_report(log):
+    """The owner-decided changes (kind ``owner``), per Q-id."""
+    owner = [r for r in log if r["kind"] == "owner"]
+    print("OWNER DECISIONS (kind owner, applied without a flag), per Q-id:")
+    if not owner:
+        print("   none")
+        return
+    by = defaultdict(Counter)
+    studies = defaultdict(set)
+    for r in owner:
+        by[r["decision"] or "(no id)"][r["outcome"]] += 1
+        if r["outcome"] == "applied":
+            studies[r["decision"] or "(no id)"].add(r["key"])
+    print(f"   {'Q-id':10s}{'applied':>8s}{'already':>8s}{'stale':>7s}{'held':>7s}  studies changed")
+    for q in sorted(by):
+        c = by[q]
+        print(f"   {q:10s}{c['applied']:8d}{c['already']:8d}{c['stale']:7d}{c['held']:7d}  {len(studies[q])}")
+    for r in owner:
+        if r["outcome"] in ("stale", "held"):
+            print(f"   {r['outcome']:6s} {r['decision'] or '(no id)'} {r['key']} [{r['record']}] {r['field']}: {r['reason']}")
 
 
 def structure_report(struct):
