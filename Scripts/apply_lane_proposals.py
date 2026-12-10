@@ -389,7 +389,9 @@ class Study:
             return None, None, "row missing"
         return dvs[j], i, ""
 
-    def set_field(self, change, label):
+    def set_field(self, change, label, chain=()):
+        """``chain``: the values other changes of this cell in the same proposal set; a winning change
+        also applies where the file holds one of them (the earlier change was applied before)."""
         obj, i, why = self.target(change)
         if obj is None:
             self.note(change, "stale", why)
@@ -398,7 +400,7 @@ class Study:
         current = obj.get(field)
         if same(current, new):
             self.note(change, "already", "", current)
-        elif not same(current, old):
+        elif not same(current, old) and not any(same(current, v) for v in chain if not blank(v)):
             self.note(change, "stale", "the file no longer holds the proposal's old value", current)
         else:
             if blank(new) and field not in obj:
@@ -897,7 +899,7 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
             else:
                 study.note(change, "stale", "the same field is changed twice in this proposal")
             continue
-        study.set_field(change, label)
+        study.set_field(change, label, [plain[m][0].get("new") for m in groups[cell] if m != n])
     for change, label in doubles:
         study.translate_double(change, without_total)
     for change, label in news:

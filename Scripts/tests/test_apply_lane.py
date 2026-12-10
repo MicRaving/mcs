@@ -931,3 +931,15 @@ def test_several_texts_for_one_note_field_are_joined_and_all_kept():
                                        "Study 1 has no estimable debriefing effect")
     assert [r["outcome"] for r in study.log].count("applied") == 1
     assert AP.apply_study("G (2022)", recs, prop).log[0]["outcome"] == "already"
+
+
+def test_an_owner_decision_applies_after_an_earlier_change_of_the_same_proposal_was_applied():
+    """The rule moved 0.35 -> 0.39 earlier; the owner decision (old 0.35) sets 0.38 on top of it."""
+    prop = {"changes": [change(1, "yi", 0.35, 0.39, "rule"), owner(1, "yi", 0.35, 0.38, "Q-F4")]}
+    recs = [record([dv("A"), dv("B", yi=0.39)])]
+    study = AP.apply_study("C (2024)", recs, prop)
+    assert recs[0]["DV_Metrics"][1]["yi"] == 0.38
+    assert sorted(r["outcome"] for r in study.log) == ["applied", "stale"]
+    other = [record([dv("A"), dv("B", yi=0.8)])]                                   # an unrelated value stays stale
+    assert [r["outcome"] for r in AP.apply_study("C (2024)", other, prop).log] == ["stale", "stale"]
+
