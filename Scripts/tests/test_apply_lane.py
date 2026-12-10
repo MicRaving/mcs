@@ -891,3 +891,43 @@ def test_the_report_lists_the_owner_changes_per_q_id(project, tmp_path, capsys):
     with open(tmp_path / "out" / "lane_apply_log.csv", encoding="utf-8-sig") as fh:
         assert {r["decision"] for r in csv.DictReader(fh)} >= {"", "Q-A1", "Q-B3"}
 
+
+
+# ---------------------------------------------------------------- repeated owner changes, notes
+def test_a_later_owner_decision_supersedes_an_earlier_one_of_the_same_cell():
+    recs = [record([dv("A", yi=0.558)])]
+    prop = {"changes": [owner(0, "yi", 0.558, -0.869, "Q-F2"), owner(0, "yi", 0.558, -0.882, "Q-F4")]}
+    study = AP.apply_study("C (2024)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["yi"] == -0.882
+    assert [r["outcome"] for r in study.log] == ["stale", "applied"]
+    assert "superseded by the owner decision Q-F4" in study.log[0]["reason"]
+
+
+def test_the_same_value_proposed_twice_is_no_conflict_and_a_policy_never_beats_an_owner():
+    recs = [record([dv("A", yi=0.5)])]
+    prop = {"changes": [owner(0, "yi", 0.5, 0.7, "Q-F3"), owner(0, "yi", 0.5, 0.7, "Q-F4"),
+                        change(0, "yi", 0.5, 0.9, "policy", "P-data")]}
+    study = AP.apply_study("C (2024)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["yi"] == 0.7
+    assert sorted(r["outcome"] for r in study.log) == ["already", "applied", "stale"]
+
+
+def test_the_first_policy_change_still_wins_without_an_owner_change():
+    recs = [record([dv("A", yi=0.5)])]
+    prop = {"changes": [change(0, "yi", 0.5, 0.6, "rule"), change(0, "yi", 0.5, 0.8, "rule")]}
+    AP.apply_study("C (2024)", recs, prop)
+    assert recs[0]["DV_Metrics"][0]["yi"] == 0.6
+
+
+def test_several_texts_for_one_note_field_are_joined_and_all_kept():
+    recs = [record([dv("A")])]
+    prop = {"changes": [owner(None, "study_issues", None, "eyewitness_misinformation_family: marker", "Q-T2-include"),
+                        owner(None, "study_issues", None, "Study 1 has no estimable debriefing effect",
+                              "Q-T2-include"),
+                        owner(None, "study_issues", None, "eyewitness_misinformation_family: marker",
+                              "Q-T2-include")]}
+    study = AP.apply_study("G (2022)", recs, prop)
+    assert recs[0]["study_issues"] == ("eyewitness_misinformation_family: marker\n"
+                                       "Study 1 has no estimable debriefing effect")
+    assert [r["outcome"] for r in study.log].count("applied") == 1
+    assert AP.apply_study("G (2022)", recs, prop).log[0]["outcome"] == "already"

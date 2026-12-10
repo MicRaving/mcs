@@ -196,6 +196,8 @@ LOG_COLS = ["key", "record", "row", "field", "kind", "policy", "outcome", "reaso
             "current", "why", "decision"]
 SPECIAL = ("<new row>", "<remove row>")
 STRUCT_MOVE = "<move row to experiment>"
+#: free-text note fields: several proposals for one note are joined, never one against the other
+NOTE_FIELDS = ("study_issues",)
 SNAPSHOT_NAME = "lane_apply_snapshot.json"
 FROZEN_DIR = "proposals_frozen"
 
@@ -793,6 +795,25 @@ def structure_done(recs, rnd, name):
                               and MOVED_MARK in str(r.get("Rationale_Notes") or "") for r in recs)
 
 
+def merge_notes(plain, study):
+    """Join several changes of one free-text note field of a record into ONE change (all texts kept)."""
+    seen, out = {}, []
+    for change, label in plain:
+        cell = (change.get("record"), change.get("row"), change.get("field"))
+        if change.get("field") in NOTE_FIELDS and isinstance(change.get("new"), str):
+            if cell in seen:
+                first = seen[cell]
+                if change["new"] not in first[0]["new"].split("\n"):
+                    first[0]["new"] += "\n" + change["new"]
+                study.note(change, "already", "merged into the first change of this note (its new value "
+                                              "carries every text)")
+                continue
+            change = dict(change)
+            seen[cell] = (change, label)
+        out.append((change, label))
+    return out
+
+
 def apply_study(key, recs, proposal, include_veracity_basis=True, without_total="part",
                 skip_policies=(), owner_exclusions=True, structure=None, name=""):
     """Apply one proposal to ``recs`` in place; returns the :class:`Study` with its log.
@@ -853,14 +874,29 @@ def apply_study(key, recs, proposal, include_veracity_basis=True, without_total=
         study.owner_criterion(change)
     scoped = {(c.get("record"), c.get("row")) for c, _ in plain if c.get("field") == "outcome_scope"}
     plain += [(c, "P-scope") for c in scope_extras(key, recs, scoped)]
-    # the same cell proposed twice: the first one wins, the rest are listed
-    seen = set()
-    for change, label in plain:
+    plain = merge_notes(plain, study)
+    # the same cell proposed twice: the first one wins - except that a LATER owner decision supersedes
+    # an earlier one (Q-F4 corrects Q-F2); the same value twice is no conflict
+    groups = {}
+    for n, (change, label) in enumerate(plain):
+        groups.setdefault((change.get("record"), change.get("row"), change.get("field")), []).append(n)
+    winner = {}
+    for cell, members in groups.items():
+        owners = [n for n in members if plain[n][0].get("kind") == "owner"]
+        winner[cell] = owners[-1] if owners else members[0]
+    for n, (change, label) in enumerate(plain):
         cell = (change.get("record"), change.get("row"), change.get("field"))
-        if cell in seen:
-            study.note(change, "stale", "the same field is changed twice in this proposal")
+        w = winner[cell]
+        if n != w:
+            keep = plain[w][0]
+            if same(change.get("new"), keep.get("new")):
+                study.note(change, "already", "the same change is proposed twice in this proposal")
+            elif keep.get("kind") == "owner":
+                study.note(change, "stale", f"superseded by the owner decision {keep.get('decision')} "
+                                            "(the same field, a later change)")
+            else:
+                study.note(change, "stale", "the same field is changed twice in this proposal")
             continue
-        seen.add(cell)
         study.set_field(change, label)
     for change, label in doubles:
         study.translate_double(change, without_total)
