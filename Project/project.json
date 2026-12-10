@@ -9,7 +9,7 @@
  "source_schema": {
   "path": "Scripts/coding_web/schema.json",
   "schema_version": "3.1",
-  "sha256": "26df6cf63aba69260338645d7146b7f57cdd796deb23a826938d201726ca9e1f"
+  "sha256": "d0c39b1ebd9204f5089451cc15d086206e8bacce99d357551e63cdb982540288"
  },
  "agreement": {
   "anchor_rater": "DS",

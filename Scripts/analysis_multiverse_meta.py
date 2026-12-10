@@ -1025,6 +1025,8 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     "dv_name": dv.get("dv_name"), "dv_domain": dom,
                     "outcome_scope": CT.outcome_scope(dv),
                     "randomisation": CT.randomisation(o),
+                    "quality_concern": bool(CT.quality_concern(o)),
+                    "paradigm": CT.paradigm(o),
                     "transfer_family": "metacognition/confidence" if confidence else dom,
                     "dv_polarity": dv.get("dv_polarity"),
                     "dv_family": SC.dv_family(dv),
@@ -1170,13 +1172,13 @@ DESIGN_ALL = "all designs (primary)"
 DESIGN_RANDOMISED = "without non-randomised designs"
 
 
-def non_randomised_sensitivity_results(coded=None):
-    """Every pool with and without the non-randomised designs (owner decision 2026-12-09).
+def leave_out_sensitivity_results(coded, flagged, label_all, label_without, count_name, extra=None):
+    """Every pool with and without the rows ``flagged`` marks (exclusions-ON reading, per spec).
 
-    Non-randomised designs (``randomisation`` quasi_experimental or self_selected) are KEPT in
-    the primary pools; this is the same pool without them, per spec, for the exclusions-ON
-    reading.  Experiments coded individual, cluster, not_reported or not coded stay in both.
-    With no coded value the two lines are identical.
+    ``flagged(frame)`` returns a boolean mask over any contrast frame (a spec frame or a pool: the
+    columns it reads travel with derived composite rows).  The row count and the study count of the
+    flagged rows are written as ``n_<count_name>`` and ``n_<count_name>_studies``; with nothing
+    flagged the two lines are identical.  ``extra`` is added to every row (a family name, ...).
     """
     rows = []
     with keeping_diagnostics():
@@ -1187,10 +1189,9 @@ def non_randomised_sensitivity_results(coded=None):
             if not len(d):
                 continue
             d = d.assign(off_yi=d["spec_yi"], off_vi=d["spec_vi"], off_src=d["spec_src"])
-            nonrand = (d["randomisation"].astype(str).isin(CT.NON_RANDOMISED)
-                       if "randomisation" in d else pd.Series(False, index=d.index))
-            for scenario, keep in ((DESIGN_ALL, True), (DESIGN_RANDOMISED, False)):
-                frame = d if keep else d[~nonrand.to_numpy()]
+            mask = pd.Series(flagged(d)).fillna(False).astype(bool).to_numpy()
+            for scenario, keep in ((label_all, True), (label_without, False)):
+                frame = d if keep else d[~mask]
                 if not len(frame):
                     continue
                 pool = primary_composite_frames(frame)[0]
@@ -1201,15 +1202,66 @@ def non_randomised_sensitivity_results(coded=None):
                 dl = SC.dl_random(pool["spec_yi"], pool["spec_vi"])
                 dep = SC.pool_dependence(pool["spec_yi"], pool["spec_vi"], pool["cluster_id"],
                                          pool["study_key"])
-                flag = (pool["randomisation"].astype(str).isin(CT.NON_RANDOMISED)
-                        if "randomisation" in pool else pd.Series(False, index=pool.index))
+                flag = pd.Series(flagged(pool), index=pool.index).fillna(False).astype(bool)
                 rows.append({"layer": "meta", "spec": spec, "exclusions": "on", "scenario": scenario,
+                             **(extra or {}),
                              "k": dl["k"], "n_studies": pool["study_key"].nunique(),
-                             "n_non_randomised": int(flag.sum()),
-                             "n_non_randomised_studies": pool.loc[flag, "study_key"].nunique(),
+                             f"n_{count_name}": int(flag.sum()),
+                             f"n_{count_name}_studies": pool.loc[flag, "study_key"].nunique(),
                              **{c: dl[c] for c in ("est", "se", "lo", "hi", "tau2", "i2")},
                              **{c: dep[c] for c in ("three_est", "three_lo", "three_hi",
                                                     "rve_est", "rve_lo", "rve_hi")}})
+    return rows
+
+
+def non_randomised_sensitivity_results(coded=None):
+    """Every pool with and without the non-randomised designs (owner decision 2026-12-09).
+
+    Non-randomised designs (``randomisation`` quasi_experimental or self_selected) are KEPT in
+    the primary pools; this is the same pool without them, per spec, for the exclusions-ON
+    reading.  Experiments coded individual, cluster, not_reported or not coded stay in both.
+    With no coded value the two lines are identical.
+    """
+    def flagged(f):
+        return (f["randomisation"].astype(str).isin(CT.NON_RANDOMISED) if "randomisation" in f
+                else pd.Series(False, index=f.index))
+    return leave_out_sensitivity_results(coded, flagged, DESIGN_ALL, DESIGN_RANDOMISED, "non_randomised")
+
+
+#: the two readings of every question in the quality-concern sensitivity table
+QUALITY_ALL = "all studies (primary)"
+QUALITY_WITHOUT = "without studies with a quality concern"
+
+
+def quality_sensitivity_results(coded=None):
+    """Every pool with and without the studies marked with a ``quality_concern`` (owner Q-H2).
+
+    A marked study is KEPT, coded as it is, in every primary pool; this is the same pool without
+    it.  With no study marked the two lines are identical.
+    """
+    def flagged(f):
+        return (f["quality_concern"].fillna(False).astype(bool) if "quality_concern" in f
+                else pd.Series(False, index=f.index))
+    return leave_out_sensitivity_results(coded, flagged, QUALITY_ALL, QUALITY_WITHOUT, "quality_concern")
+
+
+def family_sensitivity_results(coded=None, families=None):
+    """Every pool with and without a whole FAMILY of reports of one trial (owner Q-A5, 2026-12-10).
+
+    The primary pools keep one report of the family (the other reports are on the exclusion list);
+    the sensitivity analysis leaves the whole family out.  ``families`` is ``{name: (study keys)}``
+    (default ``study_exclusions.SENSITIVITY_FAMILIES``); one pair of lines per family and spec.
+    """
+    families = SE.SENSITIVITY_FAMILIES if families is None else families
+    if coded is None:
+        with keeping_diagnostics():
+            coded = load_contrasts(verbose=False, force=True)[0]
+    rows = []
+    for name, keys in families.items():
+        keyset = {str(k) for k in keys}
+        rows += leave_out_sensitivity_results(
+            coded, lambda f, keyset=keyset: f["study_key"].astype(str).isin(keyset),
+            "all studies (primary)", f"without the {name}", "family", extra={"family": name})
     return rows
 
 
@@ -1743,6 +1795,10 @@ def tidy_long(df, spec, excl_mode, yi_col, vi_col, src_col):
         "one_sided": df.get("one_sided", pd.Series(False, index=df.index)).fillna(False).astype(bool),
         # how participants were assigned (record level; empty = not coded)
         "randomisation": df.get("randomisation", pd.Series("", index=df.index)).fillna("").astype(str),
+        # a quality concern was noted on the record (a doubt the coding cannot express)
+        "quality_concern": df.get("quality_concern", pd.Series(False, index=df.index)).fillna(False).astype(bool),
+        # the research paradigm of the record (empty = not coded)
+        "paradigm": df.get("paradigm", pd.Series("", index=df.index)).fillna("").astype(str),
         "derived_from_true": df.get("derived_from_true", pd.Series([""] * len(df))),
         "derived_from_false": df.get("derived_from_false", pd.Series([""] * len(df))),
         "effect_type_reported": df.get("reported_type", pd.Series([""] * len(df))),
@@ -2483,6 +2539,8 @@ def main():
     sheets["r_sensitivity"] = pd.DataFrame(r_rows)
     sheets["one_sided_sensitivity"] = pd.DataFrame(one_sided_sensitivity_results(coded))
     sheets["non_randomised_sensitivity"] = pd.DataFrame(non_randomised_sensitivity_results(coded))
+    sheets["quality_sensitivity"] = pd.DataFrame(quality_sensitivity_results(coded))
+    sheets["family_sensitivity"] = pd.DataFrame(family_sensitivity_results(coded))
 
     # credibility fallbacks table
     fb = []

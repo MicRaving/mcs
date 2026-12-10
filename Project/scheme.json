@@ -1804,6 +1804,39 @@
    }
   },
   {
+   "name": "quality_concern",
+   "label": "Quality concern",
+   "group": "Open Science & Design",
+   "scope": "study",
+   "type": "string",
+   "base_type": "string",
+   "nullable": true,
+   "editor": "text",
+   "options": [],
+   "vocab": [],
+   "controlled_values": [],
+   "legacy_options": [],
+   "columns": [],
+   "role": "quality_concern",
+   "layer": null,
+   "advanced": false,
+   "required": false,
+   "derived": false,
+   "moderator": true,
+   "description": "A doubt about the study's data or reporting that does not change the coding (an expression of concern, a retraction notice, inconsistent printed statistics, a dataset that does not reproduce the paper). Write what the concern is. Empty = none noted. The study stays in every pool; the sensitivity analysis 'without studies with a quality concern' leaves out the studies that carry any text here.",
+   "instruction": "Leave empty unless the paper, its data or a notice raise a doubt that the coding cannot express: an expression of concern or retraction, printed statistics that contradict each other, a dataset that does not reproduce the paper. Write what the concern is, in one sentence. The study stays in every pool; it is left out only of the sensitivity analysis 'without studies with a quality concern'.",
+   "show_if": null,
+   "required_if": null,
+   "module": null,
+   "module_options": {},
+   "kind": null,
+   "source": {},
+   "coder": {
+    "auto": true,
+    "hidden": false
+   }
+  },
+  {
    "name": "unit_of_analysis",
    "label": "Unit of Analysis",
    "group": "Open Science & Design",
@@ -3156,6 +3189,56 @@
    "source": {},
    "coder": {
     "auto": false,
+    "hidden": false
+   }
+  },
+  {
+   "name": "paradigm",
+   "label": "Research paradigm",
+   "group": "Stimuli",
+   "scope": "study",
+   "type": "string",
+   "base_type": "string",
+   "nullable": true,
+   "editor": "select",
+   "options": [
+    {
+     "value": "news_misinformation",
+     "label": "News misinformation"
+    },
+    {
+     "value": "eyewitness_misinformation",
+     "label": "Eyewitness misinformation"
+    },
+    {
+     "value": "health_misinformation",
+     "label": "Health misinformation"
+    },
+    {
+     "value": "other",
+     "label": "Other"
+    }
+   ],
+   "vocab": [],
+   "controlled_values": [],
+   "legacy_options": [],
+   "columns": [],
+   "role": "paradigm",
+   "layer": null,
+   "advanced": false,
+   "required": false,
+   "derived": false,
+   "moderator": true,
+   "description": "The kind of misinformation research the experiment belongs to.\nnews_misinformation - headlines, posts or claims about the news and politics\neyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test\nhealth_misinformation - health claims and health communication\nother - none of these\nEmpty = not coded; it is its own level in the analyses (never read as news).",
+   "instruction": "The kind of misinformation research the experiment belongs to: news_misinformation (headlines, posts, claims about the news and politics), eyewitness_misinformation (the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test), health_misinformation (health claims and health communication), other. Leave the field empty when you have not read the paper - an empty field is its own level in the analyses and is never taken for news.",
+   "show_if": null,
+   "required_if": null,
+   "module": null,
+   "module_options": {},
+   "kind": null,
+   "source": {},
+   "coder": {
+    "auto": true,
     "hidden": false
    }
   },

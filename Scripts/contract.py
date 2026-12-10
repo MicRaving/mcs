@@ -263,6 +263,22 @@ def randomisation(rec):
     return value if value in RANDOMISATION_VALUES else ""
 
 
+#: ``paradigm`` of an experiment record: the kind of misinformation research it belongs to; empty = not
+#: coded, which is its OWN level (never read as "news").
+PARADIGM_VALUES = ("news_misinformation", "eyewitness_misinformation", "health_misinformation", "other")
+
+
+def paradigm(rec):
+    """The experiment record's coded ``paradigm``, or ``""`` (never guessed)."""
+    value = str((rec or {}).get("paradigm") or "").strip().lower()
+    return value if value in PARADIGM_VALUES else ""
+
+
+def quality_concern(rec):
+    """The record's ``quality_concern`` text, or ``""`` (any non-empty text is a concern)."""
+    return str((rec or {}).get("quality_concern") or "").strip()
+
+
 def is_non_randomised(rec):
     """True when the record is coded quasi-experimental or self-selected."""
     return randomisation(rec) in NON_RANDOMISED

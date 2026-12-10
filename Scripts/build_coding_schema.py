@@ -205,6 +205,62 @@ def ensure_randomisation(payload):
     fields.insert(at + 1, dict(RANDOMISATION_FIELD, options=[dict(o) for o in RANDOMISATION_FIELD["options"]]))
 
 
+# 2026-12-10 (owner, question Q-H2): a study whose data or reporting raise a doubt is KEPT with its
+# coding unchanged and marked, so a sensitivity analysis can leave it out.  Free text on purpose:
+# the text says what the concern is; any non-empty value is a concern.  Never filled by a script.
+QUALITY_CONCERN_FIELD = {
+    "name": "quality_concern", "label": "Quality concern", "group": "Open Science & Design",
+    "type": "string|null", "base_type": "string", "editor": "text",
+    "required": False, "derived": False, "module": None,
+    "description": (
+        "A doubt about the study's data or reporting that does not change the coding (an expression "
+        "of concern, a retraction notice, inconsistent printed statistics, a dataset that does not "
+        "reproduce the paper). Write what the concern is. Empty = none noted. The study stays in "
+        "every pool; the sensitivity analysis 'without studies with a quality concern' leaves out "
+        "the studies that carry any text here."),
+}
+
+
+def ensure_quality_concern(payload):
+    """Add the record-level ``quality_concern`` field after ``randomisation``."""
+    fields = payload.get("common_fields") or []
+    if any(f.get("name") == QUALITY_CONCERN_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "randomisation"), len(fields) - 1)
+    fields.insert(at + 1, dict(QUALITY_CONCERN_FIELD))
+
+
+# 2026-12-10 (owner): the research paradigm is a moderator.  No existing field says it
+# (``Stimuli_Topic`` and ``Intervention_Topic`` are free text; ``Assessment_Paradigm`` belongs to
+# three intervention modules and means how learning is assessed), so this is a record-level field.
+PARADIGM_FIELD = {
+    "name": "paradigm", "label": "Research paradigm", "group": "Stimuli",
+    "type": "string|null", "base_type": "string", "editor": "select",
+    "required": False, "derived": False, "module": None,
+    "description": (
+        "The kind of misinformation research the experiment belongs to.\n"
+        "news_misinformation - headlines, posts or claims about the news and politics\n"
+        "eyewitness_misinformation - the eyewitness / false-memory paradigm: post-event "
+        "misinformation about a witnessed event, tested on a memory test\n"
+        "health_misinformation - health claims and health communication\n"
+        "other - none of these\n"
+        "Empty = not coded; it is its own level in the analyses (never read as news)."),
+    "options": [{"value": "news_misinformation", "label": "News misinformation"},
+                {"value": "eyewitness_misinformation", "label": "Eyewitness misinformation"},
+                {"value": "health_misinformation", "label": "Health misinformation"},
+                {"value": "other", "label": "Other"}],
+}
+
+
+def ensure_paradigm(payload):
+    """Add the record-level ``paradigm`` field after ``Stimuli_Topic`` (else at the end of the group)."""
+    fields = payload.get("common_fields") or []
+    if any(f.get("name") == PARADIGM_FIELD["name"] for f in fields):
+        return
+    at = next((i for i, f in enumerate(fields) if f.get("name") == "Stimuli_Topic"), len(fields) - 1)
+    fields.insert(at + 1, dict(PARADIGM_FIELD, options=[dict(o) for o in PARADIGM_FIELD["options"]]))
+
+
 # ---------------------------------------------------------------------------
 # Campaign-level schema corrections (2026-09-19, analysis-tab fix).
 #
@@ -822,6 +878,8 @@ def apply_campaign_overrides(payload):
     ensure_veracity_basis(payload)
     ensure_aggregate_fields(payload)
     ensure_randomisation(payload)
+    ensure_quality_concern(payload)
+    ensure_paradigm(payload)
 
     # Result-row layout (optional display data): where each DV field sits in
     # the coding form's result row, and whether the form folds it away behind

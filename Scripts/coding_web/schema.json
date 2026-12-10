@@ -849,6 +849,18 @@
    ]
   },
   {
+   "name": "quality_concern",
+   "label": "Quality concern",
+   "group": "Open Science & Design",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "text",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "description": "A doubt about the study's data or reporting that does not change the coding (an expression of concern, a retraction notice, inconsistent printed statistics, a dataset that does not reproduce the paper). Write what the concern is. Empty = none noted. The study stays in every pool; the sensitivity analysis 'without studies with a quality concern' leaves out the studies that carry any text here."
+  },
+  {
    "name": "unit_of_analysis",
    "label": "Unit of Analysis",
    "group": "Open Science & Design",
@@ -1511,6 +1523,36 @@
    "derived": false,
    "module": null,
    "editor": "textarea"
+  },
+  {
+   "name": "paradigm",
+   "label": "Research paradigm",
+   "group": "Stimuli",
+   "type": "string|null",
+   "base_type": "string",
+   "editor": "select",
+   "required": false,
+   "derived": false,
+   "module": null,
+   "description": "The kind of misinformation research the experiment belongs to.\nnews_misinformation - headlines, posts or claims about the news and politics\neyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test\nhealth_misinformation - health claims and health communication\nother - none of these\nEmpty = not coded; it is its own level in the analyses (never read as news).",
+   "options": [
+    {
+     "value": "news_misinformation",
+     "label": "News misinformation"
+    },
+    {
+     "value": "eyewitness_misinformation",
+     "label": "Eyewitness misinformation"
+    },
+    {
+     "value": "health_misinformation",
+     "label": "Health misinformation"
+    },
+    {
+     "value": "other",
+     "label": "Other"
+    }
+   ]
   },
   {
    "name": "Rationale_Notes",

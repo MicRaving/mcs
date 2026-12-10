@@ -273,6 +273,32 @@ organisational authors are expected non-"canonical" matches).
    eligible when it targets judging the credibility of information like the classic
    interventions (owner ruling); no pipeline rule keys on the arm's wording, so such a row is
    pooled like any other (test `test_a_general_accurate_information_row_is_pooled_like_any_other`).
+   **Quality concern and report families** (owner decisions 2026-12-10, Q-H2 / Q-A5).  The
+   record-level free-text field `quality_concern` (design group, after `randomisation`; role
+   `quality_concern`) marks a study whose data or reporting raise a doubt the coding cannot
+   express (an expression of concern, inconsistent printed statistics): the coding stays as it
+   is, every pool keeps the study, any non-empty text is a concern, a script never fills it (the
+   lane proposes it as a record-level `owner` change).  The sensitivity analysis "without studies
+   with a quality concern" (`AM.quality_sensitivity_results`, sheet `quality_sensitivity`,
+   `pb_quality_sensitivity.csv`, APA table) covers every spec.  Reports of ONE trial are listed in
+   `study_exclusions.SENSITIVITY_FAMILIES` (`{family name: (study keys)}`; today the Apuke family:
+   Apuke & Gever 2023, Apuke 2023 / 2023 a / 2023 b, Zhao 2025): the primary pools keep one
+   report of it (the others are on the exclusion lists), `AM.family_sensitivity_results` leaves
+   the WHOLE family out (sheet `family_sensitivity`, `pb_family_sensitivity.csv`, one APA table
+   per family).  All the "without ..." sensitivities (stand-ins, non-randomised designs, quality,
+   families) are built by ONE function, `AM.leave_out_sensitivity_results`.  Confirmed duplicates
+   of 2026-12-10: Basol (2022) Exp1 (= Basol et al. 2020) and Orosz et al. (2024 a) Exp2 (= Orosz
+   et al. 2023) in `CONFIRMED_DUPLICATE_TRIALS` (decision D-2026-12-10).
+   **Research paradigm** (owner decision 2026-12-10, "mark the family (moderator)").  The
+   record-level field `paradigm` (Stimuli group, after `Stimuli_Topic`; role `paradigm`):
+   `news_misinformation` | `eyewitness_misinformation` | `health_misinformation` | `other`; empty =
+   not coded and its OWN level (never read as news).  No older field says it (`Stimuli_Topic` /
+   `Intervention_Topic` are free text, `Assessment_Paradigm` is how learning is assessed and lives in
+   three intervention modules).  Only the owner's decisions fill it (the lane proposes it as a
+   record-level `owner` change; the 7 eyewitness studies are `eyewitness_misinformation`).  Every pool
+   keeps every paradigm; it is a featured moderator of the Analysis tab, an APA descriptive and
+   a suite `Moderator` table (the pool per level, "(not coded)" included, and the difference of
+   every other coded level from `news_misinformation`, else the most frequent one).
    **A composite may only join the components of ONE intervention and of ONE arm
    pair** (decisions D9/D9b, 2026-10-22).  The intervention id, the arm pair
    (`group1_label` + `group2_label`) and `timepoint_1` are part of the builder's
@@ -674,13 +700,24 @@ python Scripts/check_coding_rules.py --key "<Key>"  # one study's flags (what th
 python Scripts/apply_lane_proposals.py --proposals <dir>          # DRY RUN: what the approved lane changes would do
 python Scripts/apply_lane_proposals.py --proposals <dir> --apply  # write them into Extraction/ (archived first)
 python Scripts/validate_aggregates.py              # totals and parts: default / prefer-parts pools (gate `aggregates`)
+python Scripts/swap_study_ids_routes.py --key "<Key>" --proposals <dir>  # DRY RUN: a Study_ID swap in the canonical file AND the other routes (--apply archives first)
 python Scripts/propose_randomisation.py            # suggestions for `randomisation` -> Results/randomisation_proposal.csv (CSV only)
 python Scripts/screening_recall_audit.py --also-check C2  # human-check list of abstract exclusions
 python Scripts/screening_recall_audit.py --evaluate       # miss rate from the filled list (Scripts/SCREENING_RECALL_NOTE.md)
 ```
 
 `apply_lane_proposals.py` is the one way the correction lane's proposals reach the canonical
-route: kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
+route (the owner policies P-design - `randomisation`, design notes in `study_issues` - and
+P-informative are approved like the others; the report lists the proposals' own `pass` tags
+(r59-randomisation, r59-paired, r59-scope ...) per kind / policy): kind `owner` (a judgement the owner has settled; `"decision": "<Q-id>"` is required, no
+flag; every field is allowed; `Fulltext_Exclusion_Criterion` is set on EVERY record of the file -
+a string or list, empty = the study is included - where the record still holds the proposal's old
+set; an owner change wins its cell over a policy change; the report and the log CSV list them per
+Q-id; a judgement and an owner change without a decision stay held; when one cell is changed
+several times in a proposal the first change wins, a LATER owner decision supersedes an earlier
+one (Q-F4 corrects Q-F2), the same value twice is no conflict, and an owner change also applies
+where the file holds the value an earlier change of the same proposal already set; several texts
+for one note field (`study_issues`) are joined, all kept), kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
 P-onesided (`veracity_basis`; `--exclude-veracity-basis` leaves it out) and P-double (translated
 to `aggregate_role` / `part_of`).  Two owner corrections to P-scope live in the tool's
 `SCOPE_OVERRIDES` table, not in the proposal files: Nagler (2023) is kept (its `domain_mismatch`
@@ -724,6 +761,17 @@ change only where the file still holds the proposal's old value, archives every 
 `archive/_lane_apply_<date>/` first, notes each changed record in `Rationale_Notes`, never
 touches `Codings/` or a key a running master batch holds, and is idempotent.  `--double-without-total hold`
 holds a P-double row whose total cannot be identified instead of marking it a part.
+
+`swap_study_ids_routes.py` carries a `Study_ID` change through the canonical file and the other
+routes (`Codings/<Key> - <Coder>.json`) in one step: the lane's `Study_ID` changes (or `--map
+OLD=NEW`) rewrite the canonical ids and their `<id>_I<n>` Intervention_ID strings; every route
+file is matched to the canonical records by content (`N_Analyzed`, `n_arms`; a tie is ambiguous and
+that file is left alone), a route record that carries a swapped id gets the id of the record it
+matches, one that is already right (Fendt 2026 b: the SB route) or uses another naming scheme (the
+MM route) is left as it is; the `.md` notes and `Datasets/<Key>/` files that mention the ids are
+only listed.  Dry run unless `--apply`; everything is archived to `archive/_study_id_swap_<date>/`
+and written together; a second run changes nothing.  This (not `apply_lane_proposals.py
+--swap-study-ids`, which only touches the canonical file) is the way to swap ids.
 
 `check_coding_rules.py` (report-only, part of the `audit` step) flags eligible rows whose numbers
 contradict each other, the coded direction, the sample size, or the double-counting policies, and

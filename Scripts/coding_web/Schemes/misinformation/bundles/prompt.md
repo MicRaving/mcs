@@ -159,6 +159,7 @@ quasi_experimental - assignment was not random (existing groups, matched or natu
 self_selected - participants chose or opted into an arm
 not_reported - the paper does not say
 Empty = not coded. quasi_experimental and self_selected are the non-randomised designs: kept in every pool, a moderator, and left out of one sensitivity analysis. How participants were assigned to the arms: individual (participants randomly assigned), cluster (classes, schools, sites or regions randomly assigned), quasi_experimental (assignment was not random: existing groups, matched or natural comparison groups, a policy), self_selected (participants chose or opted into the arm), not_reported (the paper does not say). Mark the sentence that states it. Leave the field empty when you have not read it - never infer a value from the design alone. Options: individual (Individual randomisation), cluster (Cluster randomisation), quasi_experimental (Quasi-experimental), self_selected (Self-selected), not_reported (Not reported). [role: randomisation]
+* **quality_concern** — Quality concern: A doubt about the study's data or reporting that does not change the coding (an expression of concern, a retraction notice, inconsistent printed statistics, a dataset that does not reproduce the paper). Write what the concern is. Empty = none noted. The study stays in every pool; the sensitivity analysis 'without studies with a quality concern' leaves out the studies that carry any text here. Leave empty unless the paper, its data or a notice raise a doubt that the coding cannot express: an expression of concern or retraction, printed statistics that contradict each other, a dataset that does not reproduce the paper. Write what the concern is, in one sentence. The study stays in every pool; it is left out only of the sensitivity analysis 'without studies with a quality concern'. [role: quality_concern]
 * **unit_of_analysis** — Unit of Analysis: The unit the analysis treats as one observation.
 1 - Participant: person-level
 2 - Item/headline: stimulus-level
@@ -300,6 +301,12 @@ Other: say which A list-valued field: mark a passage that supports the listed va
 8 - Images: picture stimuli
 9 - Other: say which 1 = headlines, 2 = claims, 3 = source, 4 = headline+claim, 5 = claim+source, 6 = headline+source, 7 = video, 8 = images, 9 = other. Mark the stimuli-section sentence (or the table heading) that names the material. Options: 1, 2, 3, 4, 5, 6, 7, 8, 9. Where to look: headlines, claims, stimuli. [role: stimuli]
 * **Stimuli_Topic** — Stimuli Topic: Topic or domain of the stimuli, or null. A free-text field: write the topic or domain of the stimuli, e.g. vaccines, climate change. Leave it empty when the paper does not report one - never invent a value. [role: stimuli_topic]
+* **paradigm** — Research paradigm: The kind of misinformation research the experiment belongs to.
+news_misinformation - headlines, posts or claims about the news and politics
+eyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test
+health_misinformation - health claims and health communication
+other - none of these
+Empty = not coded; it is its own level in the analyses (never read as news). The kind of misinformation research the experiment belongs to: news_misinformation (headlines, posts, claims about the news and politics), eyewitness_misinformation (the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test), health_misinformation (health claims and health communication), other. Leave the field empty when you have not read the paper - an empty field is its own level in the analyses and is never taken for news. Options: news_misinformation (News misinformation), eyewitness_misinformation (Eyewitness misinformation), health_misinformation (Health misinformation), other. [role: paradigm]
 
 ## Intervention modules
 

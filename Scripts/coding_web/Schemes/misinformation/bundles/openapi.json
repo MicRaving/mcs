@@ -633,6 +633,15 @@
       "description": "Randomisation — How participants were assigned to the arms.\nindividual - participants were randomly assigned\ncluster - clusters (classes, schools, sites, regions) were randomly assigned\nquasi_experimental - assignment was not random (existing groups, matched or natural comparison groups, a policy)\nself_selected - participants chose or opted into an arm\nnot_reported - the paper does not say\nEmpty = not coded. quasi_experimental and self_selected are the non-randomised designs: kept in every pool, a moderator, and left out of one sensitivity analysis. — How participants were assigned to the arms: individual (participants randomly assigned), cluster (classes, schools, sites or regions randomly assigned), quasi_experimental (assignment was not random: existing groups, matched or natural comparison groups, a policy), self_selected (participants chose or opted into the arm), not_reported (the paper does not say). Mark the sentence that states it. Leave the field empty when you have not read it - never infer a value from the design alone.",
       "x-role": "randomisation"
      },
+     "quality_concern": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "title": "Quality concern",
+      "description": "Quality concern — A doubt about the study's data or reporting that does not change the coding (an expression of concern, a retraction notice, inconsistent printed statistics, a dataset that does not reproduce the paper). Write what the concern is. Empty = none noted. The study stays in every pool; the sensitivity analysis 'without studies with a quality concern' leaves out the studies that carry any text here. — Leave empty unless the paper, its data or a notice raise a doubt that the coding cannot express: an expression of concern or retraction, printed statistics that contradict each other, a dataset that does not reproduce the paper. Write what the concern is, in one sentence. The study stays in every pool; it is left out only of the sensitivity analysis 'without studies with a quality concern'.",
+      "x-role": "quality_concern"
+     },
      "unit_of_analysis": {
       "type": [
        "integer",
@@ -1026,6 +1035,22 @@
       "title": "Stimuli Topic",
       "description": "Stimuli Topic — Topic or domain of the stimuli, or null. — A free-text field: write the topic or domain of the stimuli, e.g. vaccines, climate change. Leave it empty when the paper does not report one - never invent a value.",
       "x-role": "stimuli_topic"
+     },
+     "paradigm": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "news_misinformation",
+       "eyewitness_misinformation",
+       "health_misinformation",
+       "other",
+       null
+      ],
+      "title": "Research paradigm",
+      "description": "Research paradigm — The kind of misinformation research the experiment belongs to.\nnews_misinformation - headlines, posts or claims about the news and politics\neyewitness_misinformation - the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test\nhealth_misinformation - health claims and health communication\nother - none of these\nEmpty = not coded; it is its own level in the analyses (never read as news). — The kind of misinformation research the experiment belongs to: news_misinformation (headlines, posts, claims about the news and politics), eyewitness_misinformation (the eyewitness / false-memory paradigm: post-event misinformation about a witnessed event, tested on a memory test), health_misinformation (health claims and health communication), other. Leave the field empty when you have not read the paper - an empty field is its own level in the analyses and is never taken for news.",
+      "x-role": "paradigm"
      },
      "Rationale_Notes": {
       "type": [
