@@ -701,7 +701,11 @@ route: kind `owner` (a judgement the owner has settled; `"decision": "<Q-id>"` i
 flag; every field is allowed; `Fulltext_Exclusion_Criterion` is set on EVERY record of the file -
 a string or list, empty = the study is included - where the record still holds the proposal's old
 set; an owner change wins its cell over a policy change; the report and the log CSV list them per
-Q-id; a judgement and an owner change without a decision stay held), kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
+Q-id; a judgement and an owner change without a decision stay held; when one cell is changed
+several times in a proposal the first change wins, a LATER owner decision supersedes an earlier
+one (Q-F4 corrects Q-F2), the same value twice is no conflict, and an owner change also applies
+where the file holds the value an earlier change of the same proposal already set; several texts
+for one note field (`study_issues`) are joined, all kept), kind `rule` and the policies P-control, P-timing, P-data, P-standardiser, P-scope,
 P-onesided (`veracity_basis`; `--exclude-veracity-basis` leaves it out) and P-double (translated
 to `aggregate_role` / `part_of`).  Two owner corrections to P-scope live in the tool's
 `SCOPE_OVERRIDES` table, not in the proposal files: Nagler (2023) is kept (its `domain_mismatch`
