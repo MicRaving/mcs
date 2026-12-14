@@ -416,7 +416,10 @@ def archive_inbox_file(path, info):
         n += 1
         dest = os.path.join(dest_dir, "%s (%d)%s" % (os.path.splitext(name)[0], n,
                                                      os.path.splitext(name)[1]))
+    side = os.path.splitext(path)[0] + ".meta.json"
     shutil.move(path, dest)
+    if os.path.isfile(side):                                    # the owner's metadata goes along
+        shutil.move(side, os.path.splitext(dest)[0] + ".meta.json")
     L.write_json(dest + ".intake.json", info)
     return dest
 
@@ -434,6 +437,15 @@ def intake_one(path, ctx, offline=False):
             return row
     info = L.identify_pdf(path, offline=offline)
     info["sha256"] = sha
+    side = os.path.splitext(path)[0] + ".meta.json"       # owner-supplied metadata, wins
+    if os.path.isfile(side):
+        meta = L.read_json(side, {}) or {}
+        for k in ("title", "doi", "year", "authors"):
+            if meta.get(k):
+                info[k] = meta[k]
+        info["source"] = "owner_sidecar"
+        info["issues"] = [i for i in info.get("issues", []) if "authors unknown" not in i
+                          and "not resolved" not in i]
     recs = L.match_records(info, ctx["records"], ctx["og"])
     dups = L.find_duplicates(info, sha, ROOT, ctx["corpus"], ctx["hashes"])
     row.update(doi=info["doi"], title=info["title"], year=info["year"],

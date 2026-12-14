@@ -173,6 +173,19 @@ def test_intake_leaves_an_unidentifiable_file_in_the_inbox(proj, monkeypatch):
     assert log[0]["outcome"] == "needs_owner"
 
 
+def test_an_owner_sidecar_supplies_authors_and_year(proj):
+    drop(proj, "mystery.pdf", "Completely unknown work", doi=None)
+    (proj / "Papers" / "inbox" / "mystery.meta.json").write_text(
+        json.dumps({"authors": ["Anna Helfers"], "year": 2024, "title": "Risk communication"}),
+        encoding="utf-8")
+    R.main(["--intake"])
+    st = R.load_state()
+    assert list(st["keys"]) == ["Helfers (2024)"]
+    assert st["keys"]["Helfers (2024)"]["paper"]["resolved_by"] == "owner_sidecar"
+    assert not list((proj / "Papers" / "inbox").iterdir())          # pdf and sidecar archived
+    assert list((proj / "archive").glob("_inbox_processed_*/mystery.meta.json"))
+
+
 def test_intake_is_idempotent_on_the_same_bytes(proj):
     p = drop(proj, "x1.pdf", "Prebunking works against fake news", doi="10.1000/new.one")
     keep = proj / "copy.pdf"
