@@ -13,7 +13,10 @@ Papers/inbox/*.pdf --intake--> key assigned, Papers/<Key>.pdf, Text/<Key>.txt
    ds (DeepSeek)  Codings/<Key> - DS.json+.md      blind, one job per key at a time
    mm (MiniMax)   Codings/<Key> - MM.json+.md      (`--parallel-routes` lifts the one-job rule
    sb (MiniMax)   Codings/<Key> - SB.json+.md       for the three blind routes of one key)
+   harmonize (DeepSeek) Datasets/<Key>/ harmonizer + products, reproduction script, Reproduction/<Key>.md
+        only when Datasets/<Key>/ holds acquired raw data, else auto-closed `skipped`; independent of ds/mm/sb
    reconcile (Sonnet) rule majorities by script, paper-class items by a master agent -> Extraction/<Key>.json
+        (reconcile and harmonize never wait for each other)
 ```
 
 | stage | model (first line of the prompt) | artefacts the check validates |
@@ -22,6 +25,7 @@ Papers/inbox/*.pdf --intake--> key assigned, Papers/<Key>.pdf, Text/<Key>.txt
 | ds | `commandcode/deepseek/deepseek-v4.1-flash` | `Codings/<Key> - DS.json/.md` (B_validate, mark_source) |
 | mm | `opencode-go/minimax-m3.1-flash` | `Codings/<Key> - MM.json/.md` (B_validate, mark_source) |
 | sb | `opencode-go/minimax-m3.1-flash` | `Codings/<Key> - SB.json/.md` (B_validate) |
+| harmonize | `commandcode/deepseek/deepseek-v4.1-flash` | the products of AGENTS.md step 3 + `harmonizer.py`, `<Key> - reproduction.py`, `Reproduction/<Key>.md`; then, on a **temp mini project**: the harmonizer re-run twice (deterministic, same content as delivered), `audit_harmonizers` (7/7 clauses), `audit_polarity` (0 mismatches), `validate_polarity`, structural contract (`_01` twins span 0-1, no `flag_*_01`, sidecar columns and polarity vocabulary, `exclusions.csv`/`conditions.csv` headers and roles), the reproduction engine (`run_reproducers --only <Key>` there: no crash, `repro_facts.json`), and `parse_reproduction_reports` (the five elements, not a stub, `**reproduced:**` verdict) |
 | reconcile | `claude-agent/sonnet#high` | `Extraction/<Key>.json` valid **and** every protected field unchanged |
 
 ## Commands
@@ -36,6 +40,8 @@ python Scripts/inbox_route.py --mark   "<Key>" <stage> done|failed|todo         
 python Scripts/inbox_route.py --sweep                                               # running + artefacts valid -> done; stale (4 h) -> failed
 python Scripts/inbox_route.py --continue "<Key>"                                    # route an excluded key on anyway
 python Scripts/inbox_route.py --c3-list [--no-fetch]                                # Results/c3_only_candidates.csv
+python Scripts/inbox_route.py --harmonize-review-list [--json] [--all] [--review-prompt]  # the single Sonnet review
+python Scripts/inbox_route.py --harmonize-reviewed "<Key>" ["<Key>" ...]            # drop reviewed keys from that list
 ```
 
 `--root <project>` (or `INBOX_ROOT` / `CODING_STUDIO_ROOT`) points the script at a project folder;
@@ -105,5 +111,38 @@ by its content, never by its file name** (the pilot's `Abascal (2023).pdf` was a
   `temp/inbox_route/` (state + backup + `temp/inbox_route_state_mirror.json`, `intake_log.csv`,
   `human_queue.csv`, `work/<Key>/`).  An existing artefact is never overwritten.
 
-Out of scope (later lanes): harmonizer, reproduction report, `Results/` products, adding the keys to the
-analysis, the human-master decisions.
+## The harmonize stage
+
+Owner decision 2026-12-14: the lane also harmonizes and reproduces the acquired primary datasets, done by
+DeepSeek; Sonnet only reviews once, at the end.
+
+* **Runnable** after `canonical` is done, when the key is not excluded (or was `--continue`d) and
+  `Datasets/<Key>/` holds raw data files (`inbox_harmonize.data_files`: data extensions, not `SOURCE.md`,
+  notes, code or products).  Otherwise `--sweep` / `--next-stage` / `--has-work` close the stage as
+  `skipped` with the reason in the state.  It is a job like the others: one job per key unless
+  `--parallel-routes`; `--stages harmonize` (or `canonical,ds,harmonize`) selects it.  It does not gate
+  the key's `done` phase, and a harmonize that failed 3 times does not block the coding stages.
+* **State files written before the stage existed** need no migration: a missing `harmonize` slot reads
+  as `todo` and is created when the first job is handed out.
+* **The prompt** sends the agent to `HARMONIZER_INSTRUCTIONS.md` and `AGENTS.md` step 3: wide
+  `harmonized.csv(.gz)`, `harmonized_variables.csv`, `exclusions.csv`, `conditions.csv`, `variables.csv`,
+  `harmonizer.py` in `Datasets/<Key>/`; then `generate_repro_wrappers.py --key` (or a bespoke script),
+  the report `Reproduction/<Key>.md` with the five required elements, from the printed numbers plus >= 5
+  cells of the paper checked against the wide table.  It may read `Extraction/<Key>.json` (read only),
+  never the blind codings; it must not run `run_harmonizers.py` / `run_reproducers.py` (they rewrite shared
+  `Results/` files with one study).
+* **The check** (`check_harmonize`, ~1-3 minutes) runs in `temp/inbox_route/work/<Key>/mini_check`, a copy
+  of this key only, so the corpus-wide audits and the reproduction runner never touch the real `Results/`.
+  Its slow result is cached against the products' signature (`harmonize_check.json`), so sweeps do not
+  repeat it, and a sweep waits until no product was written in the last 2 minutes.  The durable
+  `repro_facts.json` / `repro_results.csv` that the engine produces there are copied into the real
+  `Datasets/<Key>/` when absent (never overwritten).  Datasets over 1.5 GB are refused by the check
+  (owner review).
+* **`--harmonize-review-list`** lists the keys whose harmonize is `done` and not yet reviewed, with the
+  harmonizer, products, reproduction script and report, the audit summary file and its headline numbers
+  (`--json` for machines, `--all` to include reviewed ones).  `--review-prompt` prints ONE Sonnet review
+  prompt for all of them (conditions and roles, DVs and polarity, exclusions, two printed cells, silent
+  distortions; report only, no coding edits); `--harmonize-reviewed <Key>...` records that it was done.
+
+Out of scope (later lanes): `Results/` products, adding the keys to the analysis, the human-master
+decisions, the Datasets-hygiene pruning of the new folders.

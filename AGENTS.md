@@ -426,7 +426,10 @@ majorities by script, paper-class items by a Sonnet master agent that may not to
 of "Coder disagreements").  `python Scripts/inbox_route.py --intake | --status | --next-stage N
 [--with-prompt] | --prompt <Key> <stage> | --check <Key> <stage> | --mark <Key> <stage> done|failed|todo |
 --c3-list`; state in `temp/inbox_route/` (+ mirror).  The script never spawns an agent; the parent session
-dispatches the jobs it hands out (one job per key at a time).  Owner decision 2026-12-14: a record OG
+dispatches the jobs it hands out (one job per key at a time).  A `harmonize` stage (DeepSeek, only when
+`Datasets/<Key>/` holds acquired raw data, else `skipped`) harmonizes and reproduces the dataset independently of
+reconcile; its check re-runs the harmonizer and the audits on a temp mini project; `--harmonize-review-list`
+feeds the single final Sonnet review.  Owner decision 2026-12-14: a record OG
 excluded **only** on C3 is eligible for full-text extraction (`--c3-list` -> `Results/c3_only_candidates.csv`,
 open-access PDFs are fetched into the inbox).  The lane is additive for new keys only; processed inbox files move
 to `archive/_inbox_processed_<date>/`.  Details: `Scripts/INBOX_LANE.md`.
