@@ -891,8 +891,16 @@ def build_prompt(key, stage):
 
 
 # ------------------------------------------------------------------ queue
-def runnable(st, parallel_routes=False):
-    """Runnable (key, stage) jobs, ordered by how close to done the key is."""
+def runnable(st, parallel_routes=False, stages=None):
+    """Runnable (key, stage) jobs, ordered by how close to done the key is.
+
+    ``stages`` limits the jobs to those stages (a worker that runs on one model
+    asks only for the stages of that model)."""
+    jobs = _runnable(st, parallel_routes, stages)
+    return [j for j in jobs if not stages or j[1] in stages]
+
+
+def _runnable(st, parallel_routes=False, stages=None):
     busy = running_keys(st)
     jobs = []
     for key in sorted(st["keys"], key=lambda k: st["keys"][k]["created"]):
@@ -916,7 +924,7 @@ def runnable(st, parallel_routes=False):
             if can("reconcile"):
                 jobs.append((key, "reconcile"))
         else:
-            ready = [r for r in ROUTES if can(r)]
+            ready = [r for r in ROUTES if can(r) and (not stages or r in stages)]
             for r in (ready if parallel_routes else ready[:1]):
                 jobs.append((key, r))
     rank = {"reconcile": 0, "sb": 1, "mm": 1, "ds": 1, "canonical": 2}
@@ -927,7 +935,8 @@ def cmd_next_stage(args):
     sweep(quiet=True)
     picked = []
     with transaction() as st:
-        for key, stage in runnable(st, args.parallel_routes):
+        stages = [s.strip() for s in (args.stages or "").split(",") if s.strip()] or None
+        for key, stage in runnable(st, args.parallel_routes, stages):
             if len(picked) >= args.next_stage:
                 break
             if not args.parallel_routes and key in {p[0] for p in picked}:
@@ -1142,6 +1151,9 @@ def main(argv=None):
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--next-stage", type=int, metavar="N", default=0)
+    ap.add_argument("--stages", default="",
+                    help="--next-stage: only these stages, comma-separated "
+                         "(e.g. canonical,ds for a DeepSeek worker)")
     ap.add_argument("--with-prompt", action="store_true")
     ap.add_argument("--parallel-routes", action="store_true",
                     help="allow DS/MM/SB of one key to run at the same time (default: one job per key)")

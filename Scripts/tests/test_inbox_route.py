@@ -239,6 +239,18 @@ def test_parallel_routes_does_not_hand_out_a_running_stage_twice(proj, capsys):
     assert json.loads(capsys.readouterr().out) == []
 
 
+def test_stages_filter_hands_out_only_the_workers_own_stages(proj, capsys):
+    seed(proj, ("A (2024)", "B (2024)"))
+    with R.transaction() as st:
+        R.set_stage(st["keys"]["A (2024)"], "canonical", "done")
+    R.main(["--next-stage", "9", "--parallel-routes", "--stages", "mm,sb"])
+    got = [(j["key"], j["stage"]) for j in json.loads(capsys.readouterr().out)]
+    assert got == [("A (2024)", "mm"), ("A (2024)", "sb")]       # no canonical for B, no ds
+    R.main(["--next-stage", "9", "--parallel-routes", "--stages", "canonical,ds"])
+    got = sorted((j["key"], j["stage"]) for j in json.loads(capsys.readouterr().out))
+    assert got == [("A (2024)", "ds"), ("B (2024)", "canonical")]
+
+
 def test_reconcile_waits_for_all_three_routes(proj, monkeypatch):
     k = seed(proj, ("A (2024)",))[0]
     with R.transaction() as st:
