@@ -40,6 +40,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inbox_lib as L  # noqa: E402
+import inbox_harmonize as H  # noqa: E402
 
 CODE = L.CODE
 ROOT = L.resolve_root()
@@ -52,9 +53,10 @@ LOCK = os.path.join(ROUTE, "state.lock")
 MIRROR = os.path.join(ROOT, "temp", "inbox_route_state_mirror.json")
 INBOX = os.path.join(ROOT, "Papers", "inbox")
 
-STAGES = ("intake", "canonical", "ds", "mm", "sb", "reconcile")
+STAGES = ("intake", "canonical", "ds", "mm", "sb", "harmonize", "reconcile")
 ROUTES = ("ds", "mm", "sb")
 MODELS = {"canonical": "commandcode/deepseek/deepseek-v4.1-flash", "ds": "commandcode/deepseek/deepseek-v4.1-flash",
+          "harmonize": "commandcode/deepseek/deepseek-v4.1-flash",
           "mm": "opencode-go/minimax-m3.1-flash", "sb": "opencode-go/minimax-m3.1-flash",
           "reconcile": "claude-agent/sonnet#high"}
 SUFFIX = {"ds": "DS", "mm": "MM", "sb": "SB"}
@@ -168,7 +170,9 @@ def stage_status(entry, stage):
 
 
 def key_phase(entry):
-    """``excluded`` | ``done`` | ``active`` | ``blocked``."""
+    """``excluded`` | ``done`` | ``active`` | ``blocked``.  (``harmonize`` is independent of
+    reconcile: it neither gates ``done`` nor waits for it.)  State files written before the
+    harmonize stage existed simply have no such slot: it reads as ``todo``."""
     if entry.get("duplicate_of"):
         return "duplicate"
     if entry.get("excluded") and not entry.get("continue"):
@@ -176,10 +180,18 @@ def key_phase(entry):
     if stage_status(entry, "reconcile") == "done":
         return "done"
     for s in STAGES:
+        if s == "harmonize":          # its own failure must not block the coding/reconcile stages
+            continue
         sl = entry["stages"].get(s, {})
         if sl.get("status") == "failed" and sl.get("attempts", 0) >= MAX_ATTEMPTS:
             return "blocked"
     return "active"
+
+
+def harmonize_open(entry):
+    """Whether the harmonize stage may still run for this key (independent of reconcile)."""
+    return not entry.get("duplicate_of") and not (
+        entry.get("excluded") and not entry.get("continue"))
 
 
 def running_keys(st):
@@ -305,6 +317,45 @@ def dataset_note_ok(key):
         return False
 
 
+def harmonize_signature(key):
+    parts = []
+    for name, p in sorted(H.product_paths(ROOT, key).items()):
+        parts.append("%s:%s" % (name, ("%d:%d" % (os.path.getsize(p), int(os.path.getmtime(p) * 1000)))
+                                if os.path.isfile(p) else "-"))
+    parts.append("data:%d" % len(H.data_files(ROOT, key)))
+    return "|".join(parts)
+
+
+def harmonize_result_path(key):
+    return os.path.join(scratch(key), "harmonize_check.json")
+
+
+def check_harmonize(key, settle=0):
+    """The harmonize stage's check (see ``inbox_harmonize``): products present, the harmonizer re-run
+    twice on a temp copy, the contract audits, the reproduction engine and the report parser.
+    The (slow) result is cached against the products' signature, so a sweep does not repeat it.
+    ``settle`` > 0 refuses to start while a product was written in the last ``settle`` seconds."""
+    miss = H.missing_products(ROOT, key)
+    if miss:
+        return False, "missing products: " + ", ".join(miss)
+    sig = harmonize_signature(key)
+    cached = L.read_json(harmonize_result_path(key))
+    if cached and cached.get("sig") == sig:
+        return cached["ok"], cached["detail"]
+    if settle:
+        newest = max(os.path.getmtime(p) for p in H.product_paths(ROOT, key).values())
+        if time.time() - newest < settle:
+            return False, "products were written moments ago; not checked yet"
+    res = H.run_check(CODE, ROOT, key, scratch(key))
+    detail = "ok" if res["ok"] else "; ".join(res["problems"])[:1500]
+    if res["ok"] and res.get("warnings"):
+        detail += " [warnings: %s]" % "; ".join(res["warnings"])[:600]
+    L.write_json(harmonize_result_path(key), {"sig": sig, "ok": res["ok"], "detail": detail,
+                                              "result": res, "checked": now()})
+    shutil.rmtree(os.path.join(scratch(key), "mini_check"), ignore_errors=True)
+    return res["ok"], detail
+
+
 def check(key, stage, st=None, update=True):
     """``(ok, detail)`` for the stage's artefacts.  A passing canonical check also records
     the full-text exclusion in the state (the lane stops there)."""
@@ -338,6 +389,8 @@ def check(key, stage, st=None, update=True):
         if not os.path.isfile(coding_path(key, stage, "md")):
             return False, "Codings/%s - %s.md missing" % (key, SUFFIX[stage])
         return check_coding_file(coding_path(key, stage), spans=(stage != "sb"))
+    if stage == "harmonize":
+        return check_harmonize(key)
     if stage == "reconcile":
         data, why = load_coding(extraction_path(key))
         if data is None:
@@ -888,6 +941,11 @@ def prompt_reconcile(key, entry):
     ])
 
 
+def prompt_harmonize(key, entry):
+    return header("HARMONIZE + REPRODUCE", key, "harmonize", entry) + H.prompt_body(
+        key, H.data_files(ROOT, key), self_cmd())
+
+
 def build_prompt(key, stage):
     st = load_state()
     entry = st["keys"].get(key)
@@ -895,6 +953,8 @@ def build_prompt(key, stage):
         raise SystemExit("unknown key: %s" % key)
     if stage == "canonical":
         return prompt_canonical(key, entry)
+    if stage == "harmonize":
+        return prompt_harmonize(key, entry)
     if stage in ROUTES:
         return prompt_route(key, entry, stage)
     if stage == "reconcile":
@@ -917,30 +977,55 @@ def _runnable(st, parallel_routes=False, stages=None):
     jobs = []
     for key in sorted(st["keys"], key=lambda k: st["keys"][k]["created"]):
         e = st["keys"][key]
-        if key_phase(e) != "active":
-            continue
+        phase = key_phase(e)
         if key in busy and not parallel_routes:
             continue                                       # never two jobs on one key
         sset = lambda s: stage_status(e, s)               # noqa: E731
-        att = lambda s: e["stages"][s].get("attempts", 0)  # noqa: E731
+        att = lambda s: e["stages"].get(s, {}).get("attempts", 0)  # noqa: E731
 
         def can(s):
             return sset(s) in ("todo", "failed") and att(s) < MAX_ATTEMPTS
 
         if sset("intake") != "done":
             continue
-        if sset("canonical") != "done":
-            if can("canonical"):
-                jobs.append((key, "canonical"))
-        elif all(sset(r) == "done" for r in ROUTES):
-            if can("reconcile"):
-                jobs.append((key, "reconcile"))
-        else:
-            ready = [r for r in ROUTES if can(r) and (not stages or r in stages)]
-            for r in (ready if parallel_routes else ready[:1]):
-                jobs.append((key, r))
-    rank = {"reconcile": 0, "sb": 1, "mm": 1, "ds": 1, "canonical": 2}
+        cands = []
+        if phase == "active":
+            if sset("canonical") != "done":
+                if can("canonical"):
+                    cands.append("canonical")
+            elif all(sset(r) == "done" for r in ROUTES):
+                if can("reconcile"):
+                    cands.append("reconcile")
+            else:
+                cands.extend(r for r in ROUTES if can(r))
+        # harmonize is independent of the coders and of reconcile (a key whose reconcile is
+        # already done, or whose routes are blocked, can still be harmonized)
+        if (phase in ("active", "done", "blocked") and sset("canonical") == "done"
+                and harmonize_open(e) and can("harmonize") and H.has_dataset(ROOT, key)):
+            cands.append("harmonize")
+        cands = [c for c in cands if not stages or c in stages]
+        for c in (cands if parallel_routes else cands[:1]):
+            jobs.append((key, c))
+    rank = {"reconcile": 0, "sb": 1, "mm": 1, "ds": 1, "harmonize": 1, "canonical": 2}
     return sorted(jobs, key=lambda j: rank[j[1]])
+
+
+def skip_harmonize_without_data():
+    """Close the harmonize stage as ``skipped`` for every key whose canonical stage is done, that is
+    not excluded and whose ``Datasets/<Key>/`` holds no acquired raw data (``SOURCE.md`` alone is
+    not data).  Writes the state; returns the keys closed."""
+    closed = []
+    with transaction() as st:
+        for key, e in st["keys"].items():
+            if (stage_status(e, "canonical") == "done" and harmonize_open(e)
+                    and stage_status(e, "harmonize") == "todo" and not H.has_dataset(ROOT, key)):
+                reason = ("no dataset acquired: Datasets/%s/ holds no raw data" % key
+                          if os.path.isdir(os.path.join(ROOT, "Datasets", key))
+                          else "no dataset acquired: no Datasets/%s/ folder (see the canonical "
+                               "'## Dataset acquisition' note)" % key)
+                set_stage(e, "harmonize", "skipped", reason=reason)
+                closed.append(key)
+    return closed
 
 
 def cmd_has_work(args):
@@ -970,7 +1055,7 @@ def cmd_next_stage(args):
                 continue
             picked.append((key, stage))
             set_stage(st["keys"][key], stage, "running", started=now(),
-                      attempts=st["keys"][key]["stages"][stage].get("attempts", 0) + 1)
+                      attempts=st["keys"][key]["stages"].get(stage, {}).get("attempts", 0) + 1)
     out = []
     for key, stage in picked:
         item = {"key": key, "stage": stage, "model": MODELS[stage],
@@ -996,15 +1081,21 @@ def cmd_next_stage(args):
 
 
 def sweep(quiet=False):
-    """Running jobs whose artefacts now pass -> done; stale ones -> failed."""
+    """Running jobs whose artefacts now pass -> done; stale ones -> failed.  Keys without an
+    acquired dataset get their harmonize stage closed as ``skipped``."""
+    skipped = skip_harmonize_without_data()
     st = load_state()
     changes = []
     for key, e in st["keys"].items():
         for stage, sl in e["stages"].items():
             if sl.get("status") != "running":
                 continue
-            ok, why = check(key, stage, update=(stage == "canonical")) if stage != "reconcile" \
-                else (False, "reconcile is marked by its dispatcher")
+            if stage == "reconcile":
+                ok, why = False, "reconcile is marked by its dispatcher"
+            elif stage == "harmonize":
+                ok, why = check_harmonize(key, settle=120)
+            else:
+                ok, why = check(key, stage, update=(stage == "canonical"))
             if ok:
                 changes.append((key, stage, "done", ""))
             elif now() - int(sl.get("started") or sl.get("updated") or now()) > STALE_RUNNING:
@@ -1015,9 +1106,11 @@ def sweep(quiet=False):
                 if stage_status(st2["keys"][key], stage) == "running":
                     set_stage(st2["keys"][key], stage, status, error=why or None)
     if not quiet:
+        for k in skipped:
+            print("%s harmonize -> skipped (no dataset)" % k)
         for c in changes:
             print("%s %s -> %s %s" % c)
-        if not changes:
+        if not changes and not skipped:
             print("sweep: nothing to change")
     return changes
 
@@ -1064,7 +1157,7 @@ def status_table(st):
     for key in sorted(st["keys"]):
         e = st["keys"][key]
         rows.append({"key": key, "phase": key_phase(e),
-                     **{s: stage_status(e, s) + ("*" if e["stages"][s].get("attempts", 0) > 1 else "")
+                     **{s: stage_status(e, s) + ("*" if e["stages"].get(s, {}).get("attempts", 0) > 1 else "")
                         for s in STAGES},
                      "excluded": e.get("excluded"), "c3_only": e["paper"].get("c3_only"),
                      "an": [r["an"] for r in e["paper"].get("records", [])], "flags": e.get("flags")})
@@ -1082,12 +1175,113 @@ def cmd_status(args):
         print(json.dumps({"summary": summary, "keys": rows}, indent=1, ensure_ascii=False))
         return 0
     print("inbox: %d file(s)%s" % (len(inbox), (": " + ", ".join(inbox)) if inbox else ""))
-    cols = ("intake", "canonical", "ds", "mm", "sb", "reconcile")
+    cols = ("intake", "canonical", "ds", "mm", "sb", "harmonize", "reconcile")
     print("%-34s %-9s %s" % ("key", "phase", " ".join("%-9s" % c for c in cols)))
     for r in rows:
         print("%-34s %-9s %s%s" % (r["key"][:34], r["phase"], " ".join("%-9s" % r[c] for c in cols),
                                    ("  EXCLUDED " + ",".join(r["excluded"])) if r["excluded"] else ""))
     print("runnable now:", summary["runnable"] or "-")
+    return 0
+
+
+# ------------------------------------------------------------------ harmonize review list
+def review_rows(st, include_reviewed=False):
+    rows = []
+    for key in sorted(st["keys"]):
+        e = st["keys"][key]
+        slot = e["stages"].get("harmonize", {})
+        if slot.get("status") != "done" or (slot.get("reviewed") and not include_reviewed):
+            continue
+        P = H.product_paths(ROOT, key)
+        folder = os.path.join(ROOT, "Datasets", key)
+        res = (L.read_json(harmonize_result_path(key)) or {}).get("result", {})
+        extra = [os.path.join("Datasets", key, key + s) for s in (" - repro_results.csv", " - repro_facts.json")
+                 if os.path.isfile(os.path.join(folder, key + s))]
+        rel = lambda p: os.path.relpath(p, ROOT).replace("\\", "/")      # noqa: E731
+        rows.append({
+            "key": key, "title": e["paper"].get("title"), "reviewed": slot.get("reviewed"),
+            "harmonizer": rel(P["harmonizer"]),
+            "products": [rel(P[k]) for k in ("harmonized", "harmonized_variables", "exclusions",
+                                              "conditions", "variables")] + extra,
+            "reproduction_script": rel(P["reproduction_script"]),
+            "reproduction_report": rel(P["reproduction_report"]),
+            "canonical_coding": "Extraction/%s.json" % key,
+            "audit_summary": rel(harmonize_result_path(key)),
+            "audit": {"ok": res.get("ok"), "warnings": res.get("warnings", []),
+                      "info": res.get("info", {})}})
+    return rows
+
+
+def prompt_harmonize_review(rows):
+    out = ["MODEL: %s" % MODELS["reconcile"],
+           "You are the reviewer of the inbox lane's harmonize stage: ONE quick review of every dataset",
+           "below, all harmonized and reproduced by a DeepSeek agent and already passed by the lane check",
+           "(harmonizer re-run twice on a temp copy, contract audits, reproduction engine, report parser).",
+           "",
+           "Workspace: " + ROOT, "",
+           "For EACH key (read the paper, the canonical coding Extraction/<Key>.json read-only, the products",
+           "and the reproduction report; do not edit the coding, Results/ or another key):",
+           "  1. CONDITIONS: every arm of conditions.csv has the right role (an arm that itself delivers a",
+           "     misinformation intervention is active_control, not control) and matches the paper's design.",
+           "  2. DVs and POLARITY: the dv_* columns are the paper's outcomes; veracity/timepoint tags are",
+           "     honest (no veracity on a baseline or neutral cell); higher = more desirable per the sidecar.",
+           "  3. EXCLUSIONS: exclusions.csv reproduces the authors' own screens and gates the right DVs.",
+           "  4. REPRODUCTION: spot-check two printed cells of the paper against the wide table; is the",
+           "     verdict (yes/no/partial) honest, and are the discrepancies explained, not hidden?",
+           "  5. Anything that would silently distort a pooled estimate (wrong sign, a pretest used as an",
+           "     outcome, a confidence/response-time column tagged dv, rows that are not participants).",
+           "Reply with ONE table: key | verdict (accept / fix) | the concrete fixes (file, column, what).",
+           "Do not fix anything yourself unless it is a one-line change to the key's own harmonizer.py or",
+           "sidecar; say which. Run the lane check afterwards for any key you touched:",
+           "  %s --check \"<Key>\" harmonize" % self_cmd(), "",
+           "KEYS TO REVIEW"]
+    for r in rows:
+        out.append("- %s" % r["key"])
+        out.append("    harmonizer: %s" % r["harmonizer"])
+        out.append("    products: %s" % ", ".join(r["products"]))
+        out.append("    reproduction: %s ; report %s" % (r["reproduction_script"], r["reproduction_report"]))
+        info = r["audit"].get("info", {})
+        out.append("    audit: ok=%s rows=%s cols=%s dv=%s cov=%s flag=%s polarity=%s harmonizers=%s repro=%s"
+                   % (r["audit"].get("ok"), info.get("rows"), info.get("cols"), info.get("n_dv"),
+                      info.get("n_cov"), info.get("n_flag"), info.get("audit_polarity"),
+                      info.get("audit_harmonizers"), info.get("repro_status")))
+        for w in r["audit"].get("warnings", []):
+            out.append("    warning: %s" % w)
+    return "\n".join(out)
+
+
+def cmd_harmonize_review_list(args):
+    st = load_state()
+    rows = review_rows(st, include_reviewed=args.all)
+    if args.review_prompt:
+        print(prompt_harmonize_review(rows))
+        return 0
+    if args.json:
+        print(json.dumps(rows, indent=1, ensure_ascii=False))
+        return 0
+    if not rows:
+        print("no harmonized dataset awaits review")
+        return 0
+    for r in rows:
+        info = r["audit"].get("info", {})
+        print("%s%s" % (r["key"], "  (reviewed)" if r["reviewed"] else ""))
+        print("    harmonizer   %s" % r["harmonizer"])
+        for p in r["products"]:
+            print("    product      %s" % p)
+        print("    reproduction %s | %s" % (r["reproduction_script"], r["reproduction_report"]))
+        print("    audit        ok=%s rows=%s dv/cov/flag=%s/%s/%s repro=%s  (%s)" % (
+            r["audit"].get("ok"), info.get("rows"), info.get("n_dv"), info.get("n_cov"),
+            info.get("n_flag"), info.get("repro_status"), r["audit_summary"]))
+    return 0
+
+
+def cmd_harmonize_reviewed(keys):
+    with transaction() as st:
+        for k in keys:
+            if k not in st["keys"] or stage_status(st["keys"][k], "harmonize") != "done":
+                raise SystemExit("not a harmonized key: %s" % k)
+            st["keys"][k]["stages"]["harmonize"]["reviewed"] = now()
+    print("marked reviewed:", ", ".join(keys))
     return 0
 
 
@@ -1193,6 +1387,14 @@ def main(argv=None):
     ap.add_argument("--sweep", action="store_true")
     ap.add_argument("--continue", dest="cont", metavar="KEY")
     ap.add_argument("--c3-list", action="store_true")
+    ap.add_argument("--harmonize-review-list", action="store_true",
+                    help="keys whose harmonize stage is done (not yet reviewed) with the paths of the "
+                         "harmonizer, products, reproduction report and audit summary; --json, --all "
+                         "(also reviewed ones), --review-prompt (the single Sonnet review prompt)")
+    ap.add_argument("--review-prompt", action="store_true")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--harmonize-reviewed", nargs="+", metavar="KEY",
+                    help="mark these harmonized keys as reviewed")
     ap.add_argument("--no-fetch", action="store_true")
     ap.add_argument("--root", help="the project folder (default: INBOX_ROOT / CODING_STUDIO_ROOT / "
                                    "this checkout)")
@@ -1208,6 +1410,10 @@ def main(argv=None):
         return cmd_intake(args)
     if args.c3_list:
         return cmd_c3_list(args)
+    if args.harmonize_review_list:
+        return cmd_harmonize_review_list(args)
+    if args.harmonize_reviewed:
+        return cmd_harmonize_reviewed(args.harmonize_reviewed)
     if args.next_stage:
         return cmd_next_stage(args)
     if args.has_work:
