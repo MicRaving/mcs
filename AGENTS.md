@@ -414,6 +414,23 @@ Two invariants the MM route must hold, both checked by `mm_verify_all.py`:
 agent must not read `Extraction/<Key>.*` or any other `Codings/<Key> - *.json` (another coder's
 answers) and must not grep across `Extraction/` or `Codings/`.
 
+## Inbox lane (new full texts -> a reconciled canonical coding)
+
+New PDFs dropped into `Papers/inbox/` are taken through intake (identified by content, DOI via OpenAlex;
+matched to their screening record(s); a duplicate of a coded study is flagged and stopped; a collision-safe
+study key; `Papers/<Key>.pdf` + `Text/<Key>.txt`), a canonical extraction by one DeepSeek agent
+(`Extraction/<Key>.json+.md`, the primary dataset into `Datasets/<Key>/` with `SOURCE.md`, supplements into
+`Supplements/`), and - unless the canonical coding full-text-excludes the paper - three blind coder routes
+(DS `cline/deepseek-v4.1-flash`, MM and SB `opencode-go/minimax-m3.1-flash`) and a reconciliation (rule
+majorities by script, paper-class items by a Sonnet master agent that may not touch the protected fields
+of "Coder disagreements").  `python Scripts/inbox_route.py --intake | --status | --next-stage N
+[--with-prompt] | --prompt <Key> <stage> | --check <Key> <stage> | --mark <Key> <stage> done|failed|todo |
+--c3-list`; state in `temp/inbox_route/` (+ mirror).  The script never spawns an agent; the parent session
+dispatches the jobs it hands out (one job per key at a time).  Owner decision 2026-12-14: a record OG
+excluded **only** on C3 is eligible for full-text extraction (`--c3-list` -> `Results/c3_only_candidates.csv`,
+open-access PDFs are fetched into the inbox).  The lane is additive for new keys only; processed inbox files move
+to `archive/_inbox_processed_<date>/`.  Details: `Scripts/INBOX_LANE.md`.
+
 ## Corresponding author
 
 Every paper carries the contact the paper directs correspondence to, in **two separate
