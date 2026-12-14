@@ -802,6 +802,13 @@ adds the findings of the older checkers and the route disagreements.  It never e
 flag is a place to look in the paper.  `--audit <folder>` prints precision and recall against
 audited rows (`batch*_result.csv`).
 
+`Fully_Within` fallback (record without the field): one arm AND every eligible row a pre->post contrast
+(`contract.is_pre_post_contrast`: `contrast_type` 4 plus a `pre`/`change` timepoint or a pre side in the labels).
+A single group that sees every condition (fact-checked vs control trials, Pretus 2023 Exp3) has a
+within-subject control cell and is NOT fully-within, whatever its `contrast_type`.
+`data_available` (moderator) is DERIVED from `Datasets/<Key>/` and never read from a coding
+(`analysis_lib._DERIVED_MODERATORS`); the stored guesses of the inbox coders are cleared by proposal.
+
 Fully-within (single-arm, no-control) experiments - and single rows that are a
 within-person change with no control contrast (`contrast_type` 4 against the pretest),
 whatever other arms the experiment has - are **excluded from every pooled

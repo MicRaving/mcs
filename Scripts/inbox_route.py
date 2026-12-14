@@ -700,7 +700,8 @@ def prompt_canonical(key, entry):
         "In Extraction/%s.md add a section '## Dataset acquisition': the URLs tried, what was" % key,
         "downloaded, or - when nothing public exists - exactly why (no statement / on request /",
         "link dead / restricted). When there is no dataset do NOT create an empty Datasets/%s/." % key,
-        "Also fill the schema fields data_available / data_url / data_repository / code_available.",
+        "Also fill the schema fields data_url / data_repository / code_available. Leave data_available "
+        "empty: it is DERIVED (1 when a harmonized dataset exists in Datasets/<Key>/), never coded.",
         "",
         "Deliverables: Extraction/%s.json + Extraction/%s.md (+ Datasets/%s/, Supplements/ when" % (key, key, key),
         "something was found).  Validate - BOTH must report zero problems:",

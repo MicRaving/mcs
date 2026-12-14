@@ -278,3 +278,16 @@ def test_the_run_route_passes_the_prefer_parts_flag(client, monkeypatch):
                         lambda *args, **kw: got.append(args) or "started")
     client.post("/api/analysis/run", json={"kind": "full", "prefer_parts": True})
     assert got[0][4] is True
+
+
+# ---------------------------------------------------------------- data_available is derived, never coded
+def test_a_coded_data_available_never_overrides_the_derived_flag():
+    """The inbox lane's coders wrote data_available at intake (0 for Erceg / Pretus 2023, whose dataset
+    arrived later); the Analysis tab read that value instead of the dataset presence the suite uses, so
+    the two products put 4 contrasts on different sides of the moderator (parity gate)."""
+    merged, _ = AL._raw_moderator_fields([{"data_available": 0, "Setting": 4, "DV_Metrics": []},
+                                          {"data_available": 1, "Setting": 4}])
+    assert "data_available" not in merged and merged["Setting"] == 4
+    mods = AL._finalize_moderators({"data_available": 1}, merged, None)
+    assert mods["data_available"] == 1
+    assert "2026-12-15" in AL._MOD_DERIVATION_VERSION        # a cache written with the coded value is not reused
