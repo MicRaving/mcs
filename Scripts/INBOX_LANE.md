@@ -111,6 +111,39 @@ by its content, never by its file name** (the pilot's `Abascal (2023).pdf` was a
   `temp/inbox_route/` (state + backup + `temp/inbox_route_state_mirror.json`, `intake_log.csv`,
   `human_queue.csv`, `work/<Key>/`).  An existing artefact is never overwritten.
 
+## Which routes reconcile waits for (`reconcile_routes`)
+
+A lane-level setting in the state (`reconcile_routes`, default `["ds", "mm", "sb"]`; a state file without it
+behaves exactly as before).  `python Scripts/inbox_route.py --set-reconcile-routes ds` writes it
+(`ds`, `mm`, `sb`, any comma list); `--status` shows it.
+
+* **Queue.** `reconcile` is runnable when the canonical stage and every listed route are done.  A route that
+  is **not** listed is not handed out by `--next-stage` / `--has-work` / `--status`, even to a worker whose
+  `--stages` names it (`--stages mm,sb` gets nothing); `--allow-unlisted-routes` is the explicit override
+  for reliability codings.  A key that is already reconciled is never reconciled again: a route that
+  arrives later (the setting widened, or `--allow-unlisted-routes`) is only **compared** -
+  `--compare-route "<Key>" ds|mm|sb` writes `temp/inbox_route/work/<Key>/<route>_compare.csv` (protected
+  differences / open questions) and touches nothing else.  The reconcile slot records `routes` it was
+  settled against.
+* **With MM and/or SB** the triage is the established one: majorities by script, the rest to the master
+  agent, DS (when listed) as supporting evidence.
+* **With ONE other route (today DS)** there is no majority, so the rule class is empty and no script edits the
+  canonical coding.  The existing triage still finds the differences, in a mini project that holds the
+  canonical file and the other route (record fields; DV rows paired by name **and** by contrast, as in
+  `tier_coder_disagreements`' contrast-aligned pass), and `inbox_reconcile.classify_single` sorts them:
+  * **human queue** (`temp/inbox_route/human_queue.csv`): every difference in `eligible_primary`,
+    `dv_polarity`, `Fulltext_Exclusion_Criterion`, `n_arms`, `control_group_type`, `Fully_Within` or a
+    numeric effect field, and a different number of experiments (it would add or drop records that carry
+    those fields).  The master agent never sees them.
+  * **master agent** (Sonnet): everything else is an open question for the paper (record facts,
+    taxonomies, domains, labels, gaps the canonical coding left).  The canonical value stays unless the
+    paper shows the other value; DS agreeing with a canonical value is not evidence.  The worklist head is
+    rewritten for one route.
+  * Only protected differences, or none: no Sonnet job - `--next-stage` closes reconcile by itself.
+* The lane check for `reconcile` is unchanged: the canonical file must still validate and no protected
+  field may differ from the snapshot taken at prep (the snapshot now also covers `fisher_z`, `r_val`,
+  `chi2_val`, `z_val`, `beta_val`, `beta_se`, `n_total`).
+
 ## The harmonize stage
 
 Owner decision 2026-12-14: the lane also harmonizes and reproduces the acquired primary datasets, done by

@@ -429,7 +429,10 @@ of "Coder disagreements").  `python Scripts/inbox_route.py --intake | --status |
 dispatches the jobs it hands out (one job per key at a time).  A `harmonize` stage (DeepSeek, only when
 `Datasets/<Key>/` holds acquired raw data, else `skipped`) harmonizes and reproduces the dataset independently of
 reconcile; its check re-runs the harmonizer and the audits on a temp mini project; `--harmonize-review-list`
-feeds the single final Sonnet review.  Owner decision 2026-12-14: a record OG
+feeds the single final Sonnet review.  The routes reconcile waits for are a lane setting
+(`--set-reconcile-routes ds`; default ds,mm,sb): with DS as the only other route there is no majority, so
+protected-field differences go to `temp/inbox_route/human_queue.csv` and the rest to the Sonnet master agent;
+routes outside the list are not handed out and, once a key is reconciled, only compared.  Owner decision 2026-12-14: a record OG
 excluded **only** on C3 is eligible for full-text extraction (`--c3-list` -> `Results/c3_only_candidates.csv`,
 open-access PDFs are fetched into the inbox).  The lane is additive for new keys only; processed inbox files move
 to `archive/_inbox_processed_<date>/`.  Details: `Scripts/INBOX_LANE.md`.
