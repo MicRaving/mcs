@@ -54,7 +54,7 @@ INBOX = os.path.join(ROOT, "Papers", "inbox")
 
 STAGES = ("intake", "canonical", "ds", "mm", "sb", "reconcile")
 ROUTES = ("ds", "mm", "sb")
-MODELS = {"canonical": "cline/deepseek-v4.1-flash", "ds": "cline/deepseek-v4.1-flash",
+MODELS = {"canonical": "commandcode/deepseek/deepseek-v4.1-flash", "ds": "commandcode/deepseek/deepseek-v4.1-flash",
           "mm": "opencode-go/minimax-m3.1-flash", "sb": "opencode-go/minimax-m3.1-flash",
           "reconcile": "claude-agent/sonnet#high"}
 SUFFIX = {"ds": "DS", "mm": "MM", "sb": "SB"}

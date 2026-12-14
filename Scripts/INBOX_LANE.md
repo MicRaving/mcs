@@ -18,8 +18,8 @@ Papers/inbox/*.pdf --intake--> key assigned, Papers/<Key>.pdf, Text/<Key>.txt
 
 | stage | model (first line of the prompt) | artefacts the check validates |
 |---|---|---|
-| canonical | `cline/deepseek-v4.1-flash` | `Extraction/<Key>.json` + `.md` (B_validate, `mark_source --verify --fields`, exclusion values within the eight codes, a dataset record: `Datasets/<Key>/SOURCE.md` **or** a `## Dataset acquisition` section) |
-| ds | `cline/deepseek-v4.1-flash` | `Codings/<Key> - DS.json/.md` (B_validate, mark_source) |
+| canonical | `commandcode/deepseek/deepseek-v4.1-flash` | `Extraction/<Key>.json` + `.md` (B_validate, `mark_source --verify --fields`, exclusion values within the eight codes, a dataset record: `Datasets/<Key>/SOURCE.md` **or** a `## Dataset acquisition` section) |
+| ds | `commandcode/deepseek/deepseek-v4.1-flash` | `Codings/<Key> - DS.json/.md` (B_validate, mark_source) |
 | mm | `opencode-go/minimax-m3.1-flash` | `Codings/<Key> - MM.json/.md` (B_validate, mark_source) |
 | sb | `opencode-go/minimax-m3.1-flash` | `Codings/<Key> - SB.json/.md` (B_validate) |
 | reconcile | `claude-agent/sonnet#high` | `Extraction/<Key>.json` valid **and** every protected field unchanged |

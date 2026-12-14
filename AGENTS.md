@@ -421,7 +421,7 @@ matched to their screening record(s); a duplicate of a coded study is flagged an
 study key; `Papers/<Key>.pdf` + `Text/<Key>.txt`), a canonical extraction by one DeepSeek agent
 (`Extraction/<Key>.json+.md`, the primary dataset into `Datasets/<Key>/` with `SOURCE.md`, supplements into
 `Supplements/`), and - unless the canonical coding full-text-excludes the paper - three blind coder routes
-(DS `cline/deepseek-v4.1-flash`, MM and SB `opencode-go/minimax-m3.1-flash`) and a reconciliation (rule
+(DS `commandcode/deepseek/deepseek-v4.1-flash`, MM and SB `opencode-go/minimax-m3.1-flash`) and a reconciliation (rule
 majorities by script, paper-class items by a Sonnet master agent that may not touch the protected fields
 of "Coder disagreements").  `python Scripts/inbox_route.py --intake | --status | --next-stage N
 [--with-prompt] | --prompt <Key> <stage> | --check <Key> <stage> | --mark <Key> <stage> done|failed|todo |

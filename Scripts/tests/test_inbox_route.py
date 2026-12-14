@@ -221,7 +221,7 @@ def test_next_stage_hands_out_one_job_per_key_and_marks_running(proj, capsys):
     R.main(["--next-stage", "5"])
     out = json.loads(capsys.readouterr().out)
     assert [(j["key"], j["stage"]) for j in out] == [("A (2024)", "canonical"), ("B (2024)", "canonical")]
-    assert {j["model"] for j in out} == {"cline/deepseek-v4.1-flash"}
+    assert {j["model"] for j in out} == {"commandcode/deepseek/deepseek-v4.1-flash"}
     st = R.load_state()
     assert R.stage_status(st["keys"]["A (2024)"], "canonical") == "running"
     R.main(["--next-stage", "5"])                              # nothing is handed out twice
@@ -414,7 +414,7 @@ def test_every_stage_prompt_names_the_model_key_and_independence(proj):
     with R.transaction() as st:
         st["keys"][k]["paper"].update(c3_only=True, records=[{"an": "A2", "match": "doi",
                                       "og_decision": "Exclude", "c3_only": True}])
-    for stage, model in (("canonical", "cline/deepseek-v4.1-flash"), ("ds", "cline/deepseek-v4.1-flash"),
+    for stage, model in (("canonical", "commandcode/deepseek/deepseek-v4.1-flash"), ("ds", "commandcode/deepseek/deepseek-v4.1-flash"),
                          ("mm", "opencode-go/minimax-m3.1-flash"), ("sb", "opencode-go/minimax-m3.1-flash")):
         p = R.build_prompt(k, stage)
         assert p.splitlines()[0] == "MODEL: " + model
