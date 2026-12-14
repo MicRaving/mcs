@@ -931,6 +931,21 @@ def _runnable(st, parallel_routes=False, stages=None):
     return sorted(jobs, key=lambda j: rank[j[1]])
 
 
+def cmd_has_work(args):
+    """A scheduler's check: is there a job of these stages, and room for another worker?"""
+    stages = [s.strip() for s in (args.stages or "").split(",") if s.strip()] or None
+    sweep(quiet=True)
+    st = load_state()
+    running = sum(1 for e in st["keys"].values() for s in (stages or STAGES)
+                  if s in e.get("stages", {}) and stage_status(e, s) == "running")
+    jobs = runnable(st, args.parallel_routes, stages)
+    if jobs and running < args.has_work:
+        print("inbox lane: %d runnable %s job(s), %d running" % (
+            len(jobs), "/".join(stages or ["any"]), running))
+        return 0
+    return 1
+
+
 def cmd_next_stage(args):
     sweep(quiet=True)
     picked = []
@@ -1154,6 +1169,9 @@ def main(argv=None):
     ap.add_argument("--stages", default="",
                     help="--next-stage: only these stages, comma-separated "
                          "(e.g. canonical,ds for a DeepSeek worker)")
+    ap.add_argument("--has-work", type=int, metavar="MAX_RUNNING", default=0,
+                    help="scheduler check: exit 0 and print a line when a job of --stages is "
+                         "runnable and fewer than MAX_RUNNING jobs of those stages run; else exit 1 silently")
     ap.add_argument("--with-prompt", action="store_true")
     ap.add_argument("--parallel-routes", action="store_true",
                     help="allow DS/MM/SB of one key to run at the same time (default: one job per key)")
@@ -1180,6 +1198,8 @@ def main(argv=None):
         return cmd_c3_list(args)
     if args.next_stage:
         return cmd_next_stage(args)
+    if args.has_work:
+        return cmd_has_work(args)
     if args.prompt:
         print(build_prompt(*args.prompt))
         return 0

@@ -251,6 +251,17 @@ def test_stages_filter_hands_out_only_the_workers_own_stages(proj, capsys):
     assert got == [("A (2024)", "ds"), ("B (2024)", "canonical")]
 
 
+def test_has_work_is_a_silent_scheduler_check(proj, capsys):
+    seed(proj, ("A (2024)",))
+    assert R.main(["--has-work", "2", "--stages", "mm,sb", "--parallel-routes"]) == 1
+    assert capsys.readouterr().out == ""
+    assert R.main(["--has-work", "2", "--stages", "canonical,ds"]) == 0
+    assert "1 runnable" in capsys.readouterr().out
+    R.main(["--next-stage", "1", "--stages", "canonical,ds"])
+    capsys.readouterr()
+    assert R.main(["--has-work", "1", "--stages", "canonical,ds"]) == 1   # no runnable job left
+
+
 def test_reconcile_waits_for_all_three_routes(proj, monkeypatch):
     k = seed(proj, ("A (2024)",))[0]
     with R.transaction() as st:
