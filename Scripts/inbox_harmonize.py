@@ -143,7 +143,7 @@ def prompt_body(key, files, self_cmd):
         "  %s - harmonized_variables.csv   uniform_variable, role, dv_domain, veracity, timepoint," % key,
         "                                        dv_polarity, original_variable, notes",
         "  %s - exclusions.csv    flag,keep,applies_to,reason  (header-only when there are none)" % key,
-        "  %s - conditions.csv    arm/code, role (intervention|control|active_control|other), evidence" % key,
+        "  %s - conditions.csv    code (= the harmonized condition value), role (intervention|control|active_control|other), evidence" % key,
         "  %s - variables.csv     the provenance mirror" % key,
         "Contract (AGENTS.md step 3): uniform DV names dv_<domain>[_<veracity>][_<time>] and cov_*; every",
         "numeric dv_/cov_ column also gets a <name>_01 twin rescaled to 0-1 within its own range;",
@@ -334,8 +334,11 @@ def structural_checks(folder, key, problems, warnings, info):
         if miss:       # existing studies document "(already screened)" rows this way
             warnings.append("exclusions.csv names flags that are not columns: %s" % miss[:5])
     cond = _read_csv(P["conditions"])
-    if "role" not in cond.columns or not ({"arm", "code"} & set(cond.columns)):
-        problems.append("conditions.csv needs an arm (or code) column and a role column")
+    if "role" not in cond.columns or "code" not in cond.columns:
+        # suite_common.load_condition_map reads `code` + `role`; a file without `code` is
+        # silently ignored and every arm is classified by the name heuristic (Vranken 2025)
+        problems.append("conditions.csv needs a `code` column (the harmonized condition value) "
+                        "and a `role` column; an `arm` column alone is ignored by the analysis")
     else:
         roles = {str(x) for x in cond["role"].dropna()}
         if roles - {"intervention", "control", "active_control", "other"}:
