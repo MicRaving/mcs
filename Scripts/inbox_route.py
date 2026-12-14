@@ -41,6 +41,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import inbox_lib as L  # noqa: E402
 import inbox_harmonize as H  # noqa: E402
+import inbox_reconcile as RC  # noqa: E402
 
 CODE = L.CODE
 ROOT = L.resolve_root()
@@ -64,10 +65,28 @@ MAX_ATTEMPTS = 3
 STALE_RUNNING = 4 * 3600
 
 #: the master agent may not touch these (AGENTS.md): they are the human master's
-PROTECTED_RECORD = ("Fulltext_Exclusion_Criterion", "n_arms", "control_group_type",
-                    "Control_Group_Type", "Fully_Within")
-PROTECTED_DV = ("eligible_primary", "dv_polarity", "yi", "vi", "d_val", "g_val", "t_val",
-                "F_val", "n1i", "n2i", "m1i", "m2i", "sd1i", "sd2i", "df_num", "df_den")
+PROTECTED_RECORD = RC.PROTECTED_RECORD
+PROTECTED_DV = RC.PROTECTED_DV
+
+
+def reconcile_routes(st):
+    """The routes the reconcile stage waits for (lane setting, default ds, mm, sb)."""
+    try:
+        return RC.normalize_routes(st.get("reconcile_routes") or RC.DEFAULT_ROUTES)
+    except ValueError:
+        return list(RC.DEFAULT_ROUTES)
+
+
+def cmd_set_reconcile_routes(value):
+    try:
+        routes = RC.normalize_routes(value)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    with transaction() as st:
+        st["reconcile_routes"] = routes
+    print("reconcile waits for: %s  (routes outside the list are not handed out unless "
+          "--allow-unlisted-routes)" % ", ".join(routes))
+    return 0
 
 
 # ------------------------------------------------------------------ state
@@ -742,9 +761,12 @@ def prompt_route(key, entry, route):
 
 
 # ------------------------------------------------------------------ reconcile (script part)
-def build_mini_root(key, tag):
+def build_mini_root(key, tag, slots=None):
     """A throw-away project with ONLY this key's codings, so the corpus-wide triage scripts
-    run on it and nothing else (their ROOT is their own folder)."""
+    run on it and nothing else (their ROOT is their own folder).  ``slots`` maps the file slot
+    the scripts know (``MM`` / ``SB``) to the coding that fills it (default: the MM and SB codings)."""
+    if slots is None:
+        slots = {"MM": coding_path(key, "mm"), "SB": coding_path(key, "sb")}
     mini = os.path.join(scratch(key), "mini_" + tag)
     if os.path.isdir(mini):
         shutil.rmtree(mini)
@@ -762,8 +784,8 @@ def build_mini_root(key, tag):
     os.makedirs(os.path.join(mini, "Extraction"))
     os.makedirs(os.path.join(mini, "Codings"))
     shutil.copyfile(extraction_path(key), os.path.join(mini, "Extraction", key + ".json"))
-    for r in ("mm", "sb"):
-        shutil.copyfile(coding_path(key, r), os.path.join(mini, "Codings", "%s - %s.json" % (key, SUFFIX[r])))
+    for slot, src in slots.items():
+        shutil.copyfile(src, os.path.join(mini, "Codings", "%s - %s.json" % (key, slot)))
     for sub in ("Papers", "Text"):
         os.makedirs(os.path.join(mini, sub), exist_ok=True)
     shutil.copyfile(pdf_path(key), os.path.join(mini, "Papers", key + ".pdf"))
@@ -827,43 +849,91 @@ def ds_vs_canonical(key, dest):
 HUMAN_QUEUE = os.path.join(ROUTE, "human_queue.csv")
 
 
-def reconcile_prep(key):
-    """Majority rules -> canonical (archived first), then the master agent's worklist.
-    Idempotent per run.  Returns ``(master_prompt_text or "", info dict)``."""
-    info = {"majority_applied": 0, "human_items": 0, "master_items": 0}
+def read_queue(mini, name):
+    path = os.path.join(mini, "Results", name)
+    if not os.path.isfile(path):
+        return [], []
+    with open(path, encoding="utf-8-sig", newline="") as fh:
+        rd = csv.DictReader(fh)
+        return list(rd), list(rd.fieldnames or [])
+
+
+def append_human_queue(rows, fields):
+    """Append queue rows to ``human_queue.csv`` (a row already there is not repeated)."""
+    if not rows:
+        return 0
+    have = set()
+    if os.path.isfile(HUMAN_QUEUE):
+        with open(HUMAN_QUEUE, encoding="utf-8", newline="") as fh:
+            have = {json.dumps({k: {a.lstrip("﻿"): b for a, b in r.items()}.get(k, "")
+                                for k in fields}, sort_keys=True) for r in csv.DictReader(fh)}
+    for r in rows:
+        if json.dumps({k: r.get(k, "") for k in fields}, sort_keys=True) not in have:
+            append_csv(HUMAN_QUEUE, r, fields)
+    return len(rows)
+
+
+def route_items(key, route, tag="cmp"):
+    """The differences between the canonical coding and ONE other route, from the existing triage
+    (record fields; DV rows paired by name and by contrast), labelled with the route's own name.
+    Returns ``(human_rows, agent_rows, fields, mini)`` - the mini project is left for the caller."""
+    slot = RC.slot_of(route)
+    mini = build_mini_root(key, tag, {slot: coding_path(key, route)})
+    triage(mini)
+    human, hf = read_queue(mini, "coder_disagreement_human_queue.csv")
+    agent, af = read_queue(mini, "coder_disagreement_agent_queue.csv")
+    fields = af or hf or ["study_key", "kind", "field", "dv", "rule", "why", "n_routes",
+                          "n_distinct", "votes_for_modal", "routes", "resolved_value"]
+    return human, agent, fields, mini
+
+
+def reconcile_prep(key, routes=None):
+    """What the master agent gets, and what only the human master gets.  Idempotent per run.
+
+    With MM and SB: majority rules are applied to the canonical coding (archived first), then the
+    master agent's worklist is built.  With ONE other route (DS): no rule class exists, every
+    difference is an open question, and the protected-field differences go to the human queue.
+    Returns ``(master_prompt_text or "", info dict)``."""
+    routes = routes or reconcile_routes(load_state())
+    plan = RC.plan(routes)
+    info = {"routes": plan["routes"], "voters": plan["voters"], "single_route": plan["single"],
+            "majority_applied": 0, "human_items": 0, "master_items": 0}
     wdir = scratch(key)
     os.makedirs(wdir, exist_ok=True)
-    # 1. the rule class
-    mini = build_mini_root(key, "rules")
-    triage(mini)
-    rc, out = run_mini(mini, "apply_coder_majority_fixes.py", ("--apply",))
-    new = os.path.join(mini, "Extraction", key + ".json")
-    if L.sha256_file(new) != L.sha256_file(extraction_path(key)):
-        arch = os.path.join(ROOT, "archive", "_inbox_reconcile_%s" % TODAY)
-        os.makedirs(arch, exist_ok=True)
-        dst = os.path.join(arch, key + ".json")
-        if not os.path.exists(dst):
-            shutil.copyfile(extraction_path(key), dst)
-        shutil.copyfile(new, extraction_path(key))
-        info["majority_applied"] = 1
+    slots = {RC.slot_of(r): coding_path(key, r) for r in plan["voters"]}
+    # 1. the rule class (only with a majority to find)
+    if not plan["single"]:
+        mini = build_mini_root(key, "rules", slots)
+        triage(mini)
+        rc, out = run_mini(mini, "apply_coder_majority_fixes.py", ("--apply",))
+        new = os.path.join(mini, "Extraction", key + ".json")
+        if L.sha256_file(new) != L.sha256_file(extraction_path(key)):
+            arch = os.path.join(ROOT, "archive", "_inbox_reconcile_%s" % TODAY)
+            os.makedirs(arch, exist_ok=True)
+            dst = os.path.join(arch, key + ".json")
+            if not os.path.exists(dst):
+                shutil.copyfile(extraction_path(key), dst)
+            shutil.copyfile(new, extraction_path(key))
+            info["majority_applied"] = 1
     # 2. what is left
-    mini = build_mini_root(key, "left")
+    mini = build_mini_root(key, "left", slots)
     triage(mini)
-    qdir = os.path.join(mini, "Results")
-    hq = os.path.join(qdir, "coder_disagreement_human_queue.csv")
-    if os.path.isfile(hq):
-        with open(hq, encoding="utf-8", newline="") as fh:
-            rows = [r for r in csv.DictReader(fh)]
-        if rows:
-            fields = list(rows[0].keys())
-            have = set()
-            if os.path.isfile(HUMAN_QUEUE):
-                with open(HUMAN_QUEUE, encoding="utf-8", newline="") as fh:
-                    have = {json.dumps(r, sort_keys=True) for r in csv.DictReader(fh)}
-            for r in rows:
-                if json.dumps(r, sort_keys=True) not in have:
-                    append_csv(HUMAN_QUEUE, r, fields)
-            info["human_items"] = len(rows)
+    human, hf = read_queue(mini, "coder_disagreement_human_queue.csv")
+    agent, af = read_queue(mini, "coder_disagreement_agent_queue.csv")
+    fields = af or hf or ["study_key", "kind", "field", "dv", "rule", "why", "n_routes", "n_distinct",
+                          "votes_for_modal", "routes", "resolved_value"]
+    if plan["single"]:
+        voter = plan["voters"][0]
+        human, agent = RC.classify_single(human, agent, RC.LABEL[voter], RC.slot_of(voter))
+        # the worklist builder reads this file: it must hold what the master agent may settle
+        with open(os.path.join(mini, "Results", "coder_disagreement_agent_queue.csv"), "w",
+                  encoding="utf-8-sig", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(agent)
+    info["human_items"] = append_human_queue(human, fields)
+    info["master_items"] = sum(1 for r in agent if str(r.get("rule", "")).startswith("paper")
+                               or r.get("kind") == "gap")
     rc, out = run_mini(mini, "build_master_agent_worklist.py")
     batches = os.path.join(mini, "temp", "mm_route", "master_batches")
     text = ""
@@ -874,16 +944,20 @@ def reconcile_prep(key):
                 with open(os.path.join(batches, n), encoding="utf-8") as fh:
                     parts.append(fh.read())
         text = "\n\n".join(parts)
+    if text and plan["single"]:
+        text, n_rewritten = RC.rewrite_head(text, RC.LABEL[plan["voters"][0]])
+        info["head_rewritten"] = n_rewritten
     info["master_prompt_chars"] = len(text)
-    info["ds_differences"] = ds_vs_canonical(key, os.path.join(wdir, "ds_vs_canonical.csv"))
+    if "ds" in plan["evidence"] and os.path.isfile(coding_path(key, "ds")):
+        info["ds_differences"] = ds_vs_canonical(key, os.path.join(wdir, "ds_vs_canonical.csv"))
     data, _ = load_coding(extraction_path(key))
     L.write_json(os.path.join(wdir, "protected_snapshot.json"), protected_view(data))
     if text:
         text = text.replace(mini, ROOT)
         with open(os.path.join(wdir, "master_worklist.txt"), "w", encoding="utf-8") as fh:
             fh.write(text)
-    shutil.rmtree(os.path.join(wdir, "mini_rules"), ignore_errors=True)
-    shutil.rmtree(os.path.join(wdir, "mini_left"), ignore_errors=True)
+    for tag in ("mini_rules", "mini_left"):
+        shutil.rmtree(os.path.join(wdir, tag), ignore_errors=True)
     L.write_json(os.path.join(wdir, "reconcile_prep.json"), info)
     return text, info
 
@@ -892,9 +966,7 @@ RECONCILE_RULES = """\
 MASTER-AGENT RULES (AGENTS.md)
   * Settle each item by READING THE PAPER (Papers/{key}.pdf, Text/{key}.txt) and write the agreed
     value into the CANONICAL file Extraction/{key}.json only. Never edit Codings/{key} - *.json.
-  * You may read Codings/{key} - DS.json, - MM.json and - SB.json for THIS key only, and
-    temp/inbox_route/work/{key}/ds_vs_canonical.csv (DS vs canonical: DS is the same model family
-    as the canonical route, so their agreement is NOT a majority).
+{read}
   * DO NOT touch: Fulltext_Exclusion_Criterion, eligible_primary, dv_polarity, n_arms,
     control_group_type, Fully_Within or any numeric effect field (yi, vi, d_val, g_val, t_val,
     F_val, n1i, n2i, m1i, m2i, sd1i, sd2i, df_num, df_den). Those go to the human master: if the
@@ -916,24 +988,44 @@ Reply with: key, items settled, items left for the human master, the files edite
 
 def prompt_reconcile(key, entry):
     wl = os.path.join(scratch(key), "master_worklist.txt")
-    missing = [p for p in [extraction_path(key)] + [coding_path(key, r) for r in ("mm", "sb")]
-               if not os.path.isfile(p)]
+    routes = reconcile_routes(load_state())
+    plan = RC.plan(routes)
+    needed = [extraction_path(key)] + [coding_path(key, r) for r in plan["voters"]]
+    missing = [p for p in needed if not os.path.isfile(p)]
     if missing:
-        raise SystemExit("reconcile needs the canonical, MM and SB codings; missing: "
-                         + ", ".join(os.path.basename(p) for p in missing))
+        raise SystemExit("reconcile (routes: %s) needs the canonical coding and the %s coding(s); "
+                         "missing: %s" % (", ".join(routes), ", ".join(RC.LABEL[r] for r in plan["voters"]),
+                                          ", ".join(os.path.basename(p) for p in missing)))
     prep = L.read_json(os.path.join(scratch(key), "reconcile_prep.json"))
     if prep is None:
-        text, prep = reconcile_prep(key)
+        text, prep = reconcile_prep(key, routes)
     if not os.path.isfile(wl):
         return ""
     with open(wl, encoding="utf-8") as fh:
         body = fh.read()
+    labels = [RC.LABEL[r] for r in plan["voters"]]
+    if plan["single"]:
+        task = ["TASK: settle the differences between the canonical coding and the %s coding for this ONE" % labels[0],
+                "key. There is no majority and the lane applied no rule: every item below is an open",
+                "question for the paper.", "",
+                RC.single_route_notice(labels[0])]
+        read = ["  * You may read Codings/%s - %s.json for THIS key only." % (key, labels[0])]
+    else:
+        evidence = ", DS as supporting evidence" if plan["evidence"] else ""
+        task = ["TASK: settle the disagreements between the canonical coding and the independent routes",
+                "(%s%s) for this ONE key. The rule class (two routes carrying" % (", ".join(reversed(labels)), evidence),
+                "the same value) was already applied by the lane (%d change set(s))." % prep.get("majority_applied", 0)]
+        read = ["  * You may read %s for THIS key only%s" % (
+            ", ".join("Codings/%s - %s.json" % (key, RC.LABEL[r]) for r in plan["voters"] + plan["evidence"]),
+            ", and" if plan["evidence"] else ".")]
+        if plan["evidence"]:
+            read.append("    temp/inbox_route/work/%s/ds_vs_canonical.csv (DS vs canonical: DS is the same model "
+                        "family" % key)
+            read.append("    as the canonical route, so their agreement is NOT a majority).")
     return header("MASTER (RECONCILE)", key, "reconcile", entry) + "\n".join([
-        "TASK: settle the disagreements between the canonical coding and the independent routes",
-        "(SB, MM; DS as supporting evidence) for this ONE key. The rule class (two routes carrying",
-        "the same value) was already applied by the lane (%d change set(s))." % prep.get("majority_applied", 0),
+        *task,
         "",
-        RECONCILE_RULES.format(key=key, self_cmd=self_cmd()),
+        RECONCILE_RULES.format(key=key, self_cmd=self_cmd(), read="\n".join(read)),
         "THE WORKLIST (from the triage; 'Workspace' below is the same project):",
         "-" * 72,
         body,
@@ -963,16 +1055,19 @@ def build_prompt(key, stage):
 
 
 # ------------------------------------------------------------------ queue
-def runnable(st, parallel_routes=False, stages=None):
+def runnable(st, parallel_routes=False, stages=None, allow_unlisted=False):
     """Runnable (key, stage) jobs, ordered by how close to done the key is.
 
     ``stages`` limits the jobs to those stages (a worker that runs on one model
-    asks only for the stages of that model)."""
-    jobs = _runnable(st, parallel_routes, stages)
+    asks only for the stages of that model).  A route that is not in the lane's
+    ``reconcile_routes`` is never handed out - not even to a worker whose ``--stages``
+    names it - unless ``allow_unlisted`` (``--allow-unlisted-routes``) asks for it."""
+    jobs = _runnable(st, parallel_routes, stages, allow_unlisted)
     return [j for j in jobs if not stages or j[1] in stages]
 
 
-def _runnable(st, parallel_routes=False, stages=None):
+def _runnable(st, parallel_routes=False, stages=None, allow_unlisted=False):
+    rr = reconcile_routes(st)
     busy = running_keys(st)
     jobs = []
     for key in sorted(st["keys"], key=lambda k: st["keys"][k]["created"]):
@@ -993,11 +1088,14 @@ def _runnable(st, parallel_routes=False, stages=None):
             if sset("canonical") != "done":
                 if can("canonical"):
                     cands.append("canonical")
-            elif all(sset(r) == "done" for r in ROUTES):
+            elif all(sset(r) == "done" for r in rr):
                 if can("reconcile"):
                     cands.append("reconcile")
-            else:
-                cands.extend(r for r in ROUTES if can(r))
+        # the coder routes: only those reconcile waits for (a route outside the list is not handed
+        # out, whatever --stages says, unless --allow-unlisted-routes).  A key that is already
+        # reconciled may still receive a route: it is then only COMPARED, never reconciled again.
+        if phase in ("active", "done") and sset("canonical") == "done":
+            cands.extend(r for r in ROUTES if can(r) and (r in rr or allow_unlisted))
         # harmonize is independent of the coders and of reconcile (a key whose reconcile is
         # already done, or whose routes are blocked, can still be harmonized)
         if (phase in ("active", "done", "blocked") and sset("canonical") == "done"
@@ -1035,7 +1133,7 @@ def cmd_has_work(args):
     st = load_state()
     running = sum(1 for e in st["keys"].values() for s in (stages or STAGES)
                   if s in e.get("stages", {}) and stage_status(e, s) == "running")
-    jobs = runnable(st, args.parallel_routes, stages)
+    jobs = runnable(st, args.parallel_routes, stages, args.allow_unlisted_routes)
     if jobs and running < args.has_work:
         print("inbox lane: %d runnable %s job(s), %d running" % (
             len(jobs), "/".join(stages or ["any"]), running))
@@ -1048,7 +1146,7 @@ def cmd_next_stage(args):
     picked = []
     with transaction() as st:
         stages = [s.strip() for s in (args.stages or "").split(",") if s.strip()] or None
-        for key, stage in runnable(st, args.parallel_routes, stages):
+        for key, stage in runnable(st, args.parallel_routes, stages, args.allow_unlisted_routes):
             if len(picked) >= args.next_stage:
                 break
             if not args.parallel_routes and key in {p[0] for p in picked}:
@@ -1067,6 +1165,7 @@ def cmd_next_stage(args):
                 ok, why = check(key, "reconcile")
                 with transaction() as st:
                     set_stage(st["keys"][key], "reconcile", "done" if ok else "failed",
+                              routes=reconcile_routes(st),
                               note="nothing for the master agent" if ok else why)
                 item["auto"] = "reconcile done: nothing for the master agent" if ok else "failed: " + why
                 out.append(item)
@@ -1129,6 +1228,9 @@ def cmd_mark(args):
             raise SystemExit("unknown key: %s" % key)
         e = st["keys"][key]
         slot = set_stage(e, stage, status)
+        if stage == "reconcile" and status == "done":
+            slot["routes"] = reconcile_routes(st)      # what it was reconciled against; routes that
+            #                                            arrive later are only compared, never reconciled
         if status == "todo":
             slot["attempts"] = 0
             slot.pop("error", None)
@@ -1168,7 +1270,7 @@ def cmd_status(args):
     st = load_state()
     rows = status_table(st)
     inbox = sorted(n for n in os.listdir(INBOX)) if os.path.isdir(INBOX) else []
-    summary = {"keys": len(rows), "inbox": inbox,
+    summary = {"keys": len(rows), "inbox": inbox, "reconcile_routes": reconcile_routes(st),
                "runnable": [list(j) for j in runnable(st, args.parallel_routes)],
                "human_queue": HUMAN_QUEUE if os.path.isfile(HUMAN_QUEUE) else None}
     if args.json:
@@ -1180,7 +1282,34 @@ def cmd_status(args):
     for r in rows:
         print("%-34s %-9s %s%s" % (r["key"][:34], r["phase"], " ".join("%-9s" % r[c] for c in cols),
                                    ("  EXCLUDED " + ",".join(r["excluded"])) if r["excluded"] else ""))
+    print("reconcile waits for:", ", ".join(summary["reconcile_routes"]))
     print("runnable now:", summary["runnable"] or "-")
+    return 0
+
+
+# ------------------------------------------------------------------ compare a route (no reconcile)
+def cmd_compare_route(key, route):
+    """Write what ``route`` says differently from the canonical coding of ``key``
+    (``temp/inbox_route/work/<Key>/<route>_compare.csv``).  For a route that arrived after the key
+    was reconciled: it is only compared; the canonical coding is never touched."""
+    route = route.lower()
+    if route not in ROUTES:
+        raise SystemExit("route must be one of: " + ", ".join(ROUTES))
+    for p in (extraction_path(key), coding_path(key, route)):
+        if not os.path.isfile(p):
+            raise SystemExit("missing: " + os.path.relpath(p, ROOT))
+    human, agent, fields, mini = route_items(key, route, "cmp_" + route)
+    human, agent = RC.classify_single(human, agent, RC.LABEL[route], RC.slot_of(route))
+    dest = os.path.join(scratch(key), "%s_compare.csv" % route)
+    with open(dest, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=["class"] + fields, extrasaction="ignore")
+        w.writeheader()
+        for cls, rows in (("protected (human master)", human), ("open question", agent)):
+            for r in rows:
+                w.writerow(dict(r, **{"class": cls}))
+    shutil.rmtree(mini, ignore_errors=True)
+    print("%s vs canonical: %d protected, %d other difference(s) -> %s" % (
+        RC.LABEL[route], len(human), len(agent), os.path.relpath(dest, ROOT)))
     return 0
 
 
@@ -1391,6 +1520,13 @@ def main(argv=None):
                     help="keys whose harmonize stage is done (not yet reviewed) with the paths of the "
                          "harmonizer, products, reproduction report and audit summary; --json, --all "
                          "(also reviewed ones), --review-prompt (the single Sonnet review prompt)")
+    ap.add_argument("--set-reconcile-routes", metavar="ROUTES",
+                    help="the routes reconcile waits for, e.g. ds (default ds,mm,sb); routes outside "
+                         "the list are not handed out")
+    ap.add_argument("--allow-unlisted-routes", action="store_true",
+                    help="--next-stage/--has-work: also hand out routes outside the reconcile routes")
+    ap.add_argument("--compare-route", nargs=2, metavar=("KEY", "ROUTE"),
+                    help="write ROUTE's differences from the canonical coding of KEY (compare only)")
     ap.add_argument("--review-prompt", action="store_true")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--harmonize-reviewed", nargs="+", metavar="KEY",
@@ -1410,6 +1546,10 @@ def main(argv=None):
         return cmd_intake(args)
     if args.c3_list:
         return cmd_c3_list(args)
+    if args.set_reconcile_routes:
+        return cmd_set_reconcile_routes(args.set_reconcile_routes)
+    if args.compare_route:
+        return cmd_compare_route(*args.compare_route)
     if args.harmonize_review_list:
         return cmd_harmonize_review_list(args)
     if args.harmonize_reviewed:
