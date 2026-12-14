@@ -350,6 +350,36 @@ def cohen_kappa(matrix, labels=None):
     return (po - pe) / (1 - pe)
 
 
+def pabak(matrix):
+    """Prevalence- and bias-adjusted kappa: ``(k * po - 1) / (k - 1)`` for k categories."""
+    total = sum(sum(row) for row in matrix)
+    size = len(matrix)
+    if total <= 0 or size < 2:
+        return None
+    po = sum(matrix[i][i] for i in range(size)) / total
+    return (size * po - 1) / (size - 1)
+
+
+def gwet_ac1(matrix):
+    """Gwet's AC1 for two raters: ``(po - pe) / (1 - pe)`` with chance agreement
+    ``pe = sum_q pi_q (1 - pi_q) / (k - 1)`` and ``pi_q`` the mean of the two raters'
+    marginal shares of category q.  Unlike kappa it does not collapse when one
+    category is very prevalent (the prevalence paradox)."""
+    total = sum(sum(row) for row in matrix)
+    size = len(matrix)
+    if total <= 0 or size < 2:
+        return None
+    po = sum(matrix[i][i] for i in range(size)) / total
+    pe = 0.0
+    for q in range(size):
+        pi = (sum(matrix[q]) + sum(matrix[i][q] for i in range(size))) / (2 * total)
+        pe += pi * (1 - pi)
+    pe /= size - 1
+    if pe >= 1 - 1e-12:
+        return None
+    return (po - pe) / (1 - pe)
+
+
 def percent_agreement(matrix):
     total = sum(sum(row) for row in matrix)
     return None if total <= 0 else sum(matrix[i][i] for i in range(len(matrix))) / total

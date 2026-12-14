@@ -61,8 +61,15 @@ def build_matrix(pairs, labels, weights=None):
 def summarise(matrix, labels):
     """n, % agreement, kappa and the matrix (rows = first coder, columns = second)."""
     n = sum(sum(row) for row in matrix)
+    # AC1 / PABAK depend on the number of categories k: use the categories either
+    # rater actually used (an unused "(blank)" column is not a category).
+    used = [i for i in range(len(labels))
+            if sum(matrix[i]) > 0 or sum(row[i] for row in matrix) > 0]
+    reduced = [[matrix[i][j] for j in used] for i in used]
     return {"n": round(n, 6), "agreement": L.percent_agreement(matrix),
-            "kappa": L.cohen_kappa(matrix), "labels": list(labels),
+            "kappa": L.cohen_kappa(matrix), "ac1": L.gwet_ac1(reduced),
+            "pabak": L.pabak(reduced), "categories_used": len(used),
+            "labels": list(labels),
             "matrix": [[round(v, 6) for v in row] for row in matrix]}
 
 
@@ -243,6 +250,65 @@ def write_missed_csv(path, rows):
         writer.writerows(rows)
 
 
+# ---------------------------------------------------- one criterion's pattern
+def criterion_pattern(og, sn, criterion, titles=None, top=4, per=3, seed=1):
+    """OG x SN crosstab of one criterion and examples for its main disagreements.
+
+    The ``top`` largest off-diagonal cells each carry ``per`` examples (title, both
+    coders' rationales), drawn with a seeded random sample so they are representative,
+    not the first rows.  Only records both coders gave a verdict for are counted.
+    """
+    import random
+    cells = {}
+    for uid in sorted(set(og) & set(sn)):
+        a = L.entry_verdicts(og[uid])[criterion] or "(blank)"
+        b = L.entry_verdicts(sn[uid])[criterion] or "(blank)"
+        cells.setdefault((a, b), []).append(uid)
+    matrix = build_matrix([(a, b) for (a, b), uids in cells.items() for _ in uids],
+                          VERDICT_LABELS)
+    off = sorted(((k, v) for k, v in cells.items() if k[0] != k[1]),
+                 key=lambda kv: (-len(kv[1]), kv[0]))
+    rng = random.Random(seed)
+    main = []
+    for (a, b), uids in off[:top]:
+        picks = rng.sample(uids, min(per, len(uids)))
+        examples = []
+        for uid in picks:
+            def rationale(entry):
+                item = (entry.get("criteria") or {}).get(criterion) or {}
+                return str(item.get("rationale") or "").strip()
+            examples.append({"an": uid, "title": (titles or {}).get(uid, ""),
+                             "og_rationale": rationale(og[uid]),
+                             "sn_rationale": rationale(sn[uid])})
+        main.append({"og": a, "sn": b, "n": len(uids), "examples": examples})
+    summary = summarise(matrix, VERDICT_LABELS)
+    return {"criterion": criterion, "summary": summary, "main_disagreements": main,
+            "off_diagonal_total": sum(len(v) for _, v in off)}
+
+
+def _cell(text, limit=170):
+    text = " ".join(str(text or "").split()).replace("|", "/")
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def c4_pattern_md(pattern):
+    crit = pattern["criterion"]
+    s = pattern["summary"]
+    out = [f"## {crit} disagreement pattern (OG x SN)", "",
+           f"Agreement {pct(s['agreement'])}, kappa {num(s['kappa'])}, "
+           f"AC1 {num(s['ac1'])}, PABAK {num(s['pabak'])}; "
+           f"{pattern['off_diagonal_total']} of {s['n']:g} records disagree.", ""]
+    out += matrix_md(s, "OG", "SN") + [""]
+    for cell in pattern["main_disagreements"]:
+        out += [f"### OG {cell['og']} / SN {cell['sn']}: {cell['n']} records", ""]
+        for ex in cell["examples"]:
+            out += [f"* **{_cell(ex['title'], 110) or ex['an']}** ({ex['an']})",
+                    f"  * OG: {_cell(ex['og_rationale'])}",
+                    f"  * SN: {_cell(ex['sn_rationale'])}"]
+        out.append("")
+    return out
+
+
 # ------------------------------------------------------------------ report
 def pct(x):
     return "n/a" if x is None else f"{100 * x:.1f}%"
@@ -261,16 +327,29 @@ def matrix_md(item, row_name, col_name):
     return lines
 
 
+def stat_row(label, c, with_n=True):
+    """One table row: agreement, kappa and the prevalence-robust AC1 / PABAK."""
+    n = f" {c['n']:g} |" if with_n else ""
+    return (f"| {label} |{n} {pct(c['agreement'])} | {num(c['kappa'])} | "
+            f"{num(c.get('ac1'))} | {num(c.get('pabak'))} |")
+
+
+STAT_NOTE = ("AC1 = Gwet's AC1, PABAK = prevalence- and bias-adjusted kappa (both over the "
+             "categories either coder used). Kappa falls when one category dominates "
+             "(the prevalence paradox); AC1 and PABAK do not, so a large gap between kappa "
+             "and AC1/PABAK means the kappa is low mainly because of skewed prevalence, "
+             "not because the coders disagree more.")
+
+
 def compare_md(title, result, first, second):
     lines = [f"### {title}", "", f"Records coded by both: **{result['n']}**", "",
-             "| | n | agreement | kappa |", "|---|---:|---:|---:|"]
+             "| | n | agreement | kappa | AC1 | PABAK |", "|---|---:|---:|---:|---:|---:|"]
     for key in L.CRITERIA:
-        c = result["criteria"][key]
-        lines.append(f"| {key} | {c['n']:g} | {pct(c['agreement'])} | {num(c['kappa'])} |")
+        lines.append(stat_row(key, result["criteria"][key]))
     for label, key in (("decision (4-valued)", "decision"),
                        ("advance vs exclude", "advance_vs_exclude")):
-        c = result[key]
-        lines.append(f"| {label} | {c['n']:g} | {pct(c['agreement'])} | {num(c['kappa'])} |")
+        lines.append(stat_row(label, result[key]))
+    lines += ["", STAT_NOTE]
     lines += ["", f"Decision confusion matrix ({first} rows x {second} columns):", ""]
     lines += matrix_md(result["decision"], first, second)
     return lines + [""]
@@ -301,14 +380,12 @@ def render_md(report):
             if og["strata"]["covered_fraction"] < 0.999:
                 out += ["> Partial coverage: this is an estimate for the covered strata only, "
                         "not for the whole corpus.", ""]
-            out += ["| | agreement | kappa |", "|---|---:|---:|"]
+            out += ["| | agreement | kappa | AC1 | PABAK |", "|---|---:|---:|---:|---:|"]
             for key in L.CRITERIA:
-                c = w["criteria"][key]
-                out.append(f"| {key} | {pct(c['agreement'])} | {num(c['kappa'])} |")
+                out.append(stat_row(key, w["criteria"][key], with_n=False))
             for label, key in (("decision (4-valued)", "decision"),
                                ("advance vs exclude", "advance_vs_exclude")):
-                c = w[key]
-                out.append(f"| {label} | {pct(c['agreement'])} | {num(c['kappa'])} |")
+                out.append(stat_row(label, w[key], with_n=False))
             boot = og.get("bootstrap")
             if boot:
                 def band(ci, fmt):
@@ -334,6 +411,9 @@ def render_md(report):
                            f"(Wilson 95% CI {ci}); projected over all OG Excludes: {proj}")
             out += ["", "The coded Excludes are a random sample only while the Exclude batches are "
                     "worked in the planned order; a small n gives a wide interval.", ""]
+    pattern = report.get("c4_pattern")
+    if pattern:
+        out += c4_pattern_md(pattern)
     for name in ("MF", "EM"):
         other = report.get(f"vs_{name}")
         if other and other["n"]:
@@ -343,7 +423,7 @@ def render_md(report):
     return "\n".join(out) + "\n"
 
 
-def build_report(sn, others, og_all, criteria=None, boot=1000):
+def build_report(sn, others, og_all, criteria=None, boot=1000, titles=None):
     """Everything as one dict; *others* is ``{"OG": entries, "MF": ..., "EM": ...}``."""
     report = {"sn_records": len(sn), "corpus_records": len(og_all),
               "others_present": sorted(k for k in others if k != "OG")}
@@ -361,6 +441,7 @@ def build_report(sn, others, og_all, criteria=None, boot=1000):
                 entry["bootstrap"] = bootstrap_weighted_kappa(strat, boot)
         entry["erroneous_exclusions"] = erroneous_exclusions(pairs, og_all, criteria)
         report["vs_OG"] = entry
+        report["c4_pattern"] = criterion_pattern(entries, sn, "C4", titles)
     return report
 
 
@@ -384,8 +465,9 @@ def main(argv=None):
             others[name] = L.read_json(path)
     if "OG" not in others:
         raise SystemExit("Screening/OG.json not found in the project")
-    report = build_report(sn, others, others["OG"], criteria, args.boot)
     records = {r["uid"]: r for r in L.read_records(project)}
+    report = build_report(sn, others, others["OG"], criteria, args.boot,
+                          {u: r["title"] for u, r in records.items()})
     rows = possible_missed(sn, others["OG"], records, criteria)
     write_missed_csv(os.path.join(data, "sn_possible_missed_includes.csv"), rows)
     report["possible_missed_rows"] = len(rows)
