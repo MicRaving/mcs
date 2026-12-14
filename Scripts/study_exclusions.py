@@ -332,6 +332,20 @@ NONINDEPENDENT_EXCLUSIONS = {
         kept="Pennycook et al. (2024) Exp1..Exp7",
     ),
     # --- thesis -> article partial overlaps -----------------------------------
+    ("Geers (2025)", "Geers2025_Exp1"): dict(
+        reason=("Non-independent duplicate of Lorenz-Spreen et al. (2021) Experiment 1: the "
+                "dissertation chapter reports the same trial and data (identical cell n and means, "
+                "N=284; inbox-lane harmonize review, owner decision 2026-12-14). The dissertation's "
+                "Exp3 is retained."),
+        duplicate_of="Lorenz-Spreen et al. (2021) Exp1",
+        kept="Lorenz-Spreen et al. (2021) Exp1",
+    ),
+    ("Geers (2025)", "Geers2025_Exp2"): dict(
+        reason=("Non-independent duplicate of Lorenz-Spreen et al. (2021) Experiment 2 (same trial "
+                "and data, N=544; owner decision 2026-12-14)."),
+        duplicate_of="Lorenz-Spreen et al. (2021) Exp2",
+        kept="Lorenz-Spreen et al. (2021) Exp2",
+    ),
     ("Basol (2022)", "Basol2022_Exp3"): dict(
         reason=("Non-independent duplicate of Basol et al. (2021) Experiment 1: dissertation "
                 "Experiment 3 is the same voluntary within-subject pre-post in-game Go Viral! "
