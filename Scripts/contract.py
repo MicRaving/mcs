@@ -66,7 +66,11 @@ def is_fully_within(record):
     Primary marker: the explicit boolean field ``Fully_Within`` is ``True``.  A
     documented fallback applies ONLY when that field is absent: the record has a
     single arm (``n_arms == 1``) and EVERY eligible primary DV is a within-person
-    pre->post contrast (``contrast_type == 4``).  ``Title`` is never consulted.
+    pre->post contrast (``contrast_type == 4`` AND a measurement before the
+    intervention on one side, :func:`is_pre_post_contrast`).  A single group that sees
+    every condition (a within-subject design: fact-checked vs control trials) has a
+    within-subject CONTROL cell; it is not a no-control study and is never caught
+    here, whatever its ``contrast_type``.  ``Title`` is never consulted.
     """
     if not isinstance(record, dict):
         return False
@@ -81,7 +85,7 @@ def is_fully_within(record):
                 if isinstance(dv, dict) and dv.get("eligible_primary") == 1]
     if not eligible:
         return False
-    return all(str(dv.get("contrast_type")).strip() == "4" for dv in eligible)
+    return all(str(dv.get("contrast_type")).strip() == "4" and is_pre_post_contrast(dv) for dv in eligible)
 
 
 # a contrast side that is the same people before the intervention ("Pre fact-check",
@@ -90,6 +94,21 @@ def is_fully_within(record):
 _PRE_SIDE = re.compile(
     r"(?<![a-z])(?:pre(?![a-z-])|pre[\s_-]?(?:intervention|test|correction|fact|treatment|exposure))"
     r"|^\s*before(?![a-z])", re.I)
+
+
+def is_pre_post_contrast(dv):
+    """True when a row compares the same people before and after the intervention.
+
+    The coded timepoints say so (one of them is ``pre`` or a ``change``), or one side of the
+    contrast is named as the measurement before the intervention (:data:`_PRE_SIDE`).
+    A comparison of conditions measured at ONE time (``timepoint_1`` post, no
+    ``timepoint_2``) is not a pre->post contrast, even when the same people are in every
+    condition.
+    """
+    for k in ("timepoint_1", "timepoint_2"):
+        if classify_timepoint(dv.get(k), dv=dv) in ("pre", "change"):
+            return True
+    return any(_PRE_SIDE.search(str(dv.get(k) or "")) for k in ("group1_label", "group2_label"))
 
 
 def is_uncontrolled_within(dv):

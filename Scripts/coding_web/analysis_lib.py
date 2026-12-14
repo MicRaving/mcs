@@ -809,7 +809,10 @@ def _invalidate_analysis_caches():
 
 # Bump when the derived moderators (Gender_Ratio, Publication, ...) change, so
 # a disk cache written by an older derivation is not reused.
-_MOD_DERIVATION_VERSION = "2026-09-26-union-multilabel"
+_MOD_DERIVATION_VERSION = "2026-12-15-data-available-derived"
+#: Fields that are derived, never taken from a coding: a coder's stored value (the inbox lane's agents
+#: write one at intake, before the dataset exists) must not override the derivation.
+_DERIVED_MODERATORS = frozenset({"data_available"})
 
 # object/list containers and the computed gender field are not stored raw
 _MOD_OBJECT_SKIP = {"Covariates", "factor_levels", "cell_descriptives",
@@ -920,6 +923,8 @@ def _raw_moderator_fields(recs):
             continue
         for name, val in r.items():
             if name in ("DV_Metrics", "Interventions") or name.startswith("_"):
+                continue
+            if name in _DERIVED_MODERATORS:
                 continue
             # Gender_Ratio is a container: keep the raw object for the
             # computed male ratio, but never store it as a moderator.
