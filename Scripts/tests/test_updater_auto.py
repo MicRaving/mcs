@@ -27,12 +27,21 @@ ZIP_NAME = "CodingStudioUni-windows-x64.zip"
 
 
 class FakeResponse:
-    def __init__(self, body: bytes, headers=None):
+    def __init__(self, body: bytes, headers=None, status=200, cut_after=None):
         self._io = io.BytesIO(body)
+        self.status = status
         self.headers = {"Content-Length": str(len(body)), **(headers or {})}
+        self._cut = cut_after            # the connection dies after this many bytes
+        self._pos = 0
 
     def read(self, n=-1):
-        return self._io.read(n)
+        if self._cut is not None:
+            if self._pos >= self._cut:
+                raise ConnectionResetError("the connection was reset")
+            n = self._cut - self._pos if n < 0 else min(n, self._cut - self._pos)
+        data = self._io.read(n)
+        self._pos += len(data)
+        return data
 
     def __enter__(self):
         return self
@@ -58,6 +67,9 @@ class FakeGitHub:
         self.etag = 'W/"abc"'
         self.requests = []           # (url, If-None-Match)
         self.size_lie = 0
+        self.range_mode = "yes"      # yes | ignore (always 200) | 416
+        self.ranges = []             # the Range header of every asset request
+        self.cuts = []               # per asset request: cut the stream after N bytes (None = whole)
 
     # ----- bodies
     def asset_bytes(self):
@@ -108,7 +120,17 @@ class FakeGitHub:
         if url.endswith("SHA256SUMS") or url.endswith("/sums/1"):
             return FakeResponse(self.sums_text().encode())
         if url in ("https://github.test/dl/asset", "https://api.github.test/asset/1"):
-            return FakeResponse(self.asset_bytes())
+            body, rng = self.asset_bytes(), req.get_header("Range")
+            self.ranges.append(rng)
+            cut = self.cuts.pop(0) if self.cuts else None
+            if rng and self.range_mode == "416":
+                raise urllib.error.HTTPError(url, 416, "range not satisfiable", {}, None)
+            if rng and self.range_mode == "yes":
+                start = int(rng.split("=")[1].rstrip("-"))
+                return FakeResponse(body[start:], {
+                    "Content-Range": f"bytes {start}-{len(body) - 1}/{len(body)}"},
+                    status=206, cut_after=cut)
+            return FakeResponse(body, cut_after=cut)
         raise urllib.error.HTTPError(url, 404, "not found", {}, None)
 
 
@@ -139,6 +161,7 @@ def gh(tmp_path, monkeypatch):
     # nothing is started, nothing is registered for the interpreter's exit
     monkeypatch.setattr(updater, "_start_detached", lambda script: started.append(script) or True)
     monkeypatch.setattr(updater.atexit, "register", lambda *a, **k: None)
+    monkeypatch.setattr(updater, "RETRY_DELAY", 0)
     monkeypatch.delenv("CODINGSTUDIO_NO_UPDATE_CHECK", raising=False)
     monkeypatch.delenv("FLATPAK_ID", raising=False)
     updater.reset_for_tests()
@@ -355,6 +378,14 @@ def _ready(gh):
     assert wait_download()["status"] == "ready"
 
 
+def _age_attempt(gh, seconds=600):
+    """Make the last hand-off look ``seconds`` old (a restart long after the close)."""
+    path = gh.cache / "install_attempt.json"
+    data = json.load(open(path))
+    data["at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - seconds))
+    json.dump(data, open(path, "w"))
+
+
 def test_on_close_hands_the_installer_to_a_detached_script(gh):
     _ready(gh)
     assert updater.install_on_exit() is True
@@ -432,8 +463,9 @@ def test_a_failed_hand_off_keeps_the_old_version_and_is_reported(gh, monkeypatch
 def test_an_installer_that_did_not_run_is_shown_at_the_next_start(gh):
     _ready(gh)
     assert updater.install_on_exit() is True
-    # next start: still the old version -> the install failed
+    # next start (well after the hand-off): still the old version -> the install failed
     updater.reset_for_tests()
+    _age_attempt(gh)
     updater.reconcile()
     failure = updater.auto_state()["failure"]
     assert failure and failure["version"] == "v0.6.0" and CURRENT in failure["message"]
@@ -552,3 +584,421 @@ def test_the_release_workflow_publishes_checksums():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     text = open(os.path.join(root, ".github", "workflows", "build.yml"), encoding="utf-8").read()
     assert "SHA256SUMS" in text and "sha256sum" in text
+
+
+# ================================================================ automatic updates, round 2
+# the periodic check, the resumed download, the install at the next start
+
+PART = SETUP_NAME + ".part"
+
+
+def _write_part(gh, upto, *, name=SETUP_NAME, size=None, sha=None, version="v0.6.0", data=None):
+    """A partial download left by an interrupted earlier run."""
+    body = gh.setup_bytes if data is None else data
+    (gh.cache / (name + ".part")).write_bytes(body[:upto])
+    json.dump({"name": name,
+               "size": len(gh.setup_bytes) if size is None else size,
+               "sha256": hashlib.sha256(gh.setup_bytes).hexdigest() if sha is None else sha,
+               "version": version},
+              open(gh.cache / (name + ".part.json"), "w"))
+
+
+def _asset_requests(gh):
+    return [u for u, _ in gh.requests if u.endswith("/dl/asset") or u.endswith("/asset/1")]
+
+
+# ---------------------------------------------------------------- 1. the periodic check
+
+def test_the_check_repeats_every_six_hours_while_the_app_is_open(gh):
+    t0 = 1_000_000.0
+    assert updater.loop_round(now=t0)["latest"] == "v0.6.0"       # the start-up round
+    assert wait_download()["status"] == "ready"
+    api = lambda: [1 for u, _ in gh.requests if u == updater.LATEST_URL]
+    assert len(api()) == 1
+    for dt in (60, 3600, 5 * 3600 + 59 * 60):                     # not yet due
+        assert updater.loop_round(now=t0 + dt) is None
+    assert len(api()) == 1
+    assert updater.loop_round(now=t0 + 6 * 3600 + 1) is not None  # due: one cheap request
+    sent = [inm for u, inm in gh.requests if u == updater.LATEST_URL]
+    assert sent == [None, gh.etag]                                # the second one is a 304
+    assert updater.state()["download"]["status"] == "ready"       # nothing downloaded twice
+
+
+def test_a_release_published_while_the_app_is_open_is_downloaded(gh):
+    t0 = 2_000_000.0
+    updater.loop_round(now=t0)
+    wait_download()
+    gh.tag, gh.etag = "v0.7.0", 'W/"new"'
+    gh.setup_bytes = b"MZ" + os.urandom(3000)
+    assert updater.loop_round(now=t0 + 6 * 3600 + 1)["latest"] == "v0.7.0"
+    assert wait_download()["status"] == "ready"
+    pending = json.load(open(gh.cache / "pending.json"))
+    assert pending["version"] == "v0.7.0"
+    assert hashlib.sha256(open(pending["path"], "rb").read()).hexdigest() == pending["sha256"]
+
+
+def test_the_periodic_check_respects_the_switch_and_a_rate_limit(gh):
+    t0 = 3_000_000.0
+    updater.set_auto(False)
+    assert updater.loop_round(now=t0) is None and gh.requests == []        # auto off: nothing
+    updater.set_auto(True)
+    gh.mode = "limited"
+    updater.loop_round(now=t0)                                             # learns the limit
+    n = len(gh.requests)
+    assert updater.loop_round(now=t0 + 7 * 3600 + 1) is None               # still blocked (30 min)
+    assert len(gh.requests) == n
+    assert updater.auto_state()["rate_limited_until"] > 0
+
+
+def test_a_failed_check_is_tried_again_sooner_than_six_hours(gh):
+    t0 = 4_000_000.0
+    gh.mode = "offline"
+    updater.loop_round(now=t0)
+    n = len(gh.requests)
+    assert updater.loop_round(now=t0 + 600) is None                        # too soon
+    gh.mode = "ok"
+    assert updater.loop_round(now=t0 + updater.RETRY_AFTER_ERROR + 1) is not None
+    assert len(gh.requests) > n
+    assert updater.state()["available"]
+    wait_download()                                                        # no thread outlives the test
+
+
+def test_the_loop_thread_waits_ticks_and_stops_with_the_exit(gh, monkeypatch):
+    naps = []
+    updater._startup_worker(delay=0, sleep=naps.append, rounds=3)
+    assert naps == [0, updater.LOOP_TICK, updater.LOOP_TICK, updater.LOOP_TICK]
+    assert [u for u, _ in gh.requests].count(updater.LATEST_URL) == 1      # 3 looks, one check
+    wait_download()
+
+
+def test_switching_auto_on_later_starts_the_loop(gh, monkeypatch):
+    monkeypatch.setattr(updater.threading, "Thread", _Thread)
+    _Thread.started.clear()
+    updater.set_auto(False)
+    assert updater.start_background("native") is False and _Thread.started == []
+    updater.set_auto(True)
+    assert _Thread.started == [updater._startup_worker]
+    updater.set_auto(True)                                                 # not started twice
+    assert len(_Thread.started) == 1
+
+
+def test_a_flatpak_loop_only_checks(gh, monkeypatch):
+    monkeypatch.setattr(updater, "in_flatpak", lambda: True)
+    monkeypatch.setattr(updater, "can_self_update", lambda: False)
+    assert updater.loop_round(now=5_000_000.0)["available"]
+    assert _asset_requests(gh) == [] and updater.state()["download"]["status"] == "idle"
+
+
+# ---------------------------------------------------------------- 2. resumed downloads
+
+def test_an_interrupted_download_resumes_with_a_range_request(gh):
+    gh.cuts = [1000]                                  # the first connection dies after 1000 bytes
+    updater.auto_cycle()
+    dl = wait_download()
+    assert dl["status"] == "ready" and dl["resumed"] is True
+    assert gh.ranges == [None, "bytes=1000-"]
+    pending = json.load(open(gh.cache / "pending.json"))
+    assert open(pending["path"], "rb").read() == gh.setup_bytes
+    assert pending["verified"] is True
+    assert not (gh.cache / PART).exists() and not (gh.cache / (PART + ".json")).exists()
+
+
+def test_a_partial_from_an_earlier_run_is_continued(gh):
+    _write_part(gh, 1500)
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert gh.ranges == ["bytes=1500-"]
+    assert open(json.load(open(gh.cache / "pending.json"))["path"], "rb").read() == gh.setup_bytes
+
+
+def test_a_server_without_range_support_restarts_from_zero(gh):
+    gh.range_mode = "ignore"
+    _write_part(gh, 1500)
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert open(json.load(open(gh.cache / "pending.json"))["path"], "rb").read() == gh.setup_bytes
+
+
+def test_a_range_refusal_restarts_from_zero(gh):
+    gh.range_mode = "416"
+    _write_part(gh, 1500)
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert gh.ranges[0] == "bytes=1500-" and gh.ranges[-1] is None
+
+
+def test_a_partial_of_another_asset_is_not_continued(gh):
+    _write_part(gh, 1500, size=len(gh.setup_bytes) + 1)          # described for another size
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert gh.ranges == [None]                                   # started over, no Range
+
+
+def test_a_damaged_partial_never_passes_the_checksum(gh):
+    _write_part(gh, 1500, data=b"X" * 1500)                      # the right description, wrong bytes
+    updater.auto_cycle()
+    dl = wait_download()
+    assert dl["status"] == "error" and "checksum" in dl["error"]
+    assert not (gh.cache / "pending.json").exists()
+    assert not (gh.cache / PART).exists()                        # wrong data does not stay
+    assert not (gh.cache / SETUP_NAME).exists()
+    assert updater.install_on_exit() is False and gh.started == []
+    # ... and the same release is not downloaded again by itself
+    n = len(_asset_requests(gh))
+    assert updater.download_async(auto=True)["ok"] is False
+    assert len(_asset_requests(gh)) == n
+
+
+def test_a_partial_is_never_installed(gh, monkeypatch):
+    gh.cuts = [300, 300, 300]                                    # every attempt is cut short
+    updater.auto_cycle()
+    dl = wait_download()
+    assert dl["status"] == "error" and dl["attempt"] == updater.DOWNLOAD_ATTEMPTS
+    assert (gh.cache / PART).exists() and not (gh.cache / "pending.json").exists()
+    assert not (gh.cache / SETUP_NAME).exists()
+    updater.reset_for_tests()
+    assert updater.startup_install("native") is False
+    assert updater.install_on_exit() is False
+    assert updater.apply()["ok"] is False
+    assert gh.started == []
+    # the next check continues where it stopped
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert gh.ranges[-1] == "bytes=900-"
+
+
+def test_a_complete_partial_is_verified_without_a_request(gh):
+    _write_part(gh, len(gh.setup_bytes))                         # killed right before the rename
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert _asset_requests(gh) == []
+
+
+def test_stale_partials_and_orphans_are_cleaned_up(gh, monkeypatch):
+    old = time.time() - updater.STALE_PART_SECS - 10
+    _write_part(gh, 100)                                          # fresh, for v0.6.0: kept
+    _write_part(gh, 100, name="CodingStudioUni-0.5.0-windows-x64-setup.exe", version="v0.5.0")
+    _write_part(gh, 100, name="CodingStudioUni-0.9.0-windows-x64-setup.exe", version="v0.9.0")
+    os.utime(gh.cache / "CodingStudioUni-0.9.0-windows-x64-setup.exe.part", (old, old))
+    (gh.cache / "nometa.exe.part").write_bytes(b"x")
+    (gh.cache / "orphan.part.json").write_text("{}")
+    (gh.cache / "CodingStudioUni-0.1.0-windows-x64-setup.exe").write_bytes(b"x")
+    os.utime(gh.cache / "CodingStudioUni-0.1.0-windows-x64-setup.exe", (old, old))
+    updater.clean_stale()
+    left = sorted(os.listdir(gh.cache))
+    assert PART in left and PART + ".json" in left
+    for gone in ("CodingStudioUni-0.5.0-windows-x64-setup.exe.part", "CodingStudioUni-0.9.0-windows-x64-setup.exe.part",
+                 "nometa.exe.part", "orphan.part.json", "CodingStudioUni-0.1.0-windows-x64-setup.exe"):
+        assert gone not in left, gone
+
+
+def test_a_new_download_drops_the_partial_of_another_release(gh):
+    _write_part(gh, 100, name="CodingStudioUni-0.5.5-windows-x64-setup.exe", version="v0.5.5")
+    updater.auto_cycle()
+    assert wait_download()["status"] == "ready"
+    assert "CodingStudioUni-0.5.5-windows-x64-setup.exe.part" not in os.listdir(gh.cache)
+
+
+# ---------------------------------------------------------------- 3. install at the next start
+
+def _new_process(gh):
+    """The app was closed (or killed) and is started again: memory gone, files stay."""
+    updater.reset_for_tests()
+
+
+def test_a_parked_update_is_installed_at_the_next_start(gh):
+    _ready(gh)                                       # downloaded; the app is then killed
+    _new_process(gh)
+    assert updater.startup_install("native") is True
+    assert len(gh.started) == 1
+    body = open(gh.started[0], encoding="utf-8").read()
+    assert "/SILENT" in body and "/VERYSILENT" not in body       # a progress bar, someone is waiting
+    assert 'start "" "%EXE%"' in body                            # and the new version is started
+    assert f"PID eq {os.getpid()}" in body
+    attempt = json.load(open(gh.cache / "install_attempt.json"))
+    assert attempt["to"] == "v0.6.0" and attempt["via"] == "start"
+    assert json.load(open(gh.cache / "check_cache.json"))["start_attempts"] == {"version": "v0.6.0", "n": 1}
+
+
+def test_a_portable_copy_is_swapped_at_the_next_start_and_relaunched(gh, monkeypatch):
+    monkeypatch.setattr(updater, "installed_with_setup", lambda: False)
+    _zip_release(gh)
+    _ready(gh)
+    _new_process(gh)
+    assert updater.startup_install("native") is True
+    body = open(gh.started[0], encoding="utf-8").read()
+    if sys.platform == "win32":
+        assert 'start "" "%APP%' in body
+    else:
+        assert 'open "$APP"' in body
+
+
+def test_the_start_install_stops_after_two_failures_and_falls_back_to_on_close(gh):
+    _ready(gh)
+    _new_process(gh)
+    assert updater.startup_install("native") is True             # 1: the installer never ran
+    _new_process(gh)
+    _age_attempt(gh)
+    assert updater.startup_install("native") is True             # 2: the old version again
+    _new_process(gh)
+    _age_attempt(gh)
+    assert updater.startup_install("native") is False            # 3: the guard stops it
+    assert len(gh.started) == 2
+    auto = updater.auto_state()
+    assert auto["ready"] and auto["on_close"]                    # still "installs on close"
+    assert auto["start_install"]["gave_up"] is True and auto["start_install"]["reason"] == "gave_up"
+    assert auto["failure"]["version"] == "v0.6.0" and "2 times" in auto["failure"]["message"]
+    assert auto["phase"] == "ready_on_close"
+    assert updater.install_on_exit() is True                     # the close still tries once more
+    assert len(gh.started) == 3
+
+
+def test_a_successful_start_install_leaves_nothing_behind(gh, monkeypatch):
+    _ready(gh)
+    pending = json.load(open(gh.cache / "pending.json"))
+    _new_process(gh)
+    assert updater.startup_install("native") is True
+    monkeypatch.setattr(updater, "APP_VERSION", "0.6.0")         # the new build's first start
+    _new_process(gh)
+    assert updater.startup_install("native") is False
+    auto = updater.auto_state()
+    assert auto["installed"] == "v0.6.0" and not auto["ready"] and auto["failure"] is None
+    assert not os.path.exists(pending["path"]) and not (gh.cache / "pending.json").exists()
+    assert "start_attempts" not in json.load(open(gh.cache / "check_cache.json"))
+
+
+def test_a_pending_update_the_app_already_has_is_cleaned_up_not_installed(gh, monkeypatch):
+    _ready(gh)
+    monkeypatch.setattr(updater, "APP_VERSION", "0.6.1")         # newer than the parked file
+    _new_process(gh)
+    assert updater.startup_install("native") is False
+    assert not (gh.cache / "pending.json").exists() and gh.started == []
+
+
+@pytest.mark.parametrize("why", ["auto_off", "other_instance", "admin", "unverified", "flatpak",
+                                 "source_run", "env", "in_flight", "damaged", "no_pending"])
+def test_the_start_install_does_not_run_when_it_must_not(gh, monkeypatch, why):
+    _ready(gh)
+    if why == "no_pending":
+        os.remove(gh.cache / "pending.json")
+    _new_process(gh)
+    if why == "auto_off":
+        updater.set_auto(False)
+    elif why == "other_instance":
+        monkeypatch.setattr(updater, "other_instances", lambda: [4242])
+    elif why == "admin":
+        monkeypatch.setattr(updater, "needs_admin", lambda: True)
+    elif why == "unverified":
+        p = json.load(open(gh.cache / "pending.json"))
+        p["verified"] = False
+        json.dump(p, open(gh.cache / "pending.json", "w"))
+    elif why == "flatpak":
+        monkeypatch.setattr(updater, "in_flatpak", lambda: True)
+        monkeypatch.setattr(updater, "can_self_update", lambda: False)
+    elif why == "source_run":
+        monkeypatch.setattr(updater, "can_self_update", lambda: False)
+    elif why == "env":
+        monkeypatch.setenv("CODINGSTUDIO_NO_UPDATE_CHECK", "1")
+    elif why == "in_flight":
+        json.dump({"to": "v0.6.0", "from": CURRENT, "via": "close",
+                   "at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                  open(gh.cache / "install_attempt.json", "w"))
+    elif why == "damaged":
+        path = json.load(open(gh.cache / "pending.json"))["path"]
+        raw = bytearray(open(path, "rb").read())
+        raw[10] ^= 0xFF                                          # same size, different bytes
+        open(path, "wb").write(bytes(raw))
+    assert updater.startup_install("native") is False
+    assert gh.started == []
+    if why == "admin":
+        assert updater.auto_state()["start_install"]["reason"] == "admin"
+        assert updater.auto_state()["ready"] and not updater.auto_state()["on_close"]
+    if why == "other_instance":
+        assert updater.auto_state()["start_install"]["reason"] == "other_instance"
+    if why == "damaged":
+        assert not (gh.cache / "pending.json").exists()          # a file that no longer matches is dropped
+    if why == "in_flight":
+        assert (gh.cache / "install_attempt.json").exists()      # judged at the next start
+        assert updater.auto_state()["failure"] is None
+
+
+@pytest.mark.parametrize("mode", ["browser", "none", "server"])
+def test_a_browser_or_server_start_never_installs(gh, mode):
+    _ready(gh)
+    _new_process(gh)
+    assert updater.startup_install(mode) is False
+    assert gh.started == [] and (gh.cache / "pending.json").exists()
+
+
+def test_a_failed_hand_off_at_start_is_reported_and_counted(gh, monkeypatch):
+    _ready(gh)
+    _new_process(gh)
+    monkeypatch.setattr(updater, "_start_detached", lambda script: False)
+    assert updater.startup_install("native") is False            # the app starts normally
+    auto = updater.auto_state()
+    assert auto["failure"]["version"] == "v0.6.0" and auto["failure"]["via"] == "start"
+    assert auto["start_install"]["attempts"] == 1
+
+
+def test_a_hand_off_still_running_is_not_judged_or_repeated(gh):
+    _ready(gh)
+    assert updater.install_on_exit() is True                      # the close-install, a moment ago
+    _new_process(gh)
+    updater.reconcile()
+    assert updater.auto_state()["in_flight"] is True and updater.auto_state()["failure"] is None
+    assert updater.startup_install("native") is False and len(gh.started) == 1
+    # the installer finished and wrote its result: now the old version means "failed"
+    (gh.cache / "apply-update.result").write_text("exit=1")
+    time.sleep(0.05)
+    path = gh.cache / "install_attempt.json"
+    data = json.load(open(path))
+    data["at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 5))
+    json.dump(data, open(path, "w"))
+    os.utime(gh.cache / "apply-update.result", None)
+    _new_process(gh)
+    updater.reconcile()
+    assert updater.auto_state()["failure"]["version"] == "v0.6.0"
+
+
+def test_the_app_entry_installs_before_the_server_binds():
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    text = open(os.path.join(here, "coding_web", "app.py"), encoding="utf-8").read()
+    main = text[text.index("def main()"):]
+    assert main.index("startup_install") < main.index("free_port(args.port)") < main.index("run_app(")
+    assert main.index("startup_install") < main.index("_start_reopen()")
+
+
+# ---------------------------------------------------------------- 4. what Settings shows
+
+def test_the_state_carries_what_the_settings_view_draws(gh):
+    assert updater.state()["auto"]["phase"] == "idle"
+    updater.set_auto(False)
+    assert updater.state()["auto"]["phase"] == "off"
+    updater.set_auto(True)
+    updater.loop_round(now=time.time())
+    snap = wait_download() and updater.state()
+    auto = snap["auto"]
+    assert snap["last_ok_at"] > 0 and snap["checked_at"] > 0      # "last check"
+    assert auto["phase"] == "ready_on_close" and auto["periodic_hours"] == 6.0
+    assert auto["next_check_at"] > time.time()                    # "next automatic check"
+    assert auto["start_install"] == {"attempts": 0, "max": 2, "reason": "", "gave_up": False}
+    # after a restart the last check is still known
+    updater.reset_for_tests()
+    assert updater.state()["last_ok_at"] > 0 and updater.state()["checked_at"] > 0
+
+
+def test_the_phase_shows_an_interrupted_download(gh):
+    gh.cuts = [300, 300, 300]
+    updater.auto_cycle()
+    wait_download()
+    assert updater.auto_state()["phase"] == "download_error"
+    assert updater.state()["download"]["status"] == "error"
+
+
+def test_the_settings_page_has_the_update_widgets():
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "coding_web", "static")
+    html = open(os.path.join(here, "index.html"), encoding="utf-8").read()
+    js = open(os.path.join(here, "settings.js"), encoding="utf-8").read()
+    for ident in ("st-update-when", "st-auto", "st-check", "st-install", "st-update-status"):
+        assert f'id="{ident}"' in html
+    assert "renderWhen" in js and "start_install" in js and "next_check_at" in js
