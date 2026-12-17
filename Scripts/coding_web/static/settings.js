@@ -258,6 +258,39 @@
     return v + " B";
   }
 
+  /* "today 14:05" / "Wed 14:05" / "12 Dec 14:05" for an epoch-seconds value */
+  function fmtWhen(sec) {
+    const n = Number(sec) || 0;
+    if (!n) return "";
+    const d = new Date(n * 1000);
+    const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return "today " + time;
+    return d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
+  }
+
+  /* the line under the switch: last check, next automatic check, and why an
+     install at start did not run (administrator approval, another window, the
+     retry limit) */
+  function renderWhen(s) {
+    const el = $("#st-update-when");
+    if (!el) return;
+    const a = s.auto || {};
+    const parts = [];
+    const last = Number(s.last_ok_at) || Number(s.checked_at) || 0;
+    parts.push(last ? `Last check: ${fmtWhen(last)}` : "Not checked yet");
+    if (!a.enabled) parts.push("automatic updates are off");
+    else if (a.rate_limited_until) parts.push(`GitHub is limiting requests until about ${fmtWhen(a.rate_limited_until)}`);
+    else if (a.next_check_at) parts.push(`next automatic check about ${fmtWhen(a.next_check_at)}`);
+    const si = a.start_install || {};
+    if (a.ready && a.enabled) {
+      if (si.reason === "admin") parts.push("installing needs administrator approval, so it is not done silently at start - use Restart now");
+      else if (si.reason === "other_instance") parts.push("another Coding Studio window is open - the update is installed once it is the only one");
+      else if (si.gave_up) parts.push(`installing at start was tried ${si.attempts} times - it is tried again when you close the app`);
+    }
+    el.textContent = parts.join(" · ");
+  }
+
   function setUpdateStatus(text, kind = "") {
     const el = $("#st-update-status");
     if (!el) return;
@@ -336,14 +369,23 @@
       fill.style.width = pct + "%";
     }
 
+    renderWhen(s);
     if (dl.status === "downloading") {
-      setUpdateStatus(`${fmtBytes(dl.received)} of ${fmtBytes(dl.total)}`);
+      const total = Number(dl.total) || 0;
+      const pct = total > 0 ? Math.min(100, Math.round((Number(dl.received) || 0) / total * 100)) : 0;
+      setUpdateStatus(`Downloading ${pct}% (${fmtBytes(dl.received)} of ${fmtBytes(dl.total)})` +
+        (dl.resumed ? " - continued after an interruption" : "") +
+        (Number(dl.attempt) > 1 ? ` - attempt ${dl.attempt}` : ""));
     } else if (dl.status === "ready") {
       setUpdateStatus(auto.on_close
-        ? "Downloaded — installs when you close the app, or restart now"
+        ? "Downloaded — installs when you close the app (or at the next start), or restart now"
         : "Downloaded — install it to restart into the new version", "ok");
     } else if (dl.status === "error") {
-      setUpdateStatus("The download failed: " + (dl.error || ""), "err");
+      const again = auto.enabled && s.can_self_update && auto.next_check_at
+        ? ` It continues automatically at the next check (about ${fmtWhen(auto.next_check_at)}).` : "";
+      setUpdateStatus("The download did not finish: " + (dl.error || "") + again, "err");
+    } else if (auto.in_flight) {
+      setUpdateStatus("An update is being installed right now");
     } else if (s.checking) {
       setUpdateStatus("Checking…");
     } else if (s.available) {
@@ -367,7 +409,7 @@
   function schedulePoll() {
     if (state.poll) clearTimeout(state.poll);
     const dl = (state.update && state.update.download) || {};
-    if (dl.status !== "downloading") return;
+    if (dl.status !== "downloading" && !(state.update && state.update.checking)) return;
     state.poll = setTimeout(async () => {
       try {
         renderUpdate(await api("api/update/state"));

@@ -22,11 +22,27 @@ Automatic updates (default on, ``auto_update`` in the app config):
     download -> a newer *stable* release is downloaded in the background,
                 checked against its size and a SHA-256 (``SHA256SUMS`` asset, or
                 GitHub's own asset digest) and parked ("ready")
+    while open -> the check repeats every ``PERIODIC_EVERY`` (6 h) while the app
+                stays open (``If-None-Match``: an unchanged release is free; a
+                remembered rate limit is respected; the "auto" switch is read
+                on every round, so switching it on later starts it)
+    resume   -> an interrupted download keeps its ``.part`` file and continues
+                with an HTTP ``Range`` request when the server supports it
+                (else it starts over); a partial file is never installed - only
+                a complete file whose size and SHA-256 match is parked
     close    -> when the last app window is closed the installer / the folder
                 swap is handed to a detached script that waits for this process
                 to exit; "Restart now" does the same at once and starts the new
                 version.  The old version stays if anything fails, and the next
                 start says so.
+    next start -> if the close-install never ran (the app was killed, the
+                machine shut down, the hand-off failed) a verified parked
+                update is installed *at the start*, before the window and the
+                server come up, and the new version is started
+                (``startup_install``).  Guarded: at most ``MAX_START_ATTEMPTS``
+                tries per version, never with another copy running, never when
+                an installer would need administrator approval; after that the
+                update stays "ready, installs on close" and Settings shows why.
 
 Nothing here writes into a project: the download goes to the app's own temp
 folder, and the swap only ever touches the application folder it runs from.
@@ -34,6 +50,7 @@ folder, and the swap only ever touches the application folder it runs from.
 
 import atexit
 import hashlib
+import http.client
 import json
 import os
 import platform as _platform
@@ -68,6 +85,22 @@ AUTO_KEY = "auto_update"
 STARTUP_DELAY = 4.0
 #: The start-up check gives up after this long (it runs in a thread anyway).
 AUTO_TIMEOUT = 6
+#: While the app stays open the check repeats this often (cheap: ETag / 304).
+PERIODIC_EVERY = 6 * 60 * 60
+#: After a failed check or an interrupted download the next try is sooner.
+RETRY_AFTER_ERROR = 30 * 60
+#: How often the background loop looks at the clock and the switch.
+LOOP_TICK = 60.0
+#: Download attempts inside one background download (each resumes the partial).
+DOWNLOAD_ATTEMPTS = 3
+#: Pause between two attempts (times the attempt number); tests set it to 0.
+RETRY_DELAY = 4.0
+#: A leftover partial download older than this is deleted.
+STALE_PART_SECS = 7 * 24 * 60 * 60
+#: Install-at-start tries per version before it falls back to "on close".
+MAX_START_ATTEMPTS = 2
+#: A hand-off younger than this, with no result file yet, may still be running.
+INFLIGHT_SECS = 120
 #: GitHub allows 60 unauthenticated API calls an hour; the answer to a repeat
 #: request with ``If-None-Match`` does not count against that.
 RATE_FALLBACK = 3600
@@ -121,6 +154,9 @@ _DOWNLOAD = {
     "total": 0,
     "path": "",
     "error": "",
+    "resumed": False,        # this download continued a partial file
+    "attempt": 0,            # 1..DOWNLOAD_ATTEMPTS inside one background download
+    "auto": False,           # started by the background check, not by the user
 }
 _DL_LOCK = threading.Lock()
 
@@ -241,15 +277,25 @@ def _read_file(name):
 
 def _write_file(name, data):
     path = _file(name)
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    exc = None
+    # On Windows the replace fails while a reader (the Settings poll, another
+    # thread) has the file open for a moment: try again briefly.
+    for attempt in range(10):
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=1)
+            os.replace(tmp, path)
+            return True
+        except OSError as err:
+            exc = err
+            time.sleep(0.02 * (attempt + 1))
+    log(f"update: {name} could not be written: {exc}")
     try:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=1)
-        os.replace(tmp, path)
-        return True
-    except OSError as exc:
-        log(f"update: {name} could not be written: {exc}")
-        return False
+        os.remove(tmp)
+    except OSError:
+        pass
+    return False
 
 
 def _remove_file(name):
@@ -330,6 +376,19 @@ def _fetch_latest(timeout=12):
     return slim
 
 
+def _remember_checked(when):
+    """Keep the time of the last successful check, so Settings shows it after a restart."""
+    cache = _read_file("check_cache.json") or {}
+    cache["last_checked_at"] = float(when)
+    _write_file("check_cache.json", cache)
+
+
+def _blocked_until():
+    """When a remembered GitHub rate limit ends (0 = not blocked)."""
+    until = float((_read_file("check_cache.json") or {}).get("blocked_until") or 0)
+    return until if until > time.time() else 0.0
+
+
 def _release_summary(release):
     """The parts of a GitHub release this app uses."""
     tag = str(release.get("tag_name") or "").strip()
@@ -390,6 +449,7 @@ def check(force=False, timeout=12):
             _STATE["result"] = release
             _STATE["checked_at"] = time.time()
             _STATE["error"] = ""
+        _remember_checked(_STATE["checked_at"])
     except _RateLimited as exc:
         when = time.strftime("%H:%M", time.localtime(exc.until))
         with _LOCK:
@@ -442,6 +502,9 @@ def state():
         checked_at = _STATE["checked_at"]
     with _DL_LOCK:
         download = dict(_DOWNLOAD)
+    # after a restart nothing was checked yet: show the last successful check
+    last_ok = float((_read_file("check_cache.json") or {}).get("last_checked_at") or 0)
+    checked_at = checked_at or last_ok
 
     latest = (result or {}).get("version") or ""
     available = bool(result and eligible(result) and is_newer(latest, APP_VERSION))
@@ -467,6 +530,7 @@ def state():
         "latest": latest,
         "available": available,
         "checked_at": checked_at,
+        "last_ok_at": last_ok,
         "checking": checking,
         "error": error,
         "frozen": bool(FROZEN),
@@ -525,8 +589,13 @@ def download_async(auto=False):
         return {"ok": False, "error": f"the release has no {platform_tag()} build"}
     if not eligible(result):
         return {"ok": False, "error": "that release is a pre-release"}
-    if auto and ((_read_file("check_cache.json") or {}).get("failed") or {}).get("version") == result["version"]:
+    cache = _read_file("check_cache.json") or {}
+    if auto and (cache.get("failed") or {}).get("version") == result["version"]:
         return {"ok": False, "error": "the last install of this version failed"}
+    fatal = cache.get("download_fatal") or {}
+    if auto and fatal.get("version") == result["version"] and fatal.get("etag") == (cache.get("etag") or ""):
+        return {"ok": False, "error": "the last download of this release failed: "
+                                     + str(fatal.get("message") or "")}
     pending = _load_pending()
     if pending and pending.get("version") == result["version"]:
         _mark_ready(pending)
@@ -539,7 +608,8 @@ def download_async(auto=False):
             return {"ok": True, "started": False}
         _DOWNLOAD.update({"status": "downloading", "received": 0,
                           "total": int(asset.get("size") or 0), "path": "",
-                          "error": ""})
+                          "error": "", "resumed": False, "attempt": 0,
+                          "auto": bool(auto)})
     threading.Thread(target=_download, args=(asset, result, auto), daemon=True).start()
     return {"ok": True, "started": True}
 
@@ -719,13 +789,14 @@ def _mark_ready(pending):
                           "total": pending["size"], "path": pending["path"], "error": ""})
 
 
-def _cleanup_pending():
+def _cleanup_pending(keep=None):
+    """Forget the parked download; ``keep`` is a file that must survive (the new one)."""
     import shutil
 
     pending = _read_file("pending.json") or {}
     for key in ("path",):
         try:
-            if pending.get(key):
+            if pending.get(key) and pending[key] != keep:
                 os.remove(pending[key])
         except OSError:
             pass
@@ -735,8 +806,43 @@ def _cleanup_pending():
     _remove_file("pending.json")
 
 
-_NOTE = {"installed": ""}
+_NOTE = {"installed": "", "start": "", "in_flight": False}
 _STARTED = {"native": False}
+_BOOK = {"done": False}
+
+
+def _attempt_in_flight(attempt):
+    """Whether the hand-off ``attempt`` may still be running (installer / swap script).
+
+    A hand-off a moment ago whose installer has not written its result file
+    yet is probably still working: it must be neither judged as failed nor
+    started a second time.
+    """
+    try:
+        started = time.mktime(time.strptime(str(attempt.get("at") or ""), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, OverflowError):
+        return False
+    if time.time() - started > INFLIGHT_SECS:
+        return False
+    try:
+        return os.path.getmtime(_file("apply-update.result")) < started
+    except OSError:
+        return True
+
+
+def _start_attempts(version):
+    """How many times an install at start was tried for ``version``."""
+    rec = (_read_file("check_cache.json") or {}).get("start_attempts") or {}
+    return int(rec.get("n") or 0) if rec.get("version") == version else 0
+
+
+def _set_start_attempts(version, n):
+    cache = _read_file("check_cache.json") or {}
+    if n:
+        cache["start_attempts"] = {"version": version, "n": int(n)}
+    else:
+        cache.pop("start_attempts", None)
+    _write_file("check_cache.json", cache)
 
 
 def reconcile():
@@ -745,9 +851,17 @@ def reconcile():
     Before a hand-off ``install_attempt.json`` records the version aimed at.
     If this process is that version the install worked; if it is still older
     the install failed - the old version was kept, and the failure is shown
-    (and the same version is not tried again by itself).
+    (and the same version is not tried again by itself).  A hand-off that is
+    younger than ``INFLIGHT_SECS`` and has no result yet may still be running:
+    it is left for the next start, and no second install is started over it.
     """
     attempt = _read_file("install_attempt.json")
+    _NOTE["in_flight"] = False
+    if attempt and compare_versions(APP_VERSION, str(attempt.get("to") or "")) < 0 \
+            and _attempt_in_flight(attempt):
+        _NOTE["in_flight"] = True
+        log("update: an install hand-off is still running; judged at the next start")
+        attempt = None
     if attempt:
         _remove_file("install_attempt.json")
         target = str(attempt.get("to") or "")
@@ -755,18 +869,127 @@ def reconcile():
         if compare_versions(APP_VERSION, target) >= 0:
             _NOTE["installed"] = target
             cache.pop("failed", None)
+            cache.pop("start_attempts", None)
             _write_file("check_cache.json", cache)
         else:
-            cache["failed"] = {
-                "version": target, "at": attempt.get("at") or "",
-                "message": (f"The update to {target} did not install; version {APP_VERSION} "
-                            f"is still in place. The installer's log is in {_updates_dir()}."),
-            }
+            tries = _start_attempts(target)
+            message = (f"The update to {target} did not install; version {APP_VERSION} "
+                       f"is still in place. The installer's log is in {_updates_dir()}.")
+            if tries >= MAX_START_ATTEMPTS:
+                message += (f" Installing at start was tried {tries} times and is not "
+                            "repeated; it is tried once more when you close the app.")
+            cache["failed"] = {"version": target, "at": attempt.get("at") or "",
+                               "message": message, "via": attempt.get("via") or ""}
             _write_file("check_cache.json", cache)
-            log(f"update: {cache['failed']['message']}")
+            log(f"update: {message}")
     pending = _read_file("pending.json")
     if pending and compare_versions(APP_VERSION, pending.get("version")) >= 0:
         _cleanup_pending()
+        _set_start_attempts("", 0)
+    try:
+        clean_stale()
+    except Exception as exc:  # noqa: BLE001 - tidying must never block a start
+        log(f"update: clean-up failed: {exc!r}")
+
+
+def _bookkeeping():
+    """Register this copy, reconcile the last hand-off, restore a parked download (once)."""
+    if _BOOK["done"]:
+        return
+    _BOOK["done"] = True
+    register_instance()
+    reconcile()
+    restore_pending()
+
+
+def _pending_intact(pending):
+    """Whether the parked file still is exactly what was verified (size and SHA-256)."""
+    path = pending.get("path") or ""
+    try:
+        if os.stat(path).st_size != int(pending.get("size") or -1):
+            return False
+        want = str(pending.get("sha256") or "").lower()
+        if not want:
+            return False
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest() == want
+    except OSError:
+        return False
+
+
+def startup_install(mode="native"):
+    """At start, before the window and the server: install a parked update now.
+
+    The close-install may never have run (the app was killed or crashed, the
+    machine shut down, the hand-off failed).  A verified, newer, parked update
+    is then installed at the next start instead of waiting for the next close:
+    the hand-off script waits for this process to exit, installs and starts the
+    new version.  Returns True when it was handed over - the caller must exit
+    at once and not bring anything up.
+
+    It does nothing (and says why in ``_NOTE["start"]``) when: not a desktop
+    start; automatic installs are off; this copy cannot replace itself (source
+    run, Flatpak); no verified download for a newer version waits; another copy
+    runs; a hand-off from the last run may still be going; installing would
+    need administrator approval (left for "Restart now" / the close); or this
+    version was already tried ``MAX_START_ATTEMPTS`` times (loop guard).
+    """
+    _NOTE["start"] = ""
+    if mode != "native" or os.environ.get("CODINGSTUDIO_NO_UPDATE_CHECK"):
+        return False
+    try:
+        _bookkeeping()
+        if not auto_enabled() or not can_self_update() or in_flatpak():
+            return False
+        pending = _load_pending()
+        if not pending or not pending.get("verified"):
+            return False
+        version = str(pending.get("version") or "")
+        if _NOTE["in_flight"]:
+            _NOTE["start"] = "in_flight"
+            return False
+        if needs_admin():
+            _NOTE["start"] = "admin"
+            log("update: ready, but installing needs administrator approval; "
+                "not installed silently at start")
+            return False
+        if other_instances():
+            _NOTE["start"] = "other_instance"
+            log("update: another copy is running; not installing at start")
+            return False
+        tries = _start_attempts(version)
+        if tries >= MAX_START_ATTEMPTS:
+            _NOTE["start"] = "gave_up"
+            log(f"update {version}: install at start was tried {tries} times; "
+                "left for the close of the app")
+            return False
+        if not _pending_intact(pending):
+            _NOTE["start"] = "damaged"
+            log("update: the parked download does not match its checksum any more; dropped")
+            _cleanup_pending()
+            return False
+        _set_start_attempts(version, tries + 1)
+        print(f"Installing update {version} - Coding Studio restarts in a moment...", flush=True)
+        log(f"update {version}: installing at start (attempt {tries + 1} of {MAX_START_ATTEMPTS})")
+        ok, message = _handoff(pending, relaunch=True, quiet=False, via="start")
+        if not ok:
+            log(f"update: not installed at start: {message}")
+            cache = _read_file("check_cache.json") or {}
+            cache["failed"] = {"version": version, "message": message, "via": "start",
+                               "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            _write_file("check_cache.json", cache)
+            return False
+        _EXIT["done"] = True          # the hand-off is made; nothing more to do on exit
+        return True
+    except Exception as exc:  # noqa: BLE001 - an update problem never stops a start
+        log(f"update: install at start failed: {exc!r}")
+        return False
 
 
 def restore_pending():
@@ -783,6 +1006,8 @@ def auto_enabled():
 
 def set_auto(on):
     save_config({AUTO_KEY: bool(on)})
+    if on and _STARTED["native"]:
+        _ensure_worker()           # switched on while the app runs: the loop starts now
     return auto_enabled()
 
 
@@ -802,19 +1027,117 @@ def auto_state():
     failed = ((_read_file("check_cache.json") or {}).get("failed")) or None
     with _LOCK:
         latest = (_STATE["result"] or {}).get("version") or ""
+        checking = _STATE["checking"]
+    with _DL_LOCK:
+        dl_status = _DOWNLOAD["status"]
+        dl_auto = _DOWNLOAD["auto"]
     if failed and latest and latest != failed.get("version") and is_newer(latest, failed["version"]):
         failed = None
+    admin = needs_admin()
+    on_close = bool(pending) and enabled and can_self_update() and not admin
+    version = (pending or {}).get("version") or ""
+    tries = _start_attempts(version) if version else 0
+    if not enabled:
+        phase = "off"
+    elif dl_status == "downloading":
+        phase = "downloading"
+    elif checking:
+        phase = "checking"
+    elif pending and on_close:
+        phase = "ready_on_close"
+    elif pending:
+        phase = "ready"
+    elif dl_status == "error":
+        phase = "download_error"
+    elif failed:
+        phase = "failed"
+    else:
+        phase = "idle"
     return {
         "enabled": enabled,
         "ready": bool(pending),
-        "version": (pending or {}).get("version") or "",
-        "on_close": bool(pending) and enabled and can_self_update() and not needs_admin(),
-        "needs_admin": needs_admin(),
+        "version": version,
+        "on_close": on_close,
+        "needs_admin": admin,
         "flatpak": in_flatpak(),
         "failure": failed,
         "installed": _NOTE["installed"],
         "other_instances": len(other_instances()),
+        # the periodic loop: what Settings shows as "last check / next check"
+        "phase": phase,
+        "periodic_hours": PERIODIC_EVERY / 3600.0,
+        "next_check_at": next_check_at() if enabled else 0,
+        "rate_limited_until": _blocked_until(),
+        "auto_download": bool(dl_auto),
+        # install at the next start: attempts so far, and why it did not run
+        "start_install": {"attempts": tries, "max": MAX_START_ATTEMPTS,
+                          "reason": _NOTE["start"], "gave_up": tries >= MAX_START_ATTEMPTS},
+        "in_flight": bool(_NOTE["in_flight"]),
     }
+
+
+# --------------------------------------------------------------------------- #
+# the background loop: a check at start, then every PERIODIC_EVERY while open
+# --------------------------------------------------------------------------- #
+
+_LOOP = {"thread": None, "last": 0.0, "retry": False}
+_LOOP_LOCK = threading.Lock()
+
+
+def _loop_interval():
+    return RETRY_AFTER_ERROR if _LOOP["retry"] else PERIODIC_EVERY
+
+
+def next_check_at():
+    """When the loop looks again (0 = it has not run yet, or does not run)."""
+    if not _LOOP["last"]:
+        return 0.0
+    return max(_LOOP["last"] + _loop_interval(), _blocked_until())
+
+
+def _loop_due(now):
+    if not _LOOP["last"]:
+        return True                          # the first round, a few seconds after the start
+    if _blocked_until():
+        return False                         # a remembered rate limit: ask again after it
+    return now - _LOOP["last"] >= _loop_interval()
+
+
+def loop_round(now=None):
+    """One look at the clock and the switch; runs a cycle when one is due.
+
+    Returns the state snapshot when a check ran, else None.  Respects the
+    "auto" switch on every call, so switching it off stops everything and
+    switching it on again resumes without a restart.
+    """
+    now = time.time() if now is None else now
+    if _EXIT["done"] or not auto_enabled() or not (can_self_update() or in_flatpak()):
+        return None
+    with _DL_LOCK:
+        busy = _DOWNLOAD["status"] == "downloading"
+        dl_error = _DOWNLOAD["status"] == "error"
+    if busy or _STATE["checking"]:
+        return None
+    # a failed check or an interrupted download is tried again sooner
+    _LOOP["retry"] = dl_error or bool(_STATE["error"])
+    if not _loop_due(now):
+        return None
+    _LOOP["last"] = now
+    return auto_cycle()
+
+
+def _ensure_worker():
+    """Start the background loop once (also when "auto" is switched on later)."""
+    if not _STARTED["native"] or not (can_self_update() or in_flatpak()):
+        return False
+    with _LOOP_LOCK:
+        thread = _LOOP["thread"]
+        if thread is not None and getattr(thread, "is_alive", lambda: True)():
+            return False
+        thread = threading.Thread(target=_startup_worker, name="update-check", daemon=True)
+        _LOOP["thread"] = thread
+    thread.start()
+    return True
 
 
 def start_background(mode="native"):
@@ -829,24 +1152,28 @@ def start_background(mode="native"):
         return False
     _STARTED["native"] = True
     try:
-        register_instance()
-        reconcile()
-        restore_pending()
+        _bookkeeping()
     except Exception as exc:  # noqa: BLE001 - never block a start
         log(f"update: start-up bookkeeping failed: {exc}")
     atexit.register(install_on_exit)
     if not (can_self_update() or in_flatpak()) or not auto_enabled():
         return False
-    threading.Thread(target=_startup_worker, name="update-check", daemon=True).start()
-    return True
+    return _ensure_worker()
 
 
-def _startup_worker(delay=STARTUP_DELAY):
-    time.sleep(delay)
-    try:
-        auto_cycle()
-    except Exception as exc:  # noqa: BLE001
-        log(f"update: automatic check failed: {exc!r}")
+def _startup_worker(delay=STARTUP_DELAY, sleep=time.sleep, rounds=None):
+    """The loop thread: the first check after ``delay``, then one look a minute."""
+    sleep(delay)
+    done = 0
+    while rounds is None or done < rounds:
+        done += 1
+        try:
+            loop_round()
+        except Exception as exc:  # noqa: BLE001
+            log(f"update: automatic check failed: {exc!r}")
+        if _EXIT["done"]:
+            return
+        sleep(LOOP_TICK)
 
 
 def auto_cycle():
@@ -860,12 +1187,18 @@ def auto_cycle():
     return snap
 
 
-def _open_asset(asset):
+class _Incomplete(OSError):
+    """The stream ended before the announced size; the partial file is kept."""
+
+
+def _open_asset(asset, start=0):
     """Open the asset's bytes, trying every route GitHub offers.
 
     ``browser_download_url`` first; on a 5xx / network error (GitHub's download
     host returns 504 for stretches) the API asset URL, which redirects to the
     same storage.  Two attempts per route, then the last error is raised.
+    ``start`` > 0 asks for the bytes from that offset (``Range``); the caller
+    checks whether the server honoured it.
     """
     routes = [(asset.get("url"), {})]
     if asset.get("api_url"):
@@ -876,35 +1209,140 @@ def _open_asset(asset):
             continue
         for attempt in range(2):
             headers = {"User-Agent": f"CodingStudio/{APP_VERSION}", **extra}
+            if start > 0:
+                headers["Range"] = f"bytes={int(start)}-"
             try:
                 return _urlopen(urllib.request.Request(url, headers=headers), 30)
             except urllib.error.HTTPError as exc:
                 last = exc
                 if exc.code < 500 and exc.code != 429:
-                    break          # 403/404: another attempt on this route is pointless
+                    break          # 403/404/416: another attempt on this route is pointless
             except Exception as exc:  # noqa: BLE001 - timeouts, resets
                 last = exc
             time.sleep(1.5)
     raise last or ValueError("the release asset has no download address")
 
 
-def _download(asset, release=None, auto=False):
-    release = release or {}
-    target = os.path.join(_updates_dir(), os.path.basename(asset["name"]))
-    part = target + ".part"
-    digest = hashlib.sha256()
-    received = 0
+def _http_status(resp):
+    return int(getattr(resp, "status", None) or getattr(resp, "code", None) or 200)
+
+
+def _range_start(resp):
+    """The first byte of a ``Content-Range: bytes 100-999/1000`` answer, or -1."""
     try:
-        # the checksum first: nothing is downloaded that cannot be verified
-        expected = expected_sha256(asset, release.get("checksums"))
-        if auto and not expected:
-            raise ValueError("the release publishes no checksum, so it is not installed "
-                             "automatically (install it from Settings if you trust it)")
+        text = str(resp.headers.get("Content-Range") or "")
+        match = re.match(r"^\s*bytes\s+(\d+)-", text)
+        return int(match.group(1)) if match else -1
+    except (AttributeError, ValueError):
+        return -1
+
+
+def clean_stale(current_part=None):
+    """Delete what an interrupted or superseded download left behind.
+
+    A ``.part`` file goes when it has no description, belongs to a version this
+    app already is (or is older than), is older than ``STALE_PART_SECS``, or is
+    not ``current_part`` while another download starts.  A finished installer
+    or zip that ``pending.json`` does not name goes after the same age.
+    """
+    folder = _updates_dir()
+    now = time.time()
+    pending_path = os.path.basename((_read_file("pending.json") or {}).get("path") or "")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        full = os.path.join(folder, name)
+        try:
+            age = now - os.stat(full).st_mtime
+        except OSError:
+            continue
+        drop = False
+        if name.endswith(".part"):
+            meta = _read_file(name + ".json") or {}
+            version = meta.get("version")
+            drop = (not meta or age > STALE_PART_SECS
+                    or (current_part is not None and name != current_part)
+                    or (bool(version) and compare_versions(APP_VERSION, version) >= 0))
+        elif name.endswith(".part.json"):
+            drop = not os.path.exists(os.path.join(folder, name[:-len(".json")]))
+        elif (name.lower().endswith((".exe", ".zip", ".flatpak"))
+              and name != pending_path and age > STALE_PART_SECS):
+            drop = True
+        if drop:
+            try:
+                os.remove(full)
+            except OSError:
+                pass
+
+
+def _drop_part(part):
+    for path in (part, part + ".json"):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _fetch_part(asset, release, part, expected):
+    """One download attempt into ``part``, continuing a partial file when it can.
+
+    Returns ``(bytes received in total, sha256 hex)``.  The partial is trusted
+    only when its description (asset name, size, checksum) matches this asset;
+    the whole file is hashed again at the end, so a damaged partial can never
+    pass.  ``ValueError`` = the data is wrong (the caller deletes the partial);
+    ``OSError``/``HTTPException`` = the connection failed (the partial stays).
+    """
+    size = int(asset.get("size") or 0)
+    meta_name = os.path.basename(part) + ".json"
+    want = {"name": asset.get("name"), "size": size, "sha256": expected or "",
+            "version": release.get("version") or ""}
+    have = 0
+    if os.path.exists(part):
+        meta = _read_file(meta_name) or {}
+        have = os.path.getsize(part)
+        same = all(meta.get(k) == want[k] for k in ("name", "size", "sha256"))
+        if not same or have > (size or MAX_ASSET_BYTES):
+            have = 0
+    resp = None
+    resumed = False
+    if have and size and have == size:
+        pass                                   # complete already: only verify it
+    elif have:
+        try:
+            resp = _open_asset(asset, start=have)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 416:
+                raise
+            have, resp = 0, _open_asset(asset)       # the partial does not fit: start over
+        else:
+            if _http_status(resp) == 206 and _range_start(resp) == have:
+                resumed = True
+            else:
+                have = 0                       # no Range support: the body is the whole file
+    else:
         resp = _open_asset(asset)
-        with resp, open(part, "wb") as fh:
-            total = int(resp.headers.get("Content-Length") or asset.get("size") or 0)
-            with _DL_LOCK:
-                _DOWNLOAD["total"] = total
+    _write_file(meta_name, want)
+
+    digest = hashlib.sha256()
+    received = have
+    if have:
+        with open(part, "rb") as old:          # the partial is part of the checksum
+            while True:
+                chunk = old.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+    with _DL_LOCK:
+        _DOWNLOAD.update({"received": received, "resumed": bool(resumed or _DOWNLOAD["resumed"]),
+                          "total": size or _DOWNLOAD["total"]})
+    if resp is not None:
+        with resp, open(part, "ab" if have else "wb") as fh:
+            if not size:
+                length = int(resp.headers.get("Content-Length") or 0)
+                with _DL_LOCK:
+                    _DOWNLOAD["total"] = have + length
             while True:
                 chunk = resp.read(256 * 1024)
                 if not chunk:
@@ -916,33 +1354,82 @@ def _download(asset, release=None, auto=False):
                 fh.write(chunk)
                 with _DL_LOCK:
                     _DOWNLOAD["received"] = received
-        size = int(asset.get("size") or 0)
-        if size and received != size:
-            raise ValueError(f"the download is {received} bytes, the release says {size}")
-        if expected and digest.hexdigest().lower() != expected:
-            raise ValueError("the downloaded file does not match the release checksum")
+    if size and received < size:
+        raise _Incomplete(f"the download is {received} bytes, the release says {size}")
+    if size and received > size:
+        raise ValueError(f"the download is {received} bytes, the release says {size}")
+    if expected and digest.hexdigest().lower() != expected:
+        raise ValueError("the downloaded file does not match the release checksum")
+    return received, digest.hexdigest().lower()
+
+
+def _download(asset, release=None, auto=False):
+    release = release or {}
+    target = os.path.join(_updates_dir(), os.path.basename(asset["name"]))
+    part = target + ".part"
+    try:
+        # the checksum first: nothing is downloaded that cannot be verified
+        expected = expected_sha256(asset, release.get("checksums"))
+        if auto and not expected:
+            raise ValueError("the release publishes no checksum, so it is not installed "
+                             "automatically (install it from Settings if you trust it)")
+        clean_stale(current_part=os.path.basename(part))
+        last = None
+        for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+            with _DL_LOCK:
+                _DOWNLOAD["attempt"] = attempt
+            try:
+                received, hexdigest = _fetch_part(asset, release, part, expected)
+                last = None
+                break
+            except ValueError:
+                raise                         # wrong data: no retry, the partial goes
+            except (OSError, http.client.HTTPException) as exc:
+                if (isinstance(exc, urllib.error.HTTPError) and exc.code < 500
+                        and exc.code not in (416, 429)):
+                    raise                     # the asset is gone / refused: retrying is pointless
+                last = exc
+                log(f"update download interrupted ({exc}); the partial file is kept")
+                if attempt < DOWNLOAD_ATTEMPTS:
+                    time.sleep(RETRY_DELAY * attempt)
+        if last is not None:
+            raise last
         os.replace(part, target)
+        _drop_part(part)
+        version = release.get("version") or ""
+        old = _read_file("pending.json")
+        if old and old.get("version") != version:
+            _cleanup_pending(keep=target)     # a newer release replaces the parked one
         parked = ""
         if not target.lower().endswith(".exe"):
             # unpack now, beside the app, so closing the app only has to swap
             parked = _stage(target, _app_target()[0])
             if isinstance(parked, dict):
+                try:
+                    os.remove(target)
+                except OSError:
+                    pass
                 raise ValueError(parked["message"])
-        pending = {"version": release.get("version") or "", "path": target, "size": received,
-                   "sha256": digest.hexdigest().lower(), "installer": target.lower().endswith(".exe"),
+        pending = {"version": version, "path": target, "size": received,
+                   "sha256": hexdigest, "installer": target.lower().endswith(".exe"),
                    "parked": parked, "verified": bool(expected),
                    "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
         _write_file("pending.json", pending)
         _mark_ready(pending)
+        cache = _read_file("check_cache.json") or {}
+        if cache.pop("download_fatal", None):
+            _write_file("check_cache.json", cache)
         log(f"update {pending['version']} downloaded and verified"
             + (" (automatic)" if auto else ""))
     except Exception as exc:  # noqa: BLE001
         log(f"update download failed: {exc}")
-        try:
-            if os.path.exists(part):
-                os.remove(part)
-        except OSError:
-            pass
+        if isinstance(exc, ValueError):
+            _drop_part(part)                  # wrong data never stays; a dropped connection does
+            # the same release is not downloaded again by itself until GitHub's answer changes
+            cache = _read_file("check_cache.json") or {}
+            cache["download_fatal"] = {"version": release.get("version") or "",
+                                       "etag": cache.get("etag") or "", "message": str(exc)}
+            _write_file("check_cache.json", cache)
         with _DL_LOCK:
             _DOWNLOAD.update({"status": "error", "error": str(exc)})
     finally:
@@ -998,10 +1485,12 @@ def _safe_extract(archive, staging):
                    capture_output=True)
 
 
-def _handoff(pending, relaunch, quiet):
+def _handoff(pending, relaunch, quiet, via=""):
     """Write and start the detached script that installs ``pending`` after this exit.
 
-    Returns ``(ok, message)``.  Nothing is replaced by this process.
+    ``via`` says who asked (``start`` / ``close`` / ``restart``); it is kept in
+    the attempt record for the failure message.  Returns ``(ok, message)``.
+    Nothing is replaced by this process.
     """
     target, exe = _app_target()
     path = pending["path"]
@@ -1025,8 +1514,9 @@ def _handoff(pending, relaunch, quiet):
         script = _write_swap_script(target, new_dir, exe, relaunch=relaunch)
     if not script:
         return False, "the update script could not be written"
+    _remove_file("apply-update.result")        # a fresh run writes a fresh one
     _write_file("install_attempt.json", {
-        "to": pending.get("version") or "", "from": APP_VERSION,
+        "to": pending.get("version") or "", "from": APP_VERSION, "via": via,
         "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     if not _start_detached(script):
         _remove_file("install_attempt.json")
@@ -1056,7 +1546,7 @@ def apply():
     pending = _load_pending() or {"path": download["path"], "installer": False,
                                   "version": (_STATE["result"] or {}).get("version") or "",
                                   "parked": ""}
-    ok, message = _handoff(pending, relaunch=True, quiet=False)
+    ok, message = _handoff(pending, relaunch=True, quiet=False, via="restart")
     if not ok:
         return _fail(message)
     threading.Timer(0.6, _quit).start()
@@ -1092,12 +1582,17 @@ def install_on_exit():
         if other_instances():
             log("update: another copy is still running; it installs when the last one closes")
             return False
-        ok, message = _handoff(pending, relaunch=False, quiet=True)
+        if not _pending_intact(pending):
+            log("update: the parked download does not match its checksum any more; "
+                "not installed")
+            _cleanup_pending()
+            return False
+        ok, message = _handoff(pending, relaunch=False, quiet=True, via="close")
         if not ok:
             log(f"update: not installed on close: {message}")
             cache = _read_file("check_cache.json") or {}
             cache["failed"] = {"version": pending.get("version"), "message": message,
-                               "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                               "via": "close", "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
             _write_file("check_cache.json", cache)
         else:
             log(f"update {pending.get('version')}: install handed over on close")
@@ -1314,7 +1809,10 @@ def reset_for_tests():
         _STATE.update({"checked_at": 0.0, "result": None, "error": "", "checking": False})
     with _DL_LOCK:
         _DOWNLOAD.update({"status": "idle", "received": 0, "total": 0,
-                          "path": "", "error": ""})
-    _NOTE["installed"] = ""
+                          "path": "", "error": "", "resumed": False, "attempt": 0,
+                          "auto": False})
+    _NOTE.update({"installed": "", "start": "", "in_flight": False})
     _EXIT["done"] = False
     _STARTED["native"] = False
+    _BOOK["done"] = False
+    _LOOP.update({"thread": None, "last": 0.0, "retry": False})

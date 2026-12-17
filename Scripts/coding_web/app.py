@@ -346,13 +346,26 @@ def main():
         return
 
     configure(args.root)
+    mode = "none" if args.no_window else ("browser" if args.browser else "native")
+    # a verified update the last close never installed goes in NOW, before the
+    # window, the server or the online project come up; the new version starts
+    # itself (desktop starts only; guarded against loops, see updater.py)
+    if mode == "native":
+        try:
+            import updater
+
+            if updater.startup_install(mode):
+                print("Installing the downloaded update; Coding Studio restarts in a moment.")
+                log("update: installing at start; this copy exits")
+                return
+        except Exception as exc:  # noqa: BLE001 - an update problem never stops a start
+            log(f"update: install at start skipped: {exc!r}")
     refresh_keys()
     if not args.root:
         _start_reopen()
 
     port = free_port(args.port)
     url = f"http://{args.host}:{port}"
-    mode = "none" if args.no_window else ("browser" if args.browser else "native")
     log(f"start mode={mode} root={S.ROOT} papers={len(S.KEYS)} url={url} frozen={FROZEN}")
     print("Coding Studio")
     print(f"  data root : {S.ROOT}")
