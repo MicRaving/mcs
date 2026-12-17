@@ -17,7 +17,7 @@ import threading
 import time
 from statslib import BAYES_MU_SD, BAYES_MU_SD_PRESETS, BAYES_TAU_PRESETS, BAYES_TAU_SD, _bayes_pool, _wls
 from studio_lib import _is_continuous, _is_object_field, _norm, _schema, _summary_field_lists, _values, atomic_replace, load_extraction
-from studio_state import FROZEN, S, log, paper_keys, run_analysis_locally
+from studio_state import FROZEN, S, analysis_right, log, paper_keys, run_analysis_locally
 try:  # ``Scripts/`` reaches sys.path through studio_state; keep a fallback anyway
     import csvio as CSVIO  # plain or gzip-compressed dataset products
 except Exception:  # pragma: no cover - source layout fallback
@@ -2801,23 +2801,22 @@ def start_background_run(kind="essential", force=False, include_fully_within=Non
     transfer = _fw_truthy(include_transfer)
     parts = _fw_truthy(prefer_parts)
     wanted = ANALYSIS_RUN_KINDS.get(kind, [])
-    # An online project runs its analysis on the studio server (INTERFACES §4):
-    # the pipeline needs every Extraction/ and Datasets/*/- harmonized file and
-    # a mirror only holds the core slice.  The "run analysis locally" switch
-    # (or CODING_STUDIO_RUN_ANALYSIS=1) opts back in for a full offline copy.
-    if S.online and not run_analysis_locally():
+    # An online project's analysis runs on the member's own computer, but only
+    # for the owner and for members the project admin granted the "analysis"
+    # right (studio_state.analysis_right; CODING_STUDIO_RUN_ANALYSIS=1 is the
+    # developer override).  Without it the run is refused with a clear message.
+    right = analysis_right() if S.online else {"allowed": True}
+    if not right["allowed"]:
         now = datetime.now().isoformat(timespec="seconds")
-        message = ("this project lives on a studio server, which does not run the analysis; "
-                   "to run it on this computer, set \"run_analysis_locally\": true in "
-                   "codingstudio.config.json (the run then downloads the files it needs)")
+        message = right["reason"]
         _analysis_run.update(running=False, kind=kind, ok=False, error=message,
                              log="! " + message + "\n", cached=False,
                              started=now, finished=now)
-        log("analysis run disabled (online project)")
+        log("analysis run disabled (online project: no analysis right)")
         return "disabled"
-    if S.online and run_analysis_locally() and S.store is not None:
+    if S.online and S.store is not None:
         # The Datasets products are on-demand in the core tier (INTERFACES 4):
-        # the pipeline reads every harmonized.csv, so the switch fetches them
+        # the pipeline reads every harmonized.csv, so the run fetches them
         # before the scripts start rather than letting the globs miss them.
         try:
             S.store.prefetch_analysis(blocking=True)

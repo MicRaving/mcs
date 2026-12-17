@@ -328,6 +328,9 @@
 
   // ---------------------------------------------------------------- view toggle
   function showView(view) {
+    // an online member never opens a tab they lack the right for (tabrights.js)
+    const rights = window.CS && window.CS.tabRights;
+    if (rights) view = rights.guard(view);
     const views = { coding: $("#view-coding"), screening: $("#view-screening"),
                     agreement: $("#view-agreement"),
                     coverage: $("#view-coverage"),
@@ -1592,9 +1595,41 @@
     if (wait) wait.hidden = !(state.runActive || state.modFitting);
   }
 
+  // An online project's analysis runs on this computer for the owner and for
+  // members the project admin granted the "Run analyses" right; the overview
+  // says which (right.allowed / right.reason) and what a run still downloads.
+  function rightAllowed() {
+    const r = (state.overview || {}).right;
+    return !r || r.allowed !== false;
+  }
+
+  function updateRightNote() {
+    const o = state.overview || {};
+    const btn = $("#an-full-top");
+    const note = $("#an-right-note");
+    const allowed = rightAllowed();
+    if (btn) {
+      btn.disabled = state.runActive || !allowed;
+      btn.title = allowed
+        ? "Rebuild the analysis tables and figures (asks first)"
+        : (o.right && o.right.reason) || "You may not run the analyses of this project.";
+    }
+    if (!note) return;
+    let text = "";
+    if (!allowed) {
+      text = (o.right && o.right.reason) || "";
+    } else if (o.online && o.download && o.download.pending > 0) {
+      text = `A run first downloads ${o.download.pending} dataset file${o.download.pending === 1 ? "" : "s"} ` +
+        `(${o.download.mb} MB in all, ${o.download.local_mb} MB already here).`;
+    }
+    note.hidden = !text;
+    note.textContent = text;
+    note.className = allowed ? "an-note" : "an-warn";
+  }
+
   function setRunning(on) {
     state.runActive = !!on;
-    const b = $("#an-full-top"); if (b) b.disabled = on;
+    const b = $("#an-full-top"); if (b) b.disabled = on || !rightAllowed();
     if (on) {
       $("#an-runlog").hidden = false;
       $("#an-runlog-title").textContent = "Recomputing tables and figures…";
@@ -1663,6 +1698,10 @@
   // changed setting.  It overwrites saved results, so it asks first.
   async function askRecompute() {
     if (state.runActive) return;
+    if (!rightAllowed()) {
+      toast("You may not run the analyses", "err", (state.overview.right || {}).reason || "");
+      return;
+    }
     const within = (state.fullyWithin ? " Fully-within studies will be included." : "") +
       (state.transfer ? " Transfer outcomes will be pooled separately." : "") +
       (state.preferParts ? " The parts of a total will be pooled instead of the total." : "");
@@ -1729,6 +1768,7 @@
     }
     syncModWait();
     updateFreshness();
+    updateRightNote();
     return true;
   }
 

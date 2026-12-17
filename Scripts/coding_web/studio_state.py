@@ -239,16 +239,21 @@ def save_config(updates):
         return False
 
 
-#: The app config key that holds the "run the analysis locally" switch.
-RUN_ANALYSIS_KEY = "run_analysis_locally"
+#: The task (member right) that lets a collaborator run the analyses on their
+#: own computer.  The project admin grants it per member; owners always have it.
+ANALYSIS_TASK = "analysis"
+
+#: Shown in the Analysis tab and returned by a refused run.
+ANALYSIS_REFUSED = ("This online project's analyses may only be run by members the project "
+                    "admin has allowed to: ask the project admin to grant the analysis right "
+                    "(project settings > the person > \"Run analyses\").")
 
 
 def online_project_has_server():
     """Whether the open online project is served by a studio server.
 
     A Nextcloud or Sync+Share project is a shared folder with no server
-    behind it; a local folder has none either.  Only a studio-server project
-    can run its analysis remotely.
+    behind it; a local folder has none either.
     """
     store = getattr(S, "store", None) if getattr(S, "online", False) else None
     if store is None:
@@ -257,25 +262,61 @@ def online_project_has_server():
     return getattr(client, "backend", None) != "nextcloud"
 
 
-def run_analysis_locally():
-    """Whether the analysis pipeline may run on this machine.
+def analysis_right():
+    """``{allowed, reason, source}`` - may the analysis run on this computer?
 
-    An online project normally runs its analysis on the studio server: the
-    pipeline needs every ``Extraction/`` and ``Datasets/*/- harmonized`` file,
-    which a mirror does not hold.  The app config's switch (or the
-    ``CODING_STUDIO_RUN_ANALYSIS=1`` environment variable) opts back in for a
-    user who took the whole project offline.
+    * a local (non-online) project: always (``source = "local"``);
+    * ``CODING_STUDIO_RUN_ANALYSIS=1``: always, for developers (``"env"``);
+    * an online project (studio server **and** Nextcloud / Sync+Share): the
+      project owner (``"owner"``) or a member the admin granted the
+      ``analysis`` task (``"granted"``).  Anybody else is refused
+      (``"missing"``) with :data:`ANALYSIS_REFUSED`.
+
+    The per-user config switch ``run_analysis_locally`` no longer decides
+    anything: the right is sufficient (the run downloads the files it needs)
+    and a switch could not be withheld by the admin.
     """
+    if not getattr(S, "online", False):
+        return {"allowed": True, "reason": "", "source": "local"}
+    me = {}
+    store = getattr(S, "store", None)
+    if store is not None:
+        try:
+            me = store.me() or {}
+        except Exception:  # noqa: BLE001 - no mirror yet: no right
+            me = {}
+    return analysis_right_for(me)
+
+
+def analysis_right_for(me):
+    """:func:`analysis_right` of an online project for the member record *me*
+    (``{role, tags, tasks}``, what ``store.me()`` returns).
+
+    ``OnlineStore.open`` calls it with the freshly read membership, before the
+    app state knows the project is open.
+    """
+    me = me or {}
     if os.environ.get("CODING_STUDIO_RUN_ANALYSIS") == "1":
-        return True
-    # A Nextcloud / Sync+Share project has no studio server to run it on:
-    # its analysis always runs here (the run fetches the files it needs).
-    if not online_project_has_server():
-        return True
-    try:
-        return bool(load_config().get(RUN_ANALYSIS_KEY))
-    except Exception:  # noqa: BLE001
-        return False
+        return {"allowed": True, "reason": "", "source": "env"}
+    if me.get("role") == "owner":
+        return {"allowed": True, "reason": "", "source": "owner"}
+    if ANALYSIS_TASK in (me.get("tasks") or []):
+        return {"allowed": True, "reason": "", "source": "granted"}
+    return {"allowed": False, "reason": ANALYSIS_REFUSED, "source": "missing"}
+
+
+def may_run_analysis():
+    """Whether the analysis pipeline may run on this machine (see :func:`analysis_right`)."""
+    return bool(analysis_right()["allowed"])
+
+
+def may_run_analysis_for(me):
+    """Whether the member record *me* may run the analysis (online project)."""
+    return bool(analysis_right_for(me)["allowed"])
+
+
+# Kept under its old name: every caller asks "may the analysis run here?".
+run_analysis_locally = may_run_analysis
 
 
 #: The app config key that holds the recently opened project folders.

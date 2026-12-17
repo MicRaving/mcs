@@ -34,7 +34,25 @@ DEFAULT_MAX_OFFLINE_LEASE_H = 72
 DEFAULT_CACHE_MB = 1000
 
 STAGES = ("abstract", "fulltext", "coding")
-TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce")
+#: ``analysis`` is not a *write* task (it unlocks no file for writing): it is the
+#: admin-granted right to run the analysis pipeline on one's own computer.  The
+#: run downloads the files it reads (Extraction/, Datasets/ products, ...), all
+#: of which every member may already read; its products stay local (rule 13).
+#: Owners always have it.  An old server/client that does not know the task
+#: ignores it (an old server answers 400 "unknown task" only when asked to
+#: *store* it; a stored list that holds it is shown unchanged).
+TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
+#: The admin UI label of each task (the right is called "Run analyses").
+TASK_LABELS = {
+    "abstract": "Screen titles and abstracts",
+    "fulltext": "Screen full texts",
+    "coding": "Code papers",
+    "settle": "Settle disagreements",
+    "harmonize": "Harmonize datasets",
+    "reproduce": "Reproduce results",
+    "analysis": "Run analyses",
+}
+ANALYSIS_TASK = "analysis"
 ROLES = ("owner", "coder", "viewer")          # project member roles
 
 KINDS = ("excluded", "owned", "shared", "admin", "derived", "immutable")

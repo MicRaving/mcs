@@ -411,3 +411,33 @@ def test_publish_pushes_every_file_and_skips_excluded(client, make_node, server,
     for rel in excluded:
         assert server.file_bytes(PID, rel) is None, rel
     assert progress["pushed"] >= len(wanted)
+
+
+def test_status_carries_the_membership_the_tab_rights_read(client, make_node, server):
+    """The UI hides tabs from ``status.me`` (static/tabrights.js): role + tasks, and
+    ``analysis_right``; a local project reports an inactive status (nothing hidden)."""
+    local = client.get("/api/online/status").get_json()
+    assert local["active"] is False and local["analysis_right"]["allowed"] is True
+    node = make_node("a")                                    # tasks: coding, settle
+    _open(client, node)
+    data = client.get("/api/online/status").get_json()
+    assert data["active"] is True
+    assert data["me"]["role"] == "coder" and data["me"]["tasks"] == ["coding", "settle"]
+    assert data["analysis_right"]["allowed"] is False and data["analysis_right"]["source"] == "missing"
+
+    # the admin grants the right: the next poll says so (no reopen needed)
+    server.add_member(PID, "a", "coder", ["A"], ["coding", "settle", "analysis"])
+    node.store.syncer.refresh_permissions()
+    data = client.get("/api/online/status").get_json()
+    assert "analysis" in data["me"]["tasks"]
+    assert data["analysis_right"] == {"allowed": True, "reason": "", "source": "granted"}
+    assert data["run_analysis_locally"] is True
+
+
+def test_the_owner_needs_no_task_for_the_analysis_right(client, make_node):
+    node = make_node("own")
+    _open(client, node)
+    data = client.get("/api/online/status").get_json()
+    # the real server lists every task for an owner; the role alone decides here and in the UI
+    assert data["me"]["role"] == "owner"
+    assert data["analysis_right"]["source"] == "owner"

@@ -17,6 +17,7 @@ from online_shared.protocol import (  # noqa: E402
     PROTOCOL_VERSION,
     ROLES,
     STAGES,
+    TASK_LABELS,
     TASKS,
     FileClass,
     classify,
@@ -33,7 +34,9 @@ def test_protocol_constants():
     assert PROTOCOL_VERSION == 1
     assert DEFAULT_PORT == 8770
     assert STAGES == ("abstract", "fulltext", "coding")
-    assert TASKS == ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce")
+    assert TASKS == ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
+    assert set(TASK_LABELS) == set(TASKS)
+    assert TASK_LABELS["analysis"] == "Run analyses"
     assert ROLES == ("owner", "coder", "viewer")
     assert "Codings/" in CORE_PREFIXES and "Text/" in CORE_PREFIXES
     assert "Papers/" not in CORE_PREFIXES

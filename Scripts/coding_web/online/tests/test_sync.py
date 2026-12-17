@@ -655,3 +655,25 @@ def test_analysis_prefetch_downloads_the_dataset_products(server, make_node):
     assert a.exists(f"Datasets/{key}/{key} - prepared.csv")
     usage = a.store.analysis_download()
     assert usage["pending"] == 0 and usage["local_bytes"] == usage["bytes"]
+
+
+def test_open_prefetches_the_analysis_inputs_only_for_a_member_with_the_right(server, make_node):
+    """``store.open(analysis_prefetch=<callable>)`` asks the membership record:
+    the right decides, the downloading is the existing prefetch."""
+    import studio_state
+
+    key = "K1"
+    harmonized = f"Datasets/{key}/{key} - harmonized.csv"
+    server.put_file(PID, harmonized, b"pid,dv\n1,0.5\n")
+    a = make_node("a")                         # tasks: coding, settle - no analysis right
+    assert a.tick()
+    a.store.open(PID, start=False, analysis_prefetch=studio_state.may_run_analysis_for)
+    assert harmonized not in a.mirror.state["stale"] and not a.exists(harmonized)
+
+    server.add_member(PID, "a", "coder", ["A"], ["coding", "settle", "analysis"])   # the admin grants it
+    a.store.open(PID, start=False, analysis_prefetch=studio_state.may_run_analysis_for)
+    assert a.store.me()["tasks"] == ["coding", "settle", "analysis"]
+    assert harmonized in a.mirror.state["stale"]
+    assert a.tick()
+    assert a.exists(harmonized)
+    assert studio_state.may_run_analysis_for(a.store.me()) is True

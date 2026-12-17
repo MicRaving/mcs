@@ -295,14 +295,16 @@ class OnlineStore:
     # -- project -----------------------------------------------------------------------
 
     def open(self, project_id: str, start: bool | None = None,
-             analysis_prefetch: bool = False) -> str:
+             analysis_prefetch=False) -> str:
         """Open (create) the mirror of *project_id*; returns its path.
 
         Works offline when the mirror already exists (permissions come from
         the last known ``me``).  The background sync starts unless
         ``start=False`` (or the store was built with ``autostart=False``).
         ``analysis_prefetch`` queues every ``Datasets/`` product a local
-        analysis run reads (the "run analysis locally" switch).
+        analysis run reads.  It is a bool or a callable taking the member
+        record (``me()``) and answering whether this member holds the
+        analysis right (``studio_state.may_run_analysis_for``).
         """
         client = self._require_client()
         self.close()
@@ -348,6 +350,8 @@ class OnlineStore:
             self.refresh_assignments()
         except OnlineError:
             pass
+        if callable(analysis_prefetch):      # asked with the member record: the right decides
+            analysis_prefetch = bool(analysis_prefetch(self.me()))
         if analysis_prefetch:
             try:
                 self.prefetch_analysis()

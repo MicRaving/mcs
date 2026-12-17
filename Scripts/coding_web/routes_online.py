@@ -54,7 +54,7 @@ from online.errors import (
 )
 from online.store import OnlineStore
 
-from studio_state import S, log, prefetch_progress, run_analysis_locally
+from studio_state import S, analysis_right, log, may_run_analysis_for, prefetch_progress, run_analysis_locally
 
 bp = Blueprint("online", __name__)
 
@@ -324,6 +324,7 @@ def _local_status():
         "me": {"role": "owner", "tags": [], "tasks": list(protocol.TASKS)},
         "settings": {},
         "run_analysis_locally": run_analysis_locally(),
+        "analysis_right": analysis_right(),
         "login": None,
         "readonly": False,
         "readonly_reason": None,
@@ -363,6 +364,7 @@ def _online_status(store):
         "me": me,
         "settings": state.get("settings") or {},
         "run_analysis_locally": run_analysis_locally(),
+        "analysis_right": analysis_right(),
         "browser": bool(getattr(S, "browser", False)),
     })
     payload.setdefault("local_only", 0)
@@ -585,7 +587,7 @@ def _join_server_link(link, password: str):
         pass
     try:
         store.connect(link["server"], info["username"], password)
-        root = store.open(info["project_id"], analysis_prefetch=run_analysis_locally())
+        root = store.open(info["project_id"], analysis_prefetch=may_run_analysis_for)
     except OnlineError as exc:
         # the password is set: from here an ordinary sign-in works
         return _err("joined_not_opened",
@@ -676,7 +678,7 @@ def api_join():
         return _err(getattr(exc, "code", "") or "error", str(exc), 400)
     project_id = (projects[0]["id"] if projects else store.client.project_id)
     try:
-        root = store.open(project_id, analysis_prefetch=run_analysis_locally())
+        root = store.open(project_id, analysis_prefetch=may_run_analysis_for)
     except AuthError as exc:
         return _err("unauthorized", str(exc), 401)
     except OfflineError as exc:
@@ -1081,7 +1083,7 @@ def api_open():
     if store is None or store.client is None:
         return _err("unauthorized", "connect to a server first", 401)
     try:
-        root = store.open(project_id, analysis_prefetch=run_analysis_locally())
+        root = store.open(project_id, analysis_prefetch=may_run_analysis_for)
     except AuthError as exc:
         return _err("unauthorized", str(exc), 401)
     except OfflineError as exc:
@@ -1171,7 +1173,7 @@ def reopen_saved(conn_id, *, source="user"):
                                 url=conn.get("url"), folder=conn.get("folder") or "",
                                 webdav_root=conn.get("webdav_root"),
                                 login=conn.get("login"), invite_id=conn.get("invite_id"))
-        root = store.open(conn.get("project_id"), analysis_prefetch=run_analysis_locally())
+        root = store.open(conn.get("project_id"), analysis_prefetch=may_run_analysis_for)
     except (AuthError, NotConnectedError) as exc:
         message = str(exc) or "sign in again"
         if isinstance(exc, AuthError) and conn.get("login") == "link":
@@ -1628,9 +1630,10 @@ def _cache_payload(settings):
                "pinned": settings.get("pinned") or [],
                "assigned": settings.get("assigned") or [],
                "run_analysis_locally": run_analysis_locally(),
+               "analysis_right": analysis_right(),
                "usage": usage}
     # The Datasets products a local analysis reads are on-demand in the core
-    # tier, so the switch's download is reported here (MB, still missing).
+    # tier, so the run's download is reported here (MB, still missing).
     store = _STORE
     if store is not None:
         try:

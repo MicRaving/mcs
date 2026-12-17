@@ -26,6 +26,7 @@
   font-size: 12px; font-weight: 700; letter-spacing: .01em;
   padding: 5px 12px; border-radius: 99px; cursor: pointer; white-space: nowrap;
 }
+.viewtab[hidden] { display: none !important; }   /* a tab the member lacks the right for (tabrights.js) */
 .viewtab svg { width: 14px; height: 14px; flex: none; }
 .viewtab:hover { color: var(--ink); }
 .viewtab.active { background: var(--panel); color: var(--ink); box-shadow: var(--shadow-1); }

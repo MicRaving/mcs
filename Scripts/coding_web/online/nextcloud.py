@@ -925,9 +925,12 @@ class NextcloudClient:
         for row in rows:
             name = str(row.get("username") or row.get("user") or "").lower()
             if name and name == want:
-                return {"role": str(row.get("role") or "coder"),
+                role = str(row.get("role") or "coder")
+                # a row without a task list gets every task (analysis right included)
+                fallback = protocol.TASKS
+                return {"role": role,
                         "tags": [str(t) for t in (row.get("tags") or [])],
-                        "tasks": [str(t) for t in (row.get("tasks") or protocol.TASKS)],
+                        "tasks": [str(t) for t in (row.get("tasks") or fallback)],
                         "display_name": str(row.get("display_name") or self.display_name),
                         "user": self.username,
                         "login": str(row.get("login") or LOGIN_ACCOUNT),
