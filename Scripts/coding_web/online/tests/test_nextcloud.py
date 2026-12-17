@@ -553,8 +553,9 @@ def test_status_reports_nextcloud_best_effort(backend):
 
 def test_the_analysis_right_comes_from_the_members_file(backend):
     """A Nextcloud project is gated like a server one: the owner and a member
-    the admin granted ``analysis`` may run the analyses; a row without a task
-    list gets every task but that right; an unlisted share user is the owner."""
+    whose task list holds ``analysis`` may run the analyses; a row without a
+    task list gets every task, that right included (owner decision 2026-12-17);
+    a row with an explicit list that omits it does not."""
     import studio_state
 
     rows = MEMBERS["members"] + [
@@ -567,22 +568,22 @@ def test_the_analysis_right_comes_from_the_members_file(backend):
     nodes = {u: backend.client(u) for u in ("own", "a", "g", "n", "v")}
     try:
         rights = {u: studio_state.may_run_analysis_for(n.store.me()) for u, n in nodes.items()}
-        assert rights == {"own": True, "a": False, "g": True, "n": False, "v": True}
-        assert "analysis" not in nodes["n"].store.me()["tasks"]
-        assert "coding" in nodes["n"].store.me()["tasks"]
+        assert rights == {"own": True, "a": False, "g": True, "n": True, "v": True}
+        assert "analysis" in nodes["n"].store.me()["tasks"]       # no list = every task
+        assert "analysis" not in nodes["a"].store.me()["tasks"]   # an explicit list stays as it is
     finally:
         for n in nodes.values():
             n.close()
 
 
-def test_a_new_account_member_does_not_get_the_analysis_right_by_default(backend):
+def test_a_new_account_member_gets_the_analysis_right_by_default(backend):
     own = backend.client("own")
     try:
         row = own.client.add_account_member(own.pid, {"username": "z", "display_name": "Zed"})
-        assert "analysis" not in row["tasks"] and "coding" in row["tasks"]
+        assert "analysis" in row["tasks"] and "coding" in row["tasks"]
         row = own.client.add_account_member(
-            own.pid, {"username": "y", "display_name": "Yan", "tasks": ["coding", "analysis"]})
-        assert row["tasks"] == ["coding", "analysis"]
+            own.pid, {"username": "y", "display_name": "Yan", "tasks": ["coding"]})   # the admin unticked it
+        assert row["tasks"] == ["coding"]
     finally:
         own.close()
 

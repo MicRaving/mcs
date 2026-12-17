@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from online_shared.naming import pick_tag, slug_username
 
-from . import DEFAULT_MEMBER_TASKS, ROLES, TASKS
+from . import ROLES, TASKS
 from .auth import APIError, client_ip, fail, issue_token, require_owner
 from .browser import _STYLE, page_headers
 from .db import (
@@ -156,9 +156,7 @@ def create_invite(
         raise fail(400, "bad_request", "Type the person's name (up to 80 characters).")
     if body.role not in ROLES:
         raise fail(400, "bad_request", f"role must be one of {', '.join(ROLES)}.")
-    # no list sent = every task but the analysis right (an admin grants that on purpose)
-    wanted = DEFAULT_MEMBER_TASKS if body.tasks is None else body.tasks
-    tasks = [t for t in TASKS if t in wanted]
+    tasks = [t for t in TASKS if body.tasks is None or t in body.tasks]
     with transaction(conn, immediate=True):
         taken = used_tags(conn, pid)
         tag = (body.tag or "").strip()

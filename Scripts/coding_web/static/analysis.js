@@ -328,6 +328,9 @@
 
   // ---------------------------------------------------------------- view toggle
   function showView(view) {
+    // an online member never opens a tab they lack the right for (tabrights.js)
+    const rights = window.CS && window.CS.tabRights;
+    if (rights) view = rights.guard(view);
     const views = { coding: $("#view-coding"), screening: $("#view-screening"),
                     agreement: $("#view-agreement"),
                     coverage: $("#view-coverage"),

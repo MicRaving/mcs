@@ -2032,8 +2032,7 @@ def api_admin_invite(store):
     kind = _project_kind(store)
     body = {"display_name": " ".join(str(payload.get("display_name") or "").split()),
             "role": "owner" if payload.get("role") == "owner" else "coder",
-            # everything but the analysis right: the admin grants that on purpose
-            "tasks": list(protocol.DEFAULT_MEMBER_TASKS)}
+            "tasks": list(protocol.TASKS)}
     tag = str(payload.get("tag") or "").strip()
 
     def run():

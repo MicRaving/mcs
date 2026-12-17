@@ -34,8 +34,6 @@
     // (the run downloads the files it reads); owners always may
     ["analysis", "Run analyses"],
   ];
-  // what a newly added person may do: everything but the analysis right
-  const DEFAULT_TASKS = TASKS.map(([t]) => t).filter((t) => t !== "analysis");
   const POLL_MS = 2000;
   const enc = encodeURIComponent;
 
@@ -617,7 +615,7 @@
         const a = accounts.find((x) => String(x.id) === pick.value);
         if (!a) return;
         const ok = await run(addBtn, () => api(`${API}/members/${a.id}`, { method: "PUT",
-          body: { role: role.value, tags: [], tasks: DEFAULT_TASKS } }), `${a.display_name || a.username} was added`);
+          body: { role: role.value, tags: [], tasks: TASKS.map(([t]) => t) } }), `${a.display_name || a.username} was added`);
         if (ok) { box.close(); reload(); }
       });
       box.body.append(el("details", { class: "oa-more" },

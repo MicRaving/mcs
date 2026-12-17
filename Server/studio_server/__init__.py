@@ -58,17 +58,12 @@ ROLES = tuple(getattr(_shared, "ROLES", _FALLBACK_ROLES))
 #: Every task an owner may perform (owner ⇒ all tasks, §3.4).  ``analysis`` is
 #: the admin-granted right to run the analyses on one's own computer.
 ALL_TASKS = TASKS
-#: What a newly invited member gets when no explicit list is sent: every task
-#: but the analysis right, which an admin grants on purpose.
-DEFAULT_MEMBER_TASKS = tuple(
-    getattr(_shared, "DEFAULT_MEMBER_TASKS", tuple(t for t in TASKS if t != "analysis")))
 #: Wildcard tag returned for owners; ``role == "owner"`` is the real test.
 ALL_TAGS = ("*",)
 
 __all__ = [
     "ALL_TAGS",
     "ALL_TASKS",
-    "DEFAULT_MEMBER_TASKS",
     "PROTOCOL_VERSION",
     "ROLES",
     "SERVER_NAME",

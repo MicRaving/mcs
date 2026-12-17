@@ -926,9 +926,8 @@ class NextcloudClient:
             name = str(row.get("username") or row.get("user") or "").lower()
             if name and name == want:
                 role = str(row.get("role") or "coder")
-                # a row without a task list: an owner does everything, anybody
-                # else everything but the analysis right (an admin grants it)
-                fallback = protocol.TASKS if role == "owner" else protocol.DEFAULT_MEMBER_TASKS
+                # a row without a task list gets every task (analysis right included)
+                fallback = protocol.TASKS
                 return {"role": role,
                         "tags": [str(t) for t in (row.get("tags") or [])],
                         "tasks": [str(t) for t in (row.get("tasks") or fallback)],
@@ -2555,8 +2554,7 @@ class NextcloudClient:
                "role": str(payload.get("role") or "coder"),
                "tags": tags or [pick_tag(name, self.used_tags(pid))],
                "tasks": [t for t in protocol.TASKS
-                         if t in (protocol.DEFAULT_MEMBER_TASKS if payload.get("tasks") is None
-                                  else payload["tasks"])]}
+                         if payload.get("tasks") is None or t in payload["tasks"]]}
         rows.append(row)
         self._write_members(rows)
         return next(r for r in self.members(pid)

@@ -98,6 +98,8 @@
         ...line("Signed in as", st.user || "-"),
         ...line("Your role", st.readonly ? "read-only" : me.role === "viewer" ? "viewer" : "coder"),
         ...line("Your files end in", (me.tags || []).filter((t) => t !== "*").join(", ") || "-"),
+        ...line("Run analyses", (me.tasks || []).includes("analysis")
+          ? "allowed" : "not allowed (the Analysis tab is hidden) - ask the project admin to grant the analysis right"),
         ...line("Others' screening", see(bl.abstract)),
         ...line("Others' full-text decisions", see(bl.fulltext)),
         ...line("Others' codings", bl.coding === "visible" ? "visible" : "hidden until you finish the paper")),

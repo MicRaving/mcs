@@ -42,9 +42,6 @@ STAGES = ("abstract", "fulltext", "coding")
 #: ignores it (an old server answers 400 "unknown task" only when asked to
 #: *store* it; a stored list that holds it is shown unchanged).
 TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
-#: What a newly added (non-owner) member gets when no explicit task list is given:
-#: every task except the analysis right, which an admin grants on purpose.
-DEFAULT_MEMBER_TASKS = tuple(t for t in TASKS if t != "analysis")
 #: The admin UI label of each task (the right is called "Run analyses").
 TASK_LABELS = {
     "abstract": "Screen titles and abstracts",

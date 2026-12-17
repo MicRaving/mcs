@@ -106,10 +106,11 @@ descriptive.
 In a project on a studio server, in Nextcloud or in Sync+Share, the analysis runs on
 **your own computer**, and only for people the project admin has allowed to:
 
-* The **owner** may always. Everybody else needs the **Run analyses** right, which the
-  admin ticks in the project settings (the person's "May do" list). Without it the
-  **Recompute** button is greyed out and the tab says to ask the project admin to grant
-  the analysis right.
+* The **owner** may always. Everybody else needs the **Run analyses** right. New people
+  get it automatically; the admin can untick it in the project settings (the person's
+  "May do" list). Without it the Analysis tab is hidden; if you reach the analysis
+  anyway (a link, an old window), a run is refused and says to ask the project admin
+  to grant the analysis right.
 * A run first **downloads** the dataset files it reads (the tab shows how many files and
   how many MB are still missing), then computes. The results stay on your computer;
   they are never sent to the project.
