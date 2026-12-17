@@ -15,6 +15,7 @@ from conftest import (
     push_entries,
     push_file,
     put_blob,
+    put_member,
 )
 
 from studio_server import db
@@ -901,3 +902,73 @@ def test_owner_bulk_publish_of_2000_entries_is_fast(client, project, cfg, admin_
     assert all(result["status"] == "accepted" for result in body["results"])
     assert body["seq"] == 2000
     assert elapsed < 20.0
+
+
+# --- the "analysis" right: it reads the analysis inputs, nothing blinded -----
+
+ANALYSIS_INPUTS = (
+    "Project/project.json",
+    "Extraction/K1.json",
+    "Text/K1.txt",
+    "Reproduction/K1.md",
+    "Datasets/K1/K1 - harmonized.csv",
+    "Datasets/K1/K1 - harmonized_variables.csv",
+    "Datasets/K1/K1 - exclusions.csv",
+    "Datasets/K1/K1 - conditions.csv",
+    "Datasets/K1/harmonizer.py",
+)
+
+
+def test_a_granted_coder_reads_the_analysis_inputs_but_not_other_codings(
+    client, project, cfg, admin_headers, coder
+):
+    """``analysis`` adds no read permission: every member already reads the
+    shared analysis inputs, and the blinded files (other coders' Codings/, the
+    master workbook, the agreed full text, the agreement products) stay hidden
+    for the granted coder too."""
+    pid = project["id"]
+    for path in ANALYSIS_INPUTS:
+        push_one(client, admin_headers, pid, path, f"input {path}\n".encode())
+    push_one(client, admin_headers, pid, "Codings/K1 - Bob.json", b'{"tag": "Bob"}')
+    push_one(client, admin_headers, pid, "Codings/K1 - SB.json", b'{"route": "SB"}')
+    digests = _derived_setup(client, admin_headers, pid)
+
+    anna = join_project(
+        client, admin_headers, pid, coder, CODER_USERNAME, CODER_PASSWORD,
+        tags=["Anna"], tasks=["coding"],
+    )
+    plain = manifest(client, anna, pid)
+    assert set(ANALYSIS_INPUTS) <= set(paths(plain))
+    assert plain["visibility_epoch"]
+
+    # the admin grants the right: the epoch moves, the readable set is the same
+    put_member(client, admin_headers, pid, coder["id"], tags=["Anna"],
+               tasks=["coding", "analysis"])
+    granted = manifest(client, anna, pid)
+    assert granted["visibility_epoch"] != plain["visibility_epoch"]
+    assert set(paths(granted)) == set(paths(plain))
+    assert set(ANALYSIS_INPUTS) <= set(paths(granted))
+    for hidden in ("Codings/K1 - Bob.json", "Codings/K1 - SB.json", *BLINDED_DERIVED):
+        assert hidden not in paths(granted), hidden
+    # ... and the blobs are as unreadable as before
+    bob = hashlib.sha256(b'{"tag": "Bob"}').hexdigest()
+    assert client.get(f"/api/p/{pid}/blobs/{bob}", headers=anna).status_code == 403
+    for path in BLINDED_DERIVED:
+        assert client.get(f"/api/p/{pid}/blobs/{digests[path]}", headers=anna).status_code == 403
+    harmonized = hashlib.sha256(b"input Datasets/K1/K1 - harmonized.csv\n").hexdigest()
+    assert client.get(f"/api/p/{pid}/blobs/{harmonized}", headers=anna).status_code == 200
+
+
+def test_the_analysis_right_never_lets_a_coder_push_products_or_inputs(
+    client, project, cfg, admin_headers, coder
+):
+    """Analysis products are written locally only (rule 13): the right is not a write task."""
+    pid = project["id"]
+    anna = join_project(
+        client, admin_headers, pid, coder, CODER_USERNAME, CODER_PASSWORD,
+        tags=["Anna"], tasks=["analysis"],
+    )
+    for path in ("Results/reanalysis.xlsx", "Results/pb_pooled.csv",
+                 "Extraction/K1.json", "Datasets/K1/K1 - harmonized.csv"):
+        _, result, _ = push_one(client, anna, pid, path, b"x")
+        assert result["status"] == "rejected" and result["reason"] == "forbidden", (path, result)

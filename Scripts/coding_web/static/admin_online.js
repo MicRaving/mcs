@@ -30,7 +30,12 @@
     ["settle", "Settle disagreements"],
     ["harmonize", "Harmonize datasets"],
     ["reproduce", "Reproduce results"],
+    // not a write task: lets the person run the analyses on their own computer
+    // (the run downloads the files it reads); owners always may
+    ["analysis", "Run analyses"],
   ];
+  // what a newly added person may do: everything but the analysis right
+  const DEFAULT_TASKS = TASKS.map(([t]) => t).filter((t) => t !== "analysis");
   const POLL_MS = 2000;
   const enc = encodeURIComponent;
 
@@ -152,6 +157,8 @@
   function explain(e) {
     if (!e) return "Something went wrong.";
     if (e.status === 503) return "You are offline. Project settings need a connection.";
+    if (/unknown task/i.test(e.message || "") && /analysis/.test(e.message || ""))
+      return "This studio server is older than the “Run analyses” right: ask its operator to update the server.";
     return e.message || String(e);
   }
 
@@ -610,7 +617,7 @@
         const a = accounts.find((x) => String(x.id) === pick.value);
         if (!a) return;
         const ok = await run(addBtn, () => api(`${API}/members/${a.id}`, { method: "PUT",
-          body: { role: role.value, tags: [], tasks: TASKS.map(([t]) => t) } }), `${a.display_name || a.username} was added`);
+          body: { role: role.value, tags: [], tasks: DEFAULT_TASKS } }), `${a.display_name || a.username} was added`);
         if (ok) { box.close(); reload(); }
       });
       box.body.append(el("details", { class: "oa-more" },
@@ -729,6 +736,7 @@
       el("h4", { text: "May do" }),
       el("div", { class: "oa-checks" }, boxes.map(([, , n]) => n)),
       m.role === "owner" ? muted("Owners may do everything.") : "",
+      m.role === "owner" ? "" : muted("“Run analyses” lets this person recompute the analyses on their own computer; the run downloads the datasets it needs. Results stay on their computer."),
       el("details", { class: "oa-more" },
         el("summary", { text: `File tag: ${tag.value}` }),
         field("File tag", tag, "Names this person's files, for example “Smith (2020) - AB”. It is chosen automatically; change it only to continue codings that already exist under another tag.")),

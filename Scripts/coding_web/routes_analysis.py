@@ -10,7 +10,7 @@ import re
 from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
 from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_meta, _bayes_pool, _bayes_tau_within, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
 from studio_lib import _norm, _values
-from studio_state import FROZEN, S
+from studio_state import FROZEN, S, analysis_right
 
 bp = Blueprint("analysis", __name__)
 
@@ -569,6 +569,20 @@ def api_analysis_export():
     return send_file(path, mimetype=mime, as_attachment=True,
                      download_name=os.path.basename(path))
 
+def _analysis_download_payload():
+    """``{files, pending, mb, local_mb}`` of the dataset products a run reads, else None."""
+    store = S.store if S.online else None
+    if store is None:
+        return None
+    try:
+        d = store.analysis_download()
+    except Exception:  # noqa: BLE001 - the tab must still answer
+        return None
+    mb = 1024 * 1024
+    return {"files": d["files"], "pending": d["pending"],
+            "mb": round(d["bytes"] / mb, 1), "local_mb": round(d["local_bytes"] / mb, 1)}
+
+
 @bp.get("/api/analysis/overview")
 def api_analysis_overview():
     _prewarm_analysis()
@@ -590,6 +604,11 @@ def api_analysis_overview():
     note = os.path.join(S.ROOT, "Scripts", "ANALYSIS_SUITE_NOTE.md")
     spec_opts = _spec_options(temp)
     return jsonify({
+        "online": bool(S.online),
+        # may this computer run the analysis (online: the owner or a member the
+        # admin granted the right) and what a run still has to download
+        "right": analysis_right(),
+        "download": _analysis_download_payload(),
         "root": S.ROOT,
         "available": bool(tables),
         "xlsx": os.path.exists(xlsx),
@@ -818,7 +837,10 @@ def api_analysis_run():
     if status == "running":
         return jsonify({"ok": False, "error": "a run is already in progress"}), 409
     if status == "disabled":
-        return jsonify({"ok": False, "error": _analysis_run.get("error") or "runs are disabled"})
+        # no analysis right (online project): refused, with what to do about it
+        # (a 200 so the tab's fetch helper still reads the message)
+        return jsonify({"ok": False, "code": "analysis_right_missing",
+                        "error": _analysis_run.get("error") or "runs are disabled"})
     if status == "cached":
         return jsonify({"ok": True, "cached": True, "kind": kind})
     return jsonify({"ok": True, "running": True, "kind": kind})

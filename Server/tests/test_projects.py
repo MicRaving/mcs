@@ -329,3 +329,27 @@ def test_audit_detail_survives_plain_text(client, cfg, project, admin_headers):
     ).json()["audit"]
     entry = next(e for e in entries if e["action"] == "import")
     assert entry["detail"] == "plain text detail"
+
+
+def test_the_analysis_right_is_a_member_task_owners_always_have(client, project, coder, admin_headers):
+    pid = project["id"]
+    put = client.put(f"/api/p/{pid}/members/{coder['id']}",
+                     json={"role": "coder", "tags": ["Anna"], "tasks": ["analysis", "coding"]},
+                     headers=admin_headers)
+    assert put.status_code == 200, put.text
+    assert put.json()["member"]["tasks"] == ["coding", "analysis"]       # canonical order
+    me = client.get(f"/api/p/{pid}", headers=_coder_headers(client)).json()["me"]
+    assert me["role"] == "coder" and "analysis" in me["tasks"]
+    owner = client.get(f"/api/p/{pid}", headers=admin_headers).json()["me"]
+    assert "analysis" in owner["tasks"]
+    # without the task it is simply absent (an old member list stays valid)
+    client.put(f"/api/p/{pid}/members/{coder['id']}",
+               json={"role": "coder", "tags": ["Anna"], "tasks": ["coding"]}, headers=admin_headers)
+    me = client.get(f"/api/p/{pid}", headers=_coder_headers(client)).json()["me"]
+    assert "analysis" not in me["tasks"]
+
+
+def _coder_headers(client):
+    from conftest import CODER_PASSWORD, CODER_USERNAME, auth, login
+
+    return auth(login(client, CODER_USERNAME, CODER_PASSWORD))

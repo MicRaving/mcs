@@ -551,6 +551,42 @@ def test_status_reports_nextcloud_best_effort(backend):
         b.close()
 
 
+def test_the_analysis_right_comes_from_the_members_file(backend):
+    """A Nextcloud project is gated like a server one: the owner and a member
+    the admin granted ``analysis`` may run the analyses; a row without a task
+    list gets every task but that right; an unlisted share user is the owner."""
+    import studio_state
+
+    rows = MEMBERS["members"] + [
+        {"username": "g", "role": "coder", "tags": ["G"], "tasks": ["coding", "analysis"]},
+        {"username": "n", "role": "coder", "tags": ["N"]},                 # no task list
+        {"username": "v", "role": "viewer", "tags": [], "tasks": ["analysis"]},
+    ]
+    with open(os.path.join(backend.root, ".studio", "members.json"), "w", encoding="utf-8") as fh:
+        json.dump({"members": rows}, fh)
+    nodes = {u: backend.client(u) for u in ("own", "a", "g", "n", "v")}
+    try:
+        rights = {u: studio_state.may_run_analysis_for(n.store.me()) for u, n in nodes.items()}
+        assert rights == {"own": True, "a": False, "g": True, "n": False, "v": True}
+        assert "analysis" not in nodes["n"].store.me()["tasks"]
+        assert "coding" in nodes["n"].store.me()["tasks"]
+    finally:
+        for n in nodes.values():
+            n.close()
+
+
+def test_a_new_account_member_does_not_get_the_analysis_right_by_default(backend):
+    own = backend.client("own")
+    try:
+        row = own.client.add_account_member(own.pid, {"username": "z", "display_name": "Zed"})
+        assert "analysis" not in row["tasks"] and "coding" in row["tasks"]
+        row = own.client.add_account_member(
+            own.pid, {"username": "y", "display_name": "Yan", "tasks": ["coding", "analysis"]})
+        assert row["tasks"] == ["coding", "analysis"]
+    finally:
+        own.close()
+
+
 def test_done_marks_and_presence_live_in_studio(backend):
     a, b = _two(backend)
     try:
@@ -724,6 +760,11 @@ def test_flask_connect_route_opens_a_nextcloud_project(tmp_path):
         st = client.get("/api/online/status").get_json()
         assert st["active"] is True
         assert st["backend"] == "nextcloud"
+        # member "a" holds no analysis right: the Nextcloud project is gated too
+        assert st["analysis_right"]["allowed"] is False
+        assert st["run_analysis_locally"] is False
+        cache = client.get("/api/online/cache").get_json()
+        assert cache["analysis_right"]["allowed"] is False
         assert st["guarantees"] == "best-effort"
         # a plain http server URL is refused before any credential is used
         r = client.post("/api/online/connect", json={

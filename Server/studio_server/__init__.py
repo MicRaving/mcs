@@ -26,7 +26,7 @@ SERVER_VERSION = "0.1.0"
 # win — this module is the only place that decides.
 _FALLBACK_PROTOCOL_VERSION = 1
 _FALLBACK_STAGES = ("abstract", "fulltext", "coding")
-_FALLBACK_TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce")
+_FALLBACK_TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
 _FALLBACK_ROLES = ("owner", "coder", "viewer")
 
 
@@ -55,14 +55,20 @@ STAGES = tuple(getattr(_shared, "STAGES", _FALLBACK_STAGES))
 TASKS = tuple(getattr(_shared, "TASKS", _FALLBACK_TASKS))
 ROLES = tuple(getattr(_shared, "ROLES", _FALLBACK_ROLES))
 
-#: Every task an owner may perform (owner ⇒ all tasks, §3.4).
+#: Every task an owner may perform (owner ⇒ all tasks, §3.4).  ``analysis`` is
+#: the admin-granted right to run the analyses on one's own computer.
 ALL_TASKS = TASKS
+#: What a newly invited member gets when no explicit list is sent: every task
+#: but the analysis right, which an admin grants on purpose.
+DEFAULT_MEMBER_TASKS = tuple(
+    getattr(_shared, "DEFAULT_MEMBER_TASKS", tuple(t for t in TASKS if t != "analysis")))
 #: Wildcard tag returned for owners; ``role == "owner"`` is the real test.
 ALL_TAGS = ("*",)
 
 __all__ = [
     "ALL_TAGS",
     "ALL_TASKS",
+    "DEFAULT_MEMBER_TASKS",
     "PROTOCOL_VERSION",
     "ROLES",
     "SERVER_NAME",

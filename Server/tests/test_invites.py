@@ -164,3 +164,10 @@ def test_shares_describe_the_final_load(client, admin_headers, pid):
             "overlap_pct": 0, "overlap_mode": "pairs", "existing": {"AB": 30, "CD": 0}}
     per = client.post(f"/api/p/{pid}/assignments/preview", json=body, headers=admin_headers).json()["per_coder"]
     assert per == {"AB": 10, "CD": 40}
+
+
+def test_an_invited_person_gets_every_task_but_the_analysis_right_unless_asked(client, admin_headers, pid):
+    m = invite(client, admin_headers, pid)["member"]
+    assert "analysis" not in m["tasks"] and "coding" in m["tasks"]
+    granted = invite(client, admin_headers, pid, "Bea Cole", tasks=["coding", "analysis"])["member"]
+    assert granted["tasks"] == ["coding", "analysis"]
