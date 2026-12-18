@@ -660,6 +660,10 @@ class State:
         #: Safety net only: the entry's *stamp* (manifest seq/epoch + folder
         #: mtime) is the real freshness test, so a long TTL costs no correctness.
         self.NAMES_TTL = 300.0
+        #: ``(root, prefix, recursive) -> (stamp, at, entries)`` for :meth:`listdir`.
+        self._listdir_memo = {}
+        #: :meth:`listdir` answers from the memo for at most this long.
+        self.LISTDIR_TTL = 2.0
 
     # -- online project ----------------------------------------------------
 
@@ -957,6 +961,18 @@ class State:
         if os.path.isabs(prefix):
             prefix = self.relpath(prefix) or ""
         if self.online and self.store is not None:
+            # A short-lived memo: /api/papers lists Papers/ and Supplements/ once
+            # per paper, and every listing stats each entry (~2,000 stats per
+            # paper on the real project: minutes for the first index build).
+            # Fresh while the folder's stamp (manifest seq/epoch + folder mtime)
+            # is unchanged, and never older than LISTDIR_TTL seconds.
+            memo_key = (self.ROOT, prefix, bool(recursive))
+            stamp = self._folder_stamp(prefix)
+            now = time.monotonic()
+            with self._lock:
+                hit = self._listdir_memo.get(memo_key)
+            if hit is not None and hit[0] == stamp and now - hit[1] < self.LISTDIR_TTL:
+                return [dict(e) for e in hit[2]]
             try:
                 entries = self.store.listdir(prefix, recursive=recursive)
             except Exception:  # noqa: BLE001 - offline: fall back to the disk
@@ -967,6 +983,10 @@ class State:
                         e["mtime_ns"] = os.stat(self.abspath(e["path"])).st_mtime_ns
                     except OSError:
                         e["mtime_ns"] = None
+                with self._lock:
+                    if len(self._listdir_memo) > 256:
+                        self._listdir_memo.clear()
+                    self._listdir_memo[memo_key] = (stamp, now, [dict(e) for e in entries])
                 return entries
         folder = self.abspath(prefix) if prefix else self.ROOT
         out = []
@@ -1105,6 +1125,7 @@ class State:
         previous, self.ROOT = self.ROOT, root
         with self._lock:
             self._names_cache.clear()
+            self._listdir_memo.clear()
         # The project context follows the app: the scheme, the criteria and the
         # manifest are read from the active root, so a re-root (POST /api/root)
         # switches the scheme with the project.
