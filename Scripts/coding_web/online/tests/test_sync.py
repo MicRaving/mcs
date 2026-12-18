@@ -407,6 +407,61 @@ def test_lru_eviction_respects_pins_core_and_is_not_a_delete(server, make_node):
     assert own.exists("Papers/PIN.pdf") and not own.exists("Papers/P3.pdf")
 
 
+def test_switching_account_offers_to_discard_the_other_accounts_unsent_changes(server, make_node):
+    """2026-12-18: a coder switch on one computer was refused with "log in as
+    that user to push them first" and no way to drop the changes."""
+    from online.store import ForeignChangesError, OnlineStore
+    from online.tests.conftest import SERVER_URL
+
+    a = make_node("a")
+    a.write("Codings/K1 - A.json", {"v": 1})
+    assert a.tick()                                               # v1 on the server
+    a.write("Codings/K1 - A.json", {"v": 2})                      # edited ...
+    a.write("Codings/K2 - A.json", {"v": 1})                      # ... and created, never sent
+    a.syncer.scan()
+    a.store.close()
+
+    st = OnlineStore(base_dir=a.base, transport_factory=lambda _s: a.transport, debounce=0,
+                     autostart=False, use_keyring=False, clock=a.clock)
+    st.connect(SERVER_URL, "b", "pw")
+    with pytest.raises(ForeignChangesError) as info:
+        st.open(PID, start=False)
+    assert info.value.username == "a"
+    assert sorted(info.value.files) == ["Codings/K1 - A.json", "Codings/K2 - A.json"]
+
+    root = st.open(PID, start=False, discard_foreign=True)
+    try:
+        assert not os.path.exists(os.path.join(root, "Codings", "K2 - A.json"))
+        assert not os.path.exists(os.path.join(root, "Codings", "K1 - A.json"))
+        backup = os.path.join(root, ".studio", "discarded")
+        (folder,) = os.listdir(backup)
+        assert folder.endswith("-a")
+        kept = os.path.join(backup, folder, "files", "Codings", "K2 - A.json")
+        assert json.loads(open(kept, "rb").read()) == {"v": 1}          # moved, not deleted
+        assert os.path.exists(os.path.join(backup, folder, "outbox.jsonl"))
+        assert st.status()["pending"] == 0
+        assert st.syncer.tick(force=True)
+        assert st.status()["pending"] == 0                              # nothing sent as b
+        assert server.file_bytes(PID, "Codings/K1 - A.json") == jbytes({"v": 1})
+        assert server.file_bytes(PID, "Codings/K2 - A.json") is None
+    finally:
+        st.close()
+
+
+def test_close_with_discard_moves_the_unsent_changes_aside(server, make_node):
+    a = make_node("a")
+    a.write("Codings/K1 - A.json", {"v": 1})
+    a.syncer.scan()
+    assert a.store.status()["pending"] == 1
+    root = a.root
+    a.store.close(discard=True)
+    assert not os.path.exists(os.path.join(root, "Codings", "K1 - A.json"))
+    (folder,) = os.listdir(os.path.join(root, ".studio", "discarded"))
+    a.restart()
+    assert a.store.status()["pending"] == 0
+    assert a.tick() and server.file_bytes(PID, "Codings/K1 - A.json") is None
+
+
 def test_enforce_saves_the_state_once_not_per_evicted_file(server, make_node, monkeypatch):
     """2026-12-18: a save per evicted file (an 8 MB state) held the mirror lock
     for hours, so /api/papers never answered and the project could not open."""

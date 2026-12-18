@@ -376,11 +376,20 @@
 
   /* Reconnect a saved connection silently; a refused secret opens the dialog
      prefilled (password empty). */
-  async function reopenSaved(id, label) {
+  async function reopenSaved(id, label, discardForeign) {
     S.switching = true;
     try {
       toast("Opening online project…", "ok", label || "");
-      const r = await POST("api/online/reopen", { id });
+      let r;
+      try {
+        r = await POST("api/online/reopen", discardForeign ? { id, discard_foreign: true } : { id });
+      } catch (err) {
+        if (err.status !== 409 || err.code !== "foreign_changes" || discardForeign) throw err;
+        S.switching = false;
+        if (await askDiscardForeign(err.data)) return reopenSaved(id, label, true);
+        toast("The online project was not opened", "err", String(err.message || err));
+        return false;
+      }
       await refreshStatus();
       if (window.CS.app && window.CS.app.applyRootSwitch) {
         await window.CS.app.applyRootSwitch({ root: (r && r.root) || label || "online project" });
@@ -892,13 +901,77 @@
     });
   }
 
-  async function openProject(projectId, name) {
+  /* 409 foreign_changes: this computer's copy holds changes another account
+     made and never sent.  Resolves true when the user chose to discard them. */
+  async function askDiscardForeign(data) {
+    const who = (data && data.username) || "another account";
+    const n = Number((data && data.n_files) || 0) + Number((data && data.done) || 0);
+    const text = `This computer's copy of the project holds ${n} change${n === 1 ? "" : "s"} by "${who}" `
+      + "that never reached the server. To keep them, cancel and open the project as "
+      + `${who}: they are sent then. Discard drops them and uses the server version; `
+      + "a backup copy stays in the project's .studio/discarded folder.";
+    const cd = window.CS && window.CS.confirmDialog;
+    if (!cd) return window.confirm(text);
+    return (await cd(`Unsent changes of ${who}`, text, "Discard and open", true)) === true;
+  }
+
+  /* Before the project is closed (or the user logs out): unsent changes would
+     otherwise stay in this computer's copy, and only the same account can send
+     them later.  Resolves {discard: bool} to go on, or null to stay. */
+  async function askBeforeLeaving(verb) {
+    let st = S.status || {};
+    const pending = Number(st.pending || 0);
+    if (!pending) return { discard: false };
+    const cd = window.CS && window.CS.confirmDialog;
+    const offline = st.mode === "offline";
+    const text = `${pending} change${pending === 1 ? " has" : "s have"} not reached the server yet. `
+      + (offline
+        ? `You are offline: ${verb} keeps them on this computer, and they are sent the next time `
+          + `you open the project as ${st.user || "this account"}. `
+        : "Send them now before you go, or discard them. ")
+      + "Discarded changes are moved to the project's .studio/discarded folder, not deleted.";
+    const okLabel = offline ? `Keep them and ${verb}` : `Send and ${verb}`;
+    const choice = cd ? await cd("Unsent changes", text, okLabel, false, `Discard and ${verb}`)
+      : (window.confirm(text) ? true : false);
+    if (choice === "alt") return { discard: true };
+    if (choice !== true) return null;
+    if (offline) return { discard: false };
+    try {
+      toast("Sending changes…", "ok", "");
+      st = await POST("api/online/sync", {});
+    } catch (err) {
+      toast("Could not send the changes", "err", String(err.message || err));
+      return null;
+    }
+    await refreshStatus();
+    const left = Number((st && st.pending) || 0);
+    if (left) {
+      toast("Some changes were not sent", "err",
+        `${left} change${left === 1 ? " is" : "s are"} still waiting (${(st && st.last_error) || "see the sync panel"}). `
+        + "The project stays open.");
+      return null;
+    }
+    return { discard: false };
+  }
+
+  async function openProject(projectId, name, discardForeign) {
     const d = $("#online-connect-dialog");
     const st = $("#online-connect-status", d);
     if (st) { st.textContent = `Opening ${name || projectId}…`; st.className = "online-status"; }
     S.switching = true;
     try {
-      const r = await POST("api/online/open", { project_id: projectId });
+      const body = { project_id: projectId };
+      if (discardForeign) body.discard_foreign = true;
+      let r;
+      try {
+        r = await POST("api/online/open", body);
+      } catch (err) {
+        if (err.status !== 409 || err.code !== "foreign_changes" || discardForeign) throw err;
+        S.switching = false;
+        if (await askDiscardForeign(err.data)) return openProject(projectId, name, true);
+        if (st) { st.textContent = String(err.message || err); st.className = "online-status err"; }
+        return;
+      }
       d.close();
       await refreshStatus();
       if (window.CS.app && window.CS.app.applyRootSwitch) {
@@ -917,9 +990,11 @@
   }
 
   async function logout() {
+    const go = S.active ? await askBeforeLeaving("log out") : { discard: false };
+    if (!go) return;
     S.switching = true;
     try {
-      const r = await POST("api/online/logout", {});
+      const r = await POST("api/online/logout", go.discard ? { discard: true } : {});
       const d = $("#online-sync-dialog");
       if (d && d.open) d.close();
       releaseAll();
@@ -936,9 +1011,12 @@
   }
 
   async function closeOnlineProject() {
+    const go = await askBeforeLeaving("close");
+    if (!go) return;
     S.switching = true;
     try {
-      const r = await POST("api/online/close", {});
+      const r = await POST("api/online/close", go.discard ? { discard: true } : {});
+      if (r && r.discard_error) toast("The unsent changes could not be discarded", "err", r.discard_error);
       const d = $("#online-connect-dialog");
       if (d) d.close();
       releaseAll();

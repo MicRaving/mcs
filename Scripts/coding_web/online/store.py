@@ -31,6 +31,84 @@ from .mirror import Mirror, mirror_dir
 from .syncer import Syncer
 
 
+class ForeignChangesError(OnlineError):
+    """The mirror holds changes another account made and has not sent yet."""
+
+    def __init__(self, username: str, files: list[str], done: int):
+        self.username, self.files, self.done = username, list(files), int(done)
+        n = len(self.files) + self.done
+        super().__init__(
+            f"this mirror holds {n} unsent change(s) of {username!r}; open the project "
+            "as that user to send them, or discard them")
+
+
+def _outbox_path(mirror: Mirror) -> str:
+    return os.path.join(mirror.studio, "outbox.jsonl")
+
+
+def foreign_changes(mirror: Mirror) -> dict:
+    """The unsent changes of the account recorded in *mirror*'s state.
+
+    ``{"username", "files": [paths in the outbox], "done": n queued done marks}``.
+    """
+    from .outbox import Outbox
+
+    files: list[str] = []
+    path = _outbox_path(mirror)
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        files = [e["path"] for e in Outbox(path, fsync=False).entries()]
+    return {"username": mirror.state.get("username"), "files": files,
+            "done": len(mirror.state.get("done_pending") or [])}
+
+
+def discard_foreign_changes(mirror: Mirror, clock=time.time) -> str:
+    """Drop the unsent changes in *mirror* - by moving them aside, never deleting.
+
+    Every file the outbox names is moved to
+    ``.studio/discarded/<time>-<user>/files/<path>`` and its head forgotten, so
+    the next scan cannot queue it again under the new account and the next
+    pull brings the server version back (``stale``).  The journal itself and
+    the queued "Finish paper" marks are kept beside it.  Returns that folder.
+    """
+    import json
+    import re
+    import shutil
+
+    from .outbox import Outbox
+
+    with mirror.lock:
+        st = mirror.state
+        user = re.sub(r"[^A-Za-z0-9._-]+", "_", str(st.get("username") or "unknown"))
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(clock()))
+        dest = os.path.join(mirror.studio, "discarded", f"{stamp}-{user}")
+        os.makedirs(dest, exist_ok=True)
+        path = _outbox_path(mirror)
+        entries = Outbox(path, fsync=False).entries() if os.path.exists(path) else []
+        for e in entries:
+            rel = e["path"]
+            try:
+                full = mirror.abspath(rel)
+            except ValueError:
+                continue
+            if os.path.isfile(full):
+                target = os.path.join(dest, "files", *rel.split("/"))
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.move(full, target)
+            mirror.drop_head(rel)
+            remote = mirror.remote.get(rel)
+            if remote and not remote.get("deleted"):
+                mirror.add_stale(rel)                    # the server version comes back
+        with open(os.path.join(dest, "discarded.json"), "w", encoding="utf-8") as fh:
+            json.dump({"username": st.get("username"), "at": stamp, "files": entries,
+                       "done_pending": list(st.get("done_pending") or [])},
+                      fh, ensure_ascii=False, indent=1)
+        if os.path.exists(path):
+            shutil.move(path, os.path.join(dest, "outbox.jsonl"))
+        st["done_pending"] = []
+        mirror.save()
+    return dest
+
+
 class OnlineStore:
     def __init__(self, base_dir: str | None = None, *, transport_factory=None, app_version: str = "",
                  debounce: float = protocol.PUSH_DEBOUNCE_SECS, interval: float = protocol.SYNC_INTERVAL_SECS,
@@ -279,8 +357,8 @@ class OnlineStore:
             pass
         return list(self.projects_cache)
 
-    def logout(self) -> None:
-        self.close()
+    def logout(self, discard: bool = False) -> None:
+        self.close(discard=discard)
         with self.lock:
             client, server, username = self.client, self.server, self.username
             self.client = None
@@ -295,7 +373,7 @@ class OnlineStore:
     # -- project -----------------------------------------------------------------------
 
     def open(self, project_id: str, start: bool | None = None,
-             analysis_prefetch=False) -> str:
+             analysis_prefetch=False, discard_foreign: bool = False) -> str:
         """Open (create) the mirror of *project_id*; returns its path.
 
         Works offline when the mirror already exists (permissions come from
@@ -305,6 +383,11 @@ class OnlineStore:
         analysis run reads.  It is a bool or a callable taking the member
         record (``me()``) and answering whether this member holds the
         analysis right (``studio_state.may_run_analysis_for``).
+
+        A mirror that holds another account's unsent changes raises
+        :class:`ForeignChangesError` (the page then offers to switch back or
+        to discard them); ``discard_foreign=True`` moves them aside first
+        (:func:`discard_foreign_changes`) - nothing is deleted.
         """
         client = self._require_client()
         self.close()
@@ -319,12 +402,11 @@ class OnlineStore:
         with mirror.lock:
             st = mirror.state
             if st.get("username") and st["username"] != self.username and st.get("project_id"):
-                outbox_path = os.path.join(mirror.studio, "outbox.jsonl")
-                queued = bool(st.get("done_pending"))
-                if queued or (os.path.exists(outbox_path) and os.path.getsize(outbox_path) > 0):
-                    raise OnlineError(
-                        f"this mirror holds unpushed changes of {st['username']!r}; "
-                        "log in as that user to push them first")
+                foreign = foreign_changes(mirror)
+                if foreign["files"] or foreign["done"]:
+                    if not discard_foreign:
+                        raise ForeignChangesError(st["username"], foreign["files"], foreign["done"])
+                    discard_foreign_changes(mirror)
             st["server"], st["project_id"], st["username"] = self.server, project_id, self.username
         info = None
         try:
@@ -362,7 +444,9 @@ class OnlineStore:
             syncer.start()
         return mirror.root
 
-    def close(self) -> None:
+    def close(self, discard: bool = False) -> None:
+        """Close the open project; ``discard=True`` first moves its unsent
+        changes aside (:func:`discard_foreign_changes`), after the sync stopped."""
         with self.lock:
             syncer, mirror, client = self.syncer, self.mirror, self.client
             self.syncer = None
@@ -375,6 +459,8 @@ class OnlineStore:
                 pass
         if mirror:
             mirror.save()
+            if discard:
+                discard_foreign_changes(mirror, clock=self.clock)
         closer = getattr(client, "close", None)
         if mirror and closer is not None:
             try:

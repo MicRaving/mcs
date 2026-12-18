@@ -52,7 +52,7 @@ from online.errors import (
     RateLimitedError,
     ServerError,
 )
-from online.store import OnlineStore
+from online.store import ForeignChangesError, OnlineStore
 
 from studio_state import S, analysis_right, log, may_run_analysis_for, prefetch_progress, run_analysis_locally
 
@@ -678,7 +678,10 @@ def api_join():
         return _err(getattr(exc, "code", "") or "error", str(exc), 400)
     project_id = (projects[0]["id"] if projects else store.client.project_id)
     try:
-        root = store.open(project_id, analysis_prefetch=may_run_analysis_for)
+        root = store.open(project_id, analysis_prefetch=may_run_analysis_for,
+                          discard_foreign=bool(payload.get("discard_foreign")))
+    except ForeignChangesError as exc:
+        return _foreign_err(exc)
     except AuthError as exc:
         return _err("unauthorized", str(exc), 401)
     except OfflineError as exc:
@@ -1083,7 +1086,10 @@ def api_open():
     if store is None or store.client is None:
         return _err("unauthorized", "connect to a server first", 401)
     try:
-        root = store.open(project_id, analysis_prefetch=may_run_analysis_for)
+        root = store.open(project_id, analysis_prefetch=may_run_analysis_for,
+                          discard_foreign=bool(payload.get("discard_foreign")))
+    except ForeignChangesError as exc:
+        return _foreign_err(exc)
     except AuthError as exc:
         return _err("unauthorized", str(exc), 401)
     except OfflineError as exc:
@@ -1151,7 +1157,21 @@ def _remember(store):
     return _public(conn)
 
 
-def reopen_saved(conn_id, *, source="user"):
+def _foreign_body(exc, connection=None):
+    """409: the mirror holds another account's unsent changes (the page asks
+    whether to discard them; ``discard_foreign`` on the retry)."""
+    body = {"error": "foreign_changes", "message": str(exc), "username": exc.username,
+            "files": exc.files[:50], "n_files": len(exc.files), "done": exc.done}
+    if connection is not None:
+        body["connection"] = connection
+    return body
+
+
+def _foreign_err(exc):
+    return jsonify(_foreign_body(exc)), 409
+
+
+def reopen_saved(conn_id, *, source="user", discard_foreign=False):
     """Reconnect and open a saved connection without asking.
 
     Returns ``(ok, payload, status)``; on a refused/missing secret the payload
@@ -1173,7 +1193,10 @@ def reopen_saved(conn_id, *, source="user"):
                                 url=conn.get("url"), folder=conn.get("folder") or "",
                                 webdav_root=conn.get("webdav_root"),
                                 login=conn.get("login"), invite_id=conn.get("invite_id"))
-        root = store.open(conn.get("project_id"), analysis_prefetch=may_run_analysis_for)
+        root = store.open(conn.get("project_id"), analysis_prefetch=may_run_analysis_for,
+                          discard_foreign=discard_foreign)
+    except ForeignChangesError as exc:
+        return False, _foreign_body(exc, _public(conn)), 409
     except (AuthError, NotConnectedError) as exc:
         message = str(exc) or "sign in again"
         if isinstance(exc, AuthError) and conn.get("login") == "link":
@@ -1233,7 +1256,7 @@ def api_reopen():
     if not conn_id:
         return _err("bad_request", "id is required", 400)
     _REOPEN["failed"] = None
-    ok, body, status = reopen_saved(conn_id)
+    ok, body, status = reopen_saved(conn_id, discard_foreign=bool(payload.get("discard_foreign")))
     return jsonify(body), status
 
 
@@ -1261,12 +1284,16 @@ def api_forget_connection(conn_id):
 def api_close():
     from studio_state import set_last_project_local
 
+    payload = request.get_json(force=True, silent=True) or {}
+    discard_error = None
     store = _STORE
     if store is not None:
         try:
-            store.close()
-        except Exception:  # noqa: BLE001 - closing must not fail the request
-            pass
+            store.close(discard=bool(payload.get("discard")))
+        except Exception as exc:  # noqa: BLE001 - closing must not fail the request
+            if payload.get("discard"):
+                discard_error = str(exc)
+                log(f"discarding unsent changes failed: {exc!r}")
     root = S.clear_online()
     _ACTIVE.clear()
     try:
@@ -1274,7 +1301,7 @@ def api_close():
     except Exception:  # noqa: BLE001
         pass
     log(f"online project closed -> {root}")
-    return jsonify({"root": root, "status": _local_status()})
+    return jsonify({"root": root, "status": _local_status(), "discard_error": discard_error})
 
 
 @bp.post("/api/online/logout")
@@ -1282,6 +1309,7 @@ def api_logout():
     """Log out: close the project and remove the stored token/app password."""
     from studio_state import set_last_project_local
 
+    payload = request.get_json(force=True, silent=True) or {}
     store = _STORE
     if store is not None:
         pid = None
@@ -1291,7 +1319,7 @@ def api_logout():
             pass
         server, username = store.server, store.username
         try:
-            store.logout()
+            store.logout(discard=bool(payload.get("discard")))
         except Exception:  # noqa: BLE001
             pass
         try:
