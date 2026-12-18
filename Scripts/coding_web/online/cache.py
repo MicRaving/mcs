@@ -46,6 +46,9 @@ class Cache:
         self.mirror = mirror
         self.outbox = outbox
         self.clock = clock
+        #: keep the ``Datasets/`` inputs of a local analysis run (set by the store
+        #: when the member may run the analysis); they then never count as LRU.
+        self.keep_analysis = False
         with mirror.lock:
             c = mirror.state.setdefault("cache", {})
             c.setdefault("limit_mb", protocol.DEFAULT_CACHE_MB)
@@ -103,10 +106,16 @@ class Cache:
             return "pinned"
         if rel.startswith("Supplements/"):
             return "supplement"
+        if self.keep_analysis and rel.startswith("Datasets/") and fc.kind == "shared":
+            # the inputs of a local analysis run: fetched on purpose (analysis
+            # right), so the LRU limit must not evict them again - otherwise
+            # every open re-downloads ~2 GB and the sync thread evicts it file by
+            # file (2026-12-18: the app could not open the project for hours).
+            return "analysis"
         return "lru"
 
     def protected(self, rel: str) -> bool:
-        if self.tier(rel) in ("core", "pinned"):
+        if self.tier(rel) in ("core", "pinned", "analysis"):
             return True
         if rel in self.outbox:
             return True
@@ -119,7 +128,7 @@ class Cache:
             self._c["evicted"].pop(rel, None)
 
     def usage(self) -> dict:
-        out = {"core": 0, "pinned": 0, "lru": 0, "supplement": 0}
+        out = {"core": 0, "pinned": 0, "lru": 0, "supplement": 0, "analysis": 0}
         with self.mirror.lock:
             heads = dict(self.mirror.heads)
         for rel, h in heads.items():
@@ -143,8 +152,13 @@ class Cache:
         rows.sort()
         return rows
 
-    def evict(self, rel: str) -> bool:
-        """Evict one downloaded file; refuses protected or locally modified files."""
+    def evict(self, rel: str, save: bool = True) -> bool:
+        """Evict one downloaded file; refuses protected or locally modified files.
+
+        ``save=False`` leaves writing the state to the caller (:meth:`enforce`
+        evicts many files and saves once: the state file is megabytes on a big
+        project, and a save per file held the mirror lock for hours).
+        """
         if self.protected(rel):
             return False
         if self.mirror.local_state(rel) == "modified":
@@ -153,12 +167,16 @@ class Cache:
             self.mirror.heads.pop(rel, None)
             self._c["atime"].pop(rel, None)
             self._c["evicted"][rel] = self.clock()
-            self.mirror.save()
+            if save:
+                self.mirror.save()
         try:
             os.unlink(self.mirror.abspath(rel))
         except FileNotFoundError:
             pass
         return True
+
+    #: :meth:`enforce` writes the state at most once per this many evictions.
+    EVICT_SAVE_EVERY = 500
 
     def enforce(self, limit_bytes: int | None = None) -> list[str]:
         """Evict least-recently-used files until the evictable tiers fit the limit."""
@@ -166,12 +184,23 @@ class Cache:
         rows = self.evictable()
         total = sum(r[2] for r in rows)
         evicted = []
-        for _atime, rel, size in rows:
-            if total <= limit:
-                break
-            if self.evict(rel):
-                evicted.append(rel)
-                total -= size
+        unsaved = 0
+        try:
+            for _atime, rel, size in rows:
+                if total <= limit:
+                    break
+                if self.evict(rel, save=False):
+                    evicted.append(rel)
+                    total -= size
+                    unsaved += 1
+                    if unsaved >= self.EVICT_SAVE_EVERY:
+                        with self.mirror.lock:
+                            self.mirror.save()
+                        unsaved = 0
+        finally:
+            if unsaved:
+                with self.mirror.lock:
+                    self.mirror.save()
         return evicted
 
     def clear(self) -> list[str]:

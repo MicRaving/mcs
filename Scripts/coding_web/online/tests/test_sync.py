@@ -407,6 +407,42 @@ def test_lru_eviction_respects_pins_core_and_is_not_a_delete(server, make_node):
     assert own.exists("Papers/PIN.pdf") and not own.exists("Papers/P3.pdf")
 
 
+def test_enforce_saves_the_state_once_not_per_evicted_file(server, make_node, monkeypatch):
+    """2026-12-18: a save per evicted file (an 8 MB state) held the mirror lock
+    for hours, so /api/papers never answered and the project could not open."""
+    for i in range(12):
+        server.put_file(PID, f"Papers/E{i}.pdf", b"%PDF" + b"x" * 400)
+    own = make_node("own")
+    assert own.tick()
+    for i in range(12):
+        own.store.ensure_local(f"Papers/E{i}.pdf")
+    cache = own.store.syncer.cache
+    saves = []
+    real = cache.mirror.save
+    monkeypatch.setattr(cache.mirror, "save", lambda *a, **k: (saves.append(1), real(*a, **k))[1])
+    evicted = cache.enforce(0)
+    assert len(evicted) == 12
+    assert len(saves) == 1
+    assert all(not own.exists(f"Papers/E{i}.pdf") for i in range(12))
+
+
+def test_analysis_inputs_are_kept_when_the_member_may_run_the_analysis(server, make_node):
+    """The prefetched Datasets/ inputs of a local run are not LRU: evicting them
+    made every open download ~2 GB and evict it again (2026-12-18)."""
+    rel = "Datasets/K1/K1 - harmonized.csv"
+    server.put_file(PID, rel, b"pid,dv\n" + b"1,2\n" * 500)
+    own = make_node("own")
+    assert own.tick()
+    own.store.ensure_local(rel)
+    cache = own.store.syncer.cache
+    assert cache.tier(rel) == "lru"                 # no analysis right asked: ordinary LRU
+    cache.keep_analysis = True
+    assert cache.tier(rel) == "analysis" and cache.protected(rel)
+    cache.enforce(0)
+    assert own.exists(rel)
+    assert cache.usage()["analysis"] > 0
+
+
 # --- 7. visibility epoch ---------------------------------------------------------------------------
 
 def test_done_mark_changes_epoch_and_reveals_hidden_file(server, make_node):

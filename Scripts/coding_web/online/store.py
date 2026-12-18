@@ -352,6 +352,7 @@ class OnlineStore:
             pass
         if callable(analysis_prefetch):      # asked with the member record: the right decides
             analysis_prefetch = bool(analysis_prefetch(self.me()))
+        syncer.cache.keep_analysis = bool(analysis_prefetch)
         if analysis_prefetch:
             try:
                 self.prefetch_analysis()
