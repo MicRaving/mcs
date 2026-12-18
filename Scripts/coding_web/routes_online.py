@@ -1623,7 +1623,7 @@ def api_conflict_resolve(store, cid):
 
 def _cache_payload(settings):
     usage = settings.get("usage") or {}
-    used = sum(int(usage.get(k) or 0) for k in ("core", "pinned", "lru", "supplement"))
+    used = sum(int(usage.get(k) or 0) for k in ("core", "pinned", "lru", "supplement", "analysis"))
     payload = {"limit_mb": settings.get("limit_mb"),
                "used_mb": round(used / (1024 * 1024), 1),
                "supplements": bool(settings.get("supplements")),
