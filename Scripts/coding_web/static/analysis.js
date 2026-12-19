@@ -20,7 +20,8 @@
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
     transfer: false,      // show the transfer outcomes' own pool
     preferParts: false,   // pool the parts of a total instead of the total (next recompute)
-    model: "bayes",       // default estimation; an explicit choice is remembered (cs.an.model)
+    model: "freq",        // default estimation (multilevel REML) until the Bayesian model is
+                          // three-level too; an explicit Bayes choice is remembered (cs.an.model)
     muSd: 10,
     tauSd: 0.5,
     tauPrior: "half-normal",
@@ -392,8 +393,9 @@
     const note = $("#an-model-note");
     if (note) {
       note.textContent = state.model === "bayes"
-        ? "Posterior mean and 95% credible interval of a single-level model, P(effect > 0) and Bayes " +
-          "factors, computed live from the saved effect tables (nothing to run). The three question " +
+        ? "Posterior mean and 95% credible interval of a SINGLE-LEVEL model: every contrast counts as " +
+          "independent, so the interval is narrower and the Bayes factors are larger than the data " +
+          "support. A sensitivity view until the three-level Bayesian model is in. The three question " +
           "cards stay multilevel (REML)."
         : "Multilevel (the headline), single-level (DL) and robust-variance (RVE) estimates.";
     }
@@ -405,9 +407,9 @@
   // while "More..." is closed.  [label, how to undo it, what it does]
   function changedSettings() {
     const out = [];
-    if (state.model === "freq") {
-      out.push(["Frequentist", () => { state.model = "bayes"; savePref(MODEL_PREF, null); },
-        "Estimation is frequentist (the default is Bayes). Click to return to Bayes."]);
+    if (state.model === "bayes") {
+      out.push(["Bayes (single-level)", () => { state.model = "freq"; savePref(MODEL_PREF, null); },
+        "Estimation is a single-level Bayesian model (the default is frequentist multilevel). Click to return."]);
     }
     if (state.model === "bayes" && (state.muSd !== 10 || state.tauSd !== 0.5 || state.tauPrior !== "half-normal")) {
       out.push([`Priors: μ N(0, ${state.muSd}²), τ ${state.tauPrior}(${state.tauSd})`,
@@ -2290,7 +2292,7 @@
     $$("#an-model-switch button").forEach((b) => b.addEventListener("click", () => {
       state.model = b.dataset.model;
       // Bayes is the default; only an explicit change to the other reading is remembered
-      savePref(MODEL_PREF, state.model === "bayes" ? null : state.model);
+      savePref(MODEL_PREF, state.model === "freq" ? null : state.model);
       selectionChanged();
     }));
     $("#an-mu-prior")?.addEventListener("change", (e) => {
@@ -2375,7 +2377,7 @@
     try {
       const m = localStorage.getItem(MODEL_PREF);
       if (m === "freq" || m === "bayes") state.model = m;
-    } catch { /* default: Bayes */ }
+    } catch { /* default: frequentist */ }
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
     if (saved === "harmonizer" || saved === "summary") saved = "coding";   // retired tabs

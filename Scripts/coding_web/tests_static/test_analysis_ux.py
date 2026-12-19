@@ -65,26 +65,28 @@ def test_every_option_has_a_hint_line_and_every_existing_control_survives():
         assert f'id="{ident}"' in more
 
 
-def test_bayes_is_the_default_and_only_an_explicit_choice_is_remembered():
-    assert re.search(r'model:\s*"bayes"', JS)
+def test_frequentist_is_the_default_and_only_an_explicit_choice_is_remembered():
+    """Owner decision 2026-12-19: Frequentist (multilevel) stays the default until the
+    Bayesian model is three-level; the app's Bayes is single-level for now."""
+    assert re.search(r'model:\s*"freq"', JS)
     assert 'const MODEL_PREF = "cs.an.model"' in JS
     # reading: only the two known values are accepted from storage
     assert 'if (m === "freq" || m === "bayes") state.model = m;' in JS
-    # writing: Bayes (the default) clears the key, the other reading is stored
-    assert 'savePref(MODEL_PREF, state.model === "bayes" ? null : state.model)' in JS
-    # the switch lists Bayes first and marks it active in the markup
+    # writing: Frequentist (the default) clears the key, an explicit Bayes is stored
+    assert 'savePref(MODEL_PREF, state.model === "freq" ? null : state.model)' in JS
+    # the switch lists Frequentist first and marks it active; Bayes says it is single-level
     sw = _section('id="an-model-switch"', "</div>")
-    assert sw.index('data-model="bayes"') < sw.index('data-model="freq"')
-    assert 'data-model="bayes" class="active"' in sw
+    assert sw.index('data-model="freq"') < sw.index('data-model="bayes"')
+    assert 'data-model="freq" class="active"' in sw
+    assert "Bayes (single-level)" in sw
 
 
-def test_chips_name_every_non_default_setting_and_frequentist_is_one_of_them():
-    for chip in ('"Frequentist"', '"Credibility outcomes only"', '"Author exclusions ignored"',
+def test_chips_name_every_non_default_setting_and_bayes_is_one_of_them():
+    for chip in ('"Bayes (single-level)"', '"Credibility outcomes only"', '"Author exclusions ignored"',
                  '"Fully-within studies included"', '"Transfer outcomes shown"',
                  '"Parts instead of totals"'):
         assert chip in JS, chip
-    assert 'state.model === "freq"' in JS[JS.index("function changedSettings"):]
-    assert 'state.model === "bayes") out.push(["Bayesian"' not in JS     # the default is no chip
+    assert 'state.model === "bayes"' in JS[JS.index("function changedSettings"):]
 
 
 def test_the_transfer_pool_is_computed_from_its_own_card_without_a_recompute():
