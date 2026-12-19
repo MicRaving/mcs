@@ -27,7 +27,7 @@ SERVER_VERSION = "0.1.0"
 _FALLBACK_PROTOCOL_VERSION = 1
 _FALLBACK_STAGES = ("abstract", "fulltext", "coding")
 _FALLBACK_TASKS = ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
-_FALLBACK_ROLES = ("owner", "coder", "viewer", "contributor")
+_FALLBACK_ROLES = ("owner", "coder", "viewer", "contributor", "author")
 
 
 def _load_shared_protocol():

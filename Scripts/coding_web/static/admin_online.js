@@ -313,8 +313,10 @@
     const scroller = s.container.closest(".st-body");
     const top = scroller ? scroller.scrollTop : 0;
     clearTimeout(s.pollTimer);
+    s.authorPapers = null;
     s.container.replaceChildren(
-      generalCard(), collaboratorsCard(), overlapCard(), runCard(), auditCard());
+      generalCard(), collaboratorsCard(), ...(data.kind === "nextcloud" ? [authorsCard()] : []),
+      overlapCard(), runCard(), auditCard());
     if (scroller) scroller.scrollTop = top;
   }
 
@@ -674,7 +676,8 @@
             a.remove();
             setTimeout(() => URL.revokeObjectURL(url), 5000);
           })),
-        muted("It opens the project like a password does, so send it to this person only."));
+        muted("It opens the project like a password does, so send it to this person only."),
+        inv.note ? muted(inv.note) : null);
     }
     box.foot.append(button("Close", "ghost", box.close));
   }
@@ -819,6 +822,193 @@
     box.foot.append(button("Cancel", "ghost", box.close), save);
     draw();
     search.focus();
+  }
+
+  /* ------------------------------------------------------------ Authors */
+
+  // The authors of included papers (Nextcloud projects).  Each author gets a
+  // SEPARATE folder beside the project with only their papers and a share link of
+  // its own, so they can neither see other papers nor reach the project.  They
+  // see the Coding and Harmonization tabs and suggest corrections in their own
+  // files; "Fetch suggestions" brings those into the project (Agreement tab).
+  const AUTHOR_STATUS = {
+    active: ["active", null],
+    incomplete: ["not finished: use Update papers", "warn"],
+    withdrawn: ["access withdrawn", "danger"],
+  };
+  const AUTHOR_NOTE = "This invitation opens a folder with only this author's papers, in the Coding and "
+    + "Harmonization tabs. Their corrections reach you when you choose “Fetch suggestions”.";
+
+  async function authorPapers() {
+    if (!state.authorPapers) {
+      const [allowed, all] = await Promise.all([
+        api(`${API}/authors/papers`),
+        api("api/papers").catch(() => ({ papers: [] })),
+      ]);
+      const info = new Map(((all && all.papers) || []).map((p) => [p.key, p]));
+      state.authorPapers = ((allowed && allowed.papers) || []).map((k) => {
+        const p = info.get(k) || {};
+        return { key: k, title: p.name && p.name !== k ? String(p.name) : "", included: !p.fulltext_excluded };
+      });
+    }
+    return state.authorPapers;
+  }
+
+  // A searchable multi-select of papers; `initial` are the keys that start selected.
+  function paperPicker(papers, initial) {
+    const picked = new Set(initial || []);
+    const search = el("input", { class: "input", type: "search", placeholder: "Search papers…", "aria-label": "Search papers" });
+    const only = el("input", { type: "checkbox", checked: true });
+    const count = el("span", { class: "oa-muted", "aria-live": "polite" });
+    const list = el("div", { class: "oa-picker", role: "group", "aria-label": "Papers" });
+    let shown = [];
+    const tell = () => { count.textContent = `${plural(picked.size, "paper")} selected, ${shown.length} shown`; };
+    const draw = () => {
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      shown = papers.filter((p) => words.every((w) => `${p.key} ${p.title}`.toLowerCase().includes(w))
+        && (!only.checked || p.included || picked.has(p.key)));
+      list.replaceChildren(...(shown.length ? shown.map((p) => {
+        const cb = el("input", { type: "checkbox", checked: picked.has(p.key) });
+        cb.addEventListener("change", () => { if (cb.checked) picked.add(p.key); else picked.delete(p.key); tell(); });
+        return el("label", { class: "oa-pick" }, cb, el("span", { text: p.key }),
+          p.title ? el("span", { class: "oa-hint", text: p.title }) : null,
+          p.included ? null : el("span", { class: "oa-hint", text: "excluded at full text" }));
+      }) : [muted("No paper matches.")]));
+      tell();
+    };
+    search.addEventListener("input", draw);
+    only.addEventListener("change", draw);
+    const node = el("div", null,
+      el("div", { class: "oa-inline-form" }, search, el("label", { class: "oa-check" }, only, "Included papers only")),
+      el("div", { class: "oa-actions-row" },
+        button("Select all shown", "ghost", () => { shown.forEach((p) => picked.add(p.key)); draw(); }),
+        button("Clear all shown", "ghost", () => { shown.forEach((p) => picked.delete(p.key)); draw(); }),
+        count),
+      list);
+    draw();
+    return { node, keys: () => [...picked], focus: () => search.focus() };
+  }
+
+  async function authorInviteDialog() {
+    const papers = await run(null, authorPapers);
+    if (!papers) return;
+    const box = dialog("Invite an author", { wide: true });
+    const name = el("input", { class: "input", type: "text", autocomplete: "off", placeholder: "Anna Berger", maxlength: "80" });
+    const pick = paperPicker(papers, []);
+    const err = el("p", { class: "oa-error", role: "alert", hidden: true });
+    const go = button("Create workspace and invitation", "primary");
+    go.addEventListener("click", async () => {
+      err.hidden = true;
+      const keys = pick.keys();
+      const fail = (m, n) => { err.textContent = m; err.hidden = false; if (n) n.focus(); };
+      if (!name.value.trim()) return fail("Type the author's name.", name);
+      if (!keys.length) return fail("Choose the papers this author contributed to.");
+      go.disabled = true;
+      go.textContent = "Creating…";
+      try {
+        const made = await api(`${API}/authors`, { method: "POST", body: { name: name.value.trim(), keys } });
+        box.close();
+        reload();
+        invitationDialog({ kind: "nextcloud", member: made.member, code: made.invitation,
+          filename: made.filename, note: AUTHOR_NOTE });
+      } catch (e) {
+        fail(explain(e));
+        go.disabled = false;
+        go.textContent = "Create workspace and invitation";
+      }
+    });
+    box.body.append(
+      muted("The author gets a separate folder with only these papers, their settled coding as a starting point, "
+        + "and their own share link. They see the Coding and Harmonization tabs, cannot run analyses and cannot see other papers."),
+      field("Author's name", name), el("h4", { text: "Their papers" }), pick.node, err);
+    box.foot.append(button("Cancel", "ghost", box.close), go);
+    name.focus();
+  }
+
+  async function authorUpdateDialog(a) {
+    const papers = await run(null, authorPapers);
+    if (!papers) return;
+    const box = dialog(`Papers of ${a.name}`, { wide: true });
+    const known = new Set(papers.map((p) => p.key));
+    const all = papers.concat((a.keys || []).filter((k) => !known.has(k)).map((k) => ({ key: k, title: "", included: true })));
+    const pick = paperPicker(all, a.keys || []);
+    const err = el("p", { class: "oa-error", role: "alert", hidden: true });
+    const go = button("Update", "primary");
+    go.addEventListener("click", async () => {
+      const keys = pick.keys();
+      if (!keys.length) { err.textContent = "Keep at least one paper."; err.hidden = false; return; }
+      const gone = (a.keys || []).filter((k) => !keys.includes(k));
+      if (gone.length && !await confirmed(`Take ${plural(gone.length, "paper")} away from ${a.name}?`,
+        "They move to a “_removed” folder in the workspace and disappear from the author's app. Nothing is deleted.",
+        "Update", true)) return;
+      const r = await run(go, () => api(`${API}/authors/${enc(a.id)}/update`, { method: "POST", body: { keys } }));
+      if (!r) return;
+      box.close();
+      reload();
+      notify(`${a.name}: ${plural((r.added || []).length, "paper")} added, ${plural((r.removed || []).length, "paper")} removed, `
+        + `${plural(r.copied || 0, "file")} refreshed`);
+    });
+    box.body.append(
+      muted("Choose the papers this author keeps. Files are refreshed from the project; the author's own coding files are never overwritten."),
+      pick.node, err);
+    box.foot.append(button("Cancel", "ghost", box.close), go);
+    pick.focus();
+  }
+
+  async function authorFetch(a, btn) {
+    const r = await run(btn, () => api(`${API}/authors/${enc(a.id)}/fetch`, { method: "POST", body: {} }));
+    if (!r) return;
+    const skipped = (r.skipped || []).length;
+    notify(r.changed
+      ? `${plural(r.changed, "file")} from ${a.name} added to the project: compare them in the Agreement tab`
+        + (skipped ? ` (${plural(skipped, "file")} skipped)` : "")
+      : `Nothing new from ${a.name}` + (skipped ? ` (${plural(skipped, "file")} skipped)` : ""));
+    reload();
+  }
+
+  async function authorInvitation(a) {
+    const inv = await run(null, () => api(`${API}/authors/${enc(a.id)}/invitation`));
+    if (inv) invitationDialog({ kind: "nextcloud", member: inv.member, code: inv.invitation,
+      filename: inv.filename, note: AUTHOR_NOTE });
+  }
+
+  function authorRow(a) {
+    const [text, tone] = AUTHOR_STATUS[a.status] || [String(a.status || ""), null];
+    const withdrawn = a.status === "withdrawn";
+    const fetchBtn = button("Fetch suggestions", "", () => authorFetch(a, fetchBtn));
+    const update = button("Update papers…", "", () => authorUpdateDialog(a));
+    const invite = withdrawn ? null : button("Invitation", "", () => authorInvitation(a));
+    const withdraw = withdrawn ? null : button("Withdraw", "danger", async () => {
+      if (!await confirmed(`Withdraw ${a.name}'s access?`,
+        "The share link is deleted, so the author can no longer open the workspace. The folder and everything the "
+        + "author wrote stay; you can still fetch their suggestions.", "Withdraw", true)) return;
+      if (await run(withdraw, () => api(`${API}/authors/${enc(a.id)}`, { method: "DELETE" }), `${a.name}'s access was withdrawn`)) reload();
+    });
+    const when = a.last_author_change
+      ? fmtTime(a.last_author_change) : a.error ? "" : "no changes yet";
+    return el("tr", { "data-author": a.id },
+      el("td", null, el("b", { text: a.name }),
+        el("div", { class: "oa-hint" }, `file tag ${a.tag} `, text ? badge(text, tone) : null)),
+      el("td", null, el("span", { title: (a.keys || []).join("\n"), text: plural((a.keys || []).length, "paper") })),
+      el("td", null, when, a.error ? el("div", { class: "oa-error", text: a.error }) : null,
+        a.last_fetch ? el("div", { class: "oa-hint", text: `fetched ${fmtTime(a.last_fetch)}` }) : null),
+      el("td", { class: "oa-actions" }, el("div", null, fetchBtn, update, invite, withdraw)));
+  }
+
+  function authorsCard() {
+    const body = el("div", { "aria-live": "polite" }, muted("Loading…"));
+    const add = button("Invite an author…", "primary", () => authorInviteDialog());
+    const s = state;
+    api(`${API}/authors`).then((d) => {
+      if (state !== s || !body.isConnected) return;
+      if (d.supported === false) { body.replaceChildren(muted(d.reason || "Not available for this project.")); add.disabled = true; return; }
+      const rows = d.authors || [];
+      body.replaceChildren(rows.length
+        ? table(["Author", "Papers", "Last change by the author", ""], rows.map(authorRow))
+        : muted("No author has been invited yet."));
+    }).catch((e) => { if (body.isConnected) body.replaceChildren(el("p", { class: "oa-error", role: "alert", text: explain(e) })); });
+    return card("authors", "Authors",
+      "Authors of included papers see only their own papers and suggest corrections.", add, body);
   }
 
   /* -- the Nextcloud share link behind the invitations */

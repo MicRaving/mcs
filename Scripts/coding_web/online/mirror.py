@@ -183,6 +183,9 @@ class Permissions:
             return True
         if self.role in protocol.READONLY_ROLES:
             return False
+        if self.role in protocol.OWNED_ONLY_ROLES:
+            # an author: their own tag files, never a shared file, whatever the tasks
+            return fc.kind == "owned" and fc.tag in self.tags
         if fc.kind == "owned":
             return fc.tag in self.tags
         if fc.kind == "shared":

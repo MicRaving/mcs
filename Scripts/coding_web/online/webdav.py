@@ -557,7 +557,9 @@ class WebDAV:
         except ET.ParseError:
             return []
         out: list[Prop] = []
-        base = self.base_path or ""
+        # the hrefs are compared after unquoting, so the base must be unquoted too: a
+        # folder name with a space (``Proj - authors``) is ``%20`` in the base URL
+        base = urllib.parse.unquote(self.base_path or "")
         for node in root.findall(f"{DAV_NS}response"):
             href = (node.findtext(f"{DAV_NS}href") or "").strip()
             if not href:

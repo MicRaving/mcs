@@ -107,6 +107,19 @@ class TestRules:
         assert self.can("analysis", _status("viewer", ["analysis"]))
         assert self.can("screening", _status("viewer", ["abstract"]))
 
+    def test_an_author_sees_coding_and_harmonization_only(self):
+        # whatever tasks the row carries (a wide grant must not open more tabs)
+        for tasks in (["coding", "harmonize"], [], ["analysis", "settle", "reproduce",
+                                                     "abstract", "fulltext", "coding", "harmonize"]):
+            status = _status("author", tasks)
+            assert {v for v in ORDER if self.can(v, status)} == {
+                "home", "coding", "coverage", "settings"}
+            for hidden in ("screening", "agreement", "reproduction", "analysis", "scheme"):
+                assert not self.can(hidden, status)
+        status = _status("author", ["coding", "harmonize"])
+        assert _eval("R.resolve('analysis', ctx.status, ctx.order)", status=status, order=ORDER) == "coding"
+        assert _eval("R.canSee('something_new', ctx.status)", status=status) is False
+
     def test_a_hidden_view_falls_back_to_the_first_visible_content_tab(self):
         status = _status("coder", ["harmonize"])
         got = _eval("R.resolve('analysis', ctx.status, ctx.order)", status=status, order=ORDER)

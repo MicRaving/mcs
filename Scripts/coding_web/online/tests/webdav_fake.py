@@ -253,6 +253,7 @@ class _Handler(BaseHTTPRequestHandler):
         # PROPFIND body would be parsed as the next request line
         self._stripped = None
         self._public_token = None
+        self._share_base = ""
         self._dav_prefix = ""
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -309,7 +310,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(401, b"unauthorized", {"WWW-Authenticate": 'Basic realm="share"'})
                 return None
             self._public_token = token
-            self._stripped = "/" + inner
+            # a share of a sub-folder (an author workspace) serves THAT folder as its root
+            self._share_base = str(share.get("path") or "").strip("/")
+            self._stripped = "/" + (self._share_base + "/" if self._share_base else "") + inner
         # the OCS sharing API (share-link projects)
         if path.startswith("/ocs/"):
             self._ocs(path, split.query)
@@ -458,6 +461,8 @@ class _Handler(BaseHTTPRequestHandler):
                   else (self._dav_prefix or ""))
         for path, is_dir, st in rows:
             rel = self.state.rel(path)
+            if self._share_base:
+                rel = rel[len(self._share_base):].lstrip("/") if rel.startswith(self._share_base) else rel
             href = prefix + ("/" + urllib.parse.quote(rel) if rel else "/")
             if self.state.fast_etags and not is_dir:
                 etag = self.state._file_etag(rel, st)
@@ -770,6 +775,8 @@ class _Handler(BaseHTTPRequestHandler):
                        self._dav_prefix or ""):
             if marker and dest_path.startswith(marker):
                 dest_path = dest_path[len(marker):] or "/"
+                if self._share_base and marker.startswith("/public.php"):
+                    dest_path = "/" + self._share_base + dest_path
                 break
         dest = self.state.full(dest_path)
         if not os.path.exists(src):

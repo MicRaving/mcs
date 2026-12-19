@@ -248,6 +248,12 @@ ANALYSIS_REFUSED = ("This online project's analyses may only be run by members t
                     "admin has allowed to: ask the project admin to grant the analysis right "
                     "(project settings > the person > \"Run analyses\").")
 
+#: Shown to an author-role member (a paper's author in a separate workspace):
+#: no task can grant them the analysis.
+ANALYSIS_REFUSED_AUTHOR = ("This is an author workspace: it holds only the papers you contributed "
+                           "to, so analyses cannot be run from it. You can review and suggest "
+                           "corrections in the Coding and Harmonization tabs.")
+
 
 def online_project_has_server():
     """Whether the open online project is served by a studio server.
@@ -300,6 +306,9 @@ def analysis_right_for(me):
         return {"allowed": True, "reason": "", "source": "env"}
     if me.get("role") == "owner":
         return {"allowed": True, "reason": "", "source": "owner"}
+    if me.get("role") == "author":
+        # no task grants an author the analysis (owner decision 2026-12-19)
+        return {"allowed": False, "reason": ANALYSIS_REFUSED_AUTHOR, "source": "author"}
     if ANALYSIS_TASK in (me.get("tasks") or []):
         return {"allowed": True, "reason": "", "source": "granted"}
     return {"allowed": False, "reason": ANALYSIS_REFUSED, "source": "missing"}

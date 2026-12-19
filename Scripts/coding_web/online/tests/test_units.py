@@ -163,6 +163,23 @@ def test_permissions_mirror_can_write():
     assert not contributor.can_write("Results/metaanalysis.xlsx")
 
 
+def test_an_author_writes_only_the_owned_files_of_their_own_tags():
+    # every task a row could hold: still only the author's own tag files
+    author = Permissions("author", ("Fe",), tuple(protocol.TASKS))
+    assert author.can_write("Codings/K - Fe.json") and author.can_write("Codings/K - Fe.md")
+    assert author.can_write("Codings/K - harmonizer - Fe.json")
+    assert author.can_write("Codings/K - assignments - Fe.json")
+    assert not author.can_write("Codings/K - SB.json")                       # somebody else's tag
+    assert not author.can_write("Extraction/K.json")                         # shared (settle)
+    assert not author.can_write("Datasets/K/K - variable_assignments.csv")   # shared (harmonize)
+    assert not author.can_write("Datasets/K/K - harmonized.csv")             # shared (reproduce)
+    assert not author.can_write("Reproduction/K.md")
+    assert not author.can_write("Screening/fulltext_agreed.json")            # derived
+    assert not author.can_write("Project/authors.json")                      # admin
+    assert not author.can_write("Papers/K.pdf")                              # immutable
+    assert not author.can_write("Results/x.xlsx") and not author.can_write(".studio/members.json")
+
+
 def test_token_file_fallback(tmp_path):
     d = str(tmp_path / ".studio")
     assert keyring_store.save_token(SERVER_URL, "a", "secret", d, use_keyring=False) == "file"

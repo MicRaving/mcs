@@ -2204,6 +2204,108 @@ def api_admin_invite_withdraw(store, uid):
 
 
 # ---------------------------------------------------------------------------
+# author workspaces (owner decision 2026-12-19): authors of included papers get
+# a SEPARATE Nextcloud folder with only their papers and their own share link
+# (online/authors.py).  Nextcloud projects only for now: the studio server has
+# no equivalent yet.
+# ---------------------------------------------------------------------------
+
+AUTHORS_UNSUPPORTED = "Author invitations need a Nextcloud project for now."
+
+
+def _author_shares(store):
+    from online import authors
+
+    client = _nc_client(store)
+    if client is None or _project_kind(store) != KIND_NEXTCLOUD:
+        raise BadRequestError(AUTHORS_UNSUPPORTED, 400, "bad_request")
+    return authors.AuthorShares(store, client, lambda: _ocs_for(client, store),
+                                _link_fallback(store))
+
+
+@bp.get("/api/online/admin/authors")
+@online_route
+def api_admin_authors(store):
+    """The author workspaces of this project (a Nextcloud project; else ``supported: false``)."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    if _nc_client(store) is None or _project_kind(store) != KIND_NEXTCLOUD:
+        return jsonify({"supported": False, "reason": AUTHORS_UNSUPPORTED, "authors": []})
+    shares = _author_shares(store)
+    return jsonify({"supported": True, "reason": None, "authors": shares.entries()})
+
+
+@bp.get("/api/online/admin/authors/papers")
+@online_route
+def api_admin_authors_papers(store):
+    """The papers an author can be given: the ones with a settled coding."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    return jsonify({"papers": _author_shares(store).papers()})
+
+
+@bp.post("/api/online/admin/authors")
+@online_route
+def api_admin_authors_create(store):
+    """A workspace for one author: folder, share link, copies, invitation."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    payload = request.get_json(force=True, silent=True) or {}
+    shares = _author_shares(store)
+    return _invite_errors(lambda: {"kind": "author", **shares.create(
+        payload.get("name"), payload.get("keys") or [])})
+
+
+@bp.get("/api/online/admin/authors/<aid>/invitation")
+@online_route
+def api_admin_authors_invitation(store, aid):
+    """The author's invitation again, unchanged."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    shares = _author_shares(store)
+    return _invite_errors(lambda: {"kind": "author", **shares.invitation(aid)})
+
+
+@bp.post("/api/online/admin/authors/<aid>/fetch")
+@online_route
+def api_admin_authors_fetch(store, aid):
+    """Copy the author's own coding files into the project (they show up in Agreement)."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    shares = _author_shares(store)
+    return _invite_errors(lambda: shares.fetch(aid))
+
+
+@bp.post("/api/online/admin/authors/<aid>/update")
+@online_route
+def api_admin_authors_update(store, aid):
+    """Refresh the workspace from the project; ``keys`` adds / removes papers."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    payload = request.get_json(force=True, silent=True) or {}
+    keys = payload.get("keys") if isinstance(payload.get("keys"), list) else None
+    shares = _author_shares(store)
+    return _invite_errors(lambda: shares.update(aid, keys))
+
+
+@bp.delete("/api/online/admin/authors/<aid>")
+@online_route
+def api_admin_authors_withdraw(store, aid):
+    """Delete the author's share link; the workspace folder stays."""
+    denied = _owner_denied(store)
+    if denied:
+        return denied
+    shares = _author_shares(store)
+    return _invite_errors(lambda: shares.withdraw(aid))
+
+
+# ---------------------------------------------------------------------------
 # admin publish: push a local folder into the open server project
 # ---------------------------------------------------------------------------
 #
