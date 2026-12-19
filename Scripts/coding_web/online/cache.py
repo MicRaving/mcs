@@ -41,6 +41,17 @@ from online_shared import protocol
 MB = 1024 * 1024
 
 
+def is_analysis_input(rel: str, fc) -> bool:
+    """A server file a local analysis run reads that the core tier does not
+    keep local: the ``Datasets/`` products (shared) and the pipeline itself
+    (``Scripts/``, ``run_analysis.py``; ``__pycache__`` is excluded anyway)."""
+    if fc.kind == "excluded":
+        return False
+    if rel.startswith("Datasets/"):
+        return fc.kind == "shared"
+    return rel.startswith("Scripts/") or rel == "run_analysis.py"
+
+
 class Cache:
     def __init__(self, mirror, outbox, clock=time.time):
         self.mirror = mirror
@@ -106,7 +117,7 @@ class Cache:
             return "pinned"
         if rel.startswith("Supplements/"):
             return "supplement"
-        if self.keep_analysis and rel.startswith("Datasets/") and fc.kind == "shared":
+        if self.keep_analysis and is_analysis_input(rel, fc):
             # the inputs of a local analysis run: fetched on purpose (analysis
             # right), so the LRU limit must not evict them again - otherwise
             # every open re-downloads ~2 GB and the sync thread evicts it file by
@@ -231,7 +242,12 @@ class Cache:
     # -- the local analysis run ("run analysis locally" switch) -------------------
 
     def analysis_candidates(self) -> list[str]:
-        """Server ``Datasets/`` products a local analysis run needs, not local yet.
+        """Server inputs a local analysis run needs, not local yet.
+
+        The ``Scripts/`` folder and ``run_analysis.py`` are among them: the
+        packaged app does not carry the pipeline, it runs the project's own
+        scripts, and those are admin files outside the core tier (2026-12-19:
+        "missing script(s): analysis_multiverse_meta.py, ...").
 
         The pipeline reads ``Datasets/*/* - harmonized.csv`` (and the raw
         products next to it) for every study; those CSVs are on-demand in the
@@ -256,16 +272,14 @@ class Cache:
                 "local_bytes": sum(size(rel) for rel in local)}
 
     def _analysis_files(self) -> tuple[list[str], list[str]]:
-        """``(local, all)`` server ``Datasets/`` products of a local analysis run."""
+        """``(local, all)`` server inputs of a local analysis run (:func:`is_analysis_input`)."""
         with self.mirror.lock:
             remote = dict(self.mirror.remote)
             heads = dict(self.mirror.heads)
         local: list[str] = []
         every: list[str] = []
         for rel, r in remote.items():
-            if r.get("deleted") or not rel.startswith("Datasets/"):
-                continue
-            if self.mirror.classify(rel).kind != "shared":
+            if r.get("deleted") or not is_analysis_input(rel, self.mirror.classify(rel)):
                 continue
             every.append(rel)
             h = heads.get(rel)

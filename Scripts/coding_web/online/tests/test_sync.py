@@ -481,6 +481,25 @@ def test_enforce_saves_the_state_once_not_per_evicted_file(server, make_node, mo
     assert all(not own.exists(f"Papers/E{i}.pdf") for i in range(12))
 
 
+def test_a_local_analysis_run_fetches_the_projects_scripts(server, make_node):
+    """2026-12-19: "missing script(s): analysis_multiverse_meta.py, ..." - the
+    pipeline is the project's Scripts/ folder, which is not in the core tier."""
+    server.put_file(PID, "Scripts/publication_bias.py", b"print('pb')\n")
+    server.put_file(PID, "Scripts/analysis/metaanalysis.py", b"print('ma')\n")
+    server.put_file(PID, "run_analysis.py", b"print('run')\n")
+    own = make_node("own")
+    assert own.tick()
+    assert not own.exists("Scripts/publication_bias.py")          # on demand, like before
+    queued = own.store.prefetch_analysis(blocking=True)
+    assert {"Scripts/publication_bias.py", "Scripts/analysis/metaanalysis.py",
+            "run_analysis.py"} <= set(queued)
+    assert own.exists("Scripts/publication_bias.py") and own.exists("Scripts/analysis/metaanalysis.py")
+    cache = own.store.syncer.cache
+    cache.keep_analysis = True
+    cache.enforce(0)
+    assert own.exists("Scripts/publication_bias.py")              # kept, not LRU
+
+
 def test_analysis_inputs_are_kept_when_the_member_may_run_the_analysis(server, make_node):
     """The prefetched Datasets/ inputs of a local run are not LRU: evicting them
     made every open download ~2 GB and evict it again (2026-12-18)."""
