@@ -53,7 +53,7 @@ OWNER_ONLY = "owner_only"
 DESKTOP_ONLY = "desktop_only"
 
 #: The roles the policy understands (the app's own project roles).
-ROLES = ("owner", "coder", "viewer")
+ROLES = ("owner", "coder", "viewer", "contributor")
 
 #: Methods that never change anything (used only for the messages).
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
@@ -186,6 +186,7 @@ CLASSIFICATION: dict[str, str] = {
     "online.api_close": DESKTOP_ONLY,                 # the gateway owns the project
     "online.api_conflict_detail": ALLOW,
     "online.api_conflict_resolve": ALLOW,
+    "online.api_conflict_resolve_all": ALLOW,
     "online.api_conflicts": ALLOW,
     "online.api_connect": DESKTOP_ONLY,               # local login/session
     "online.api_done_list": ALLOW,

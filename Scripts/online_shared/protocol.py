@@ -53,7 +53,15 @@ TASK_LABELS = {
     "analysis": "Run analyses",
 }
 ANALYSIS_TASK = "analysis"
-ROLES = ("owner", "coder", "viewer")          # project member roles
+ROLES = ("owner", "coder", "viewer", "contributor")          # project member roles
+#: Roles that never write to the project.  A ``contributor`` is a co-author who
+#: reads everything and, by default, may run the analysis (owner decision
+#: 2026-12-19: "read-only plus analysis"); a ``viewer`` only reads.
+READONLY_ROLES = ("viewer", "contributor")
+ROLE_LABELS = {"owner": "Owner", "coder": "Coder", "viewer": "Viewer",
+               "contributor": "Contributor (read-only, runs analyses)"}
+#: The tasks a role starts with when a member gets it (the admin may change them).
+DEFAULT_ROLE_TASKS = {"contributor": (ANALYSIS_TASK,), "viewer": ()}
 
 KINDS = ("excluded", "owned", "shared", "admin", "derived", "immutable")
 

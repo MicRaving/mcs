@@ -181,7 +181,7 @@ class Permissions:
             return False
         if self.is_owner:
             return True
-        if self.role == "viewer":
+        if self.role in protocol.READONLY_ROLES:
             return False
         if fc.kind == "owned":
             return fc.tag in self.tags

@@ -61,7 +61,8 @@
     if (!need) return true;                       // Home, Scheme, Settings, unknown views
     const me = status.me;
     if (me.role === "owner") return true;
-    if (me.role === "viewer" && VIEWER_VIEWS.indexOf(view) >= 0) return true;
+    // viewers and contributors (read-only co-authors) see the work read-only
+    if ((me.role === "viewer" || me.role === "contributor") && VIEWER_VIEWS.indexOf(view) >= 0) return true;
     const tasks = Array.isArray(me.tasks) ? me.tasks : [];
     return need.some((t) => tasks.indexOf(t) >= 0);
   }

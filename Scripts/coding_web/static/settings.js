@@ -96,7 +96,7 @@
     body.replaceChildren(
       h("dl", { class: "st-facts" },
         ...line("Signed in as", st.user || "-"),
-        ...line("Your role", st.readonly ? "read-only" : me.role === "viewer" ? "viewer" : "coder"),
+        ...line("Your role", st.readonly ? "read-only" : me.role === "viewer" ? "viewer" : me.role === "contributor" ? "contributor (read-only)" : "coder"),
         ...line("Your files end in", (me.tags || []).filter((t) => t !== "*").join(", ") || "-"),
         ...line("Run analyses", (me.tasks || []).includes("analysis")
           ? "allowed" : "not allowed (the Analysis tab is hidden) - ask the project admin to grant the analysis right"),

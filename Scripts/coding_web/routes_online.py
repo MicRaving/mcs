@@ -2111,9 +2111,10 @@ def api_admin_invite(store):
         return denied
     payload = request.get_json(force=True, silent=True) or {}
     kind = _project_kind(store)
+    role = payload.get("role") if payload.get("role") in ("owner", "contributor") else "coder"
     body = {"display_name": " ".join(str(payload.get("display_name") or "").split()),
-            "role": "owner" if payload.get("role") == "owner" else "coder",
-            "tasks": list(protocol.TASKS)}
+            "role": role,
+            "tasks": list(protocol.DEFAULT_ROLE_TASKS.get(role, protocol.TASKS))}
     tag = str(payload.get("tag") or "").strip()
 
     def run():
@@ -2135,7 +2136,7 @@ def api_admin_invite(store):
         client = _nc_client(store)
         if body["role"] == "owner":
             raise BadRequestError("An owner needs a Nextcloud account of their own; an "
-                                  "invitation is for coders.", 400, "bad_request")
+                                  "invitation is for coders and contributors.", 400, "bad_request")
         if not client.link(client.project_id):
             _create_share_link(store, client)
         row = client.invite_member(client.project_id, {**body, "tags": [tag] if tag else []})

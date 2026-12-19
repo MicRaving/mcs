@@ -275,6 +275,13 @@ def test_settle_needs_a_done_mark():
     assert can_write(OWNER, fc, set(), None)
 
 
+def test_a_contributor_writes_nothing_even_with_a_tag_and_tasks():
+    contributor = member(role="contributor", tags=["Anna"], tasks=["harmonize", "analysis"])
+    assert not can_write(contributor, classify(f"Codings/{KEY} - Anna.json"), set(), None)
+    assert not can_write(contributor, classify(f"Datasets/{KEY}/{KEY} - variable_assignments.csv"), set(), None)
+    assert can_read(contributor, classify(f"Extraction/{KEY}.json"), set(), BLINDED)
+
+
 def test_lock_allows_own_holder_and_none():
     assert lock_allows(None, ANNA)
     assert lock_allows(lock(uid=2), ANNA)

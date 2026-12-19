@@ -623,6 +623,29 @@ def test_the_analysis_right_comes_from_the_members_file(backend):
             n.close()
 
 
+def test_a_contributor_reads_runs_analyses_and_writes_nothing(backend):
+    """Owner decision 2026-12-19: a contributor is "read-only plus analysis"."""
+    import studio_state
+
+    rows = MEMBERS["members"] + [
+        {"username": "k", "role": "contributor", "tags": ["K"], "tasks": ["analysis"]}]
+    with open(os.path.join(backend.root, ".studio", "members.json"), "w", encoding="utf-8") as fh:
+        json.dump({"members": rows}, fh)
+    own, k = backend.client("own"), backend.client("k")
+    try:
+        assert studio_state.may_run_analysis_for(k.store.me())
+        _make_shared(own, k, "Extraction/K1.json", {"Study_ID": "K1", "v": 1})   # k reads it
+        k.write("Codings/K1 - K.json", {"v": 1})                                  # its own tag ...
+        assert k.tick()
+        from online.errors import NotFoundError
+        with pytest.raises(NotFoundError):                                        # ... never leaves
+            k.client.dav.get("Codings/K1 - K.json")
+        assert k.status()["pending"] == 0
+    finally:
+        own.close()
+        k.close()
+
+
 def test_a_new_account_member_gets_the_analysis_right_by_default(backend):
     own = backend.client("own")
     try:

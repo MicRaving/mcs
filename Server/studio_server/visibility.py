@@ -36,6 +36,10 @@ ANY_TAG = "*"
 
 #: Roles / kinds the rules refer to by name.
 OWNER_ROLE = "owner"
+#: roles the server refuses every write.  A ``contributor`` (read-only
+#: co-author, 2026-12-19) never writes; a ``viewer`` keeps the rights of its
+#: tags and tasks (3.5) - the app keeps a viewer's edits local anyway.
+READONLY_ROLES = ("contributor",)
 EXCLUDED = "excluded"
 OWNED = "owned"
 SHARED = "shared"
@@ -251,6 +255,8 @@ def write_denial(
     kind = getattr(fc, "kind", None)
     if kind == EXCLUDED:
         return "forbidden"
+    if str(member.get("role") or "") in READONLY_ROLES:
+        return "forbidden"                   # a contributor never writes
 
     if kind == OWNED:
         return None if has_tag(member, getattr(fc, "tag", None)) else "forbidden"

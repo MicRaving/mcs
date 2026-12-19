@@ -983,7 +983,7 @@ class NextcloudClient:
         me = self._member()
         if me.get("role") == "owner":
             return True
-        if me.get("role") == "viewer":
+        if me.get("role") in protocol.READONLY_ROLES:
             return False
         if fc.kind == "owned":
             return fc.tag in (me.get("tags") or [])

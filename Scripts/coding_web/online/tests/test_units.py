@@ -156,6 +156,11 @@ def test_permissions_mirror_can_write():
     owner = Permissions("owner", (), ())
     assert owner.can_write("master_dataset.xlsx") and not owner.can_write("temp/x.json")
     assert not Permissions("viewer", ("A",), ("coding",)).can_write("Codings/K - A.json")
+    # a contributor (read-only co-author) writes nothing, even with a tag and tasks
+    contributor = Permissions("contributor", ("C",), ("analysis", "harmonize"))
+    assert not contributor.can_write("Codings/K - C.json")
+    assert not contributor.can_write("Datasets/K/K - variable_assignments.csv")
+    assert not contributor.can_write("Results/metaanalysis.xlsx")
 
 
 def test_token_file_fallback(tmp_path):

@@ -34,6 +34,8 @@
     // (the run downloads the files it reads); owners always may
     ["analysis", "Run analyses"],
   ];
+  const ROLE_HINT = "Coders code and screen. Contributors (co-authors) see everything read-only "
+    + "and may run the analyses. Owners can change these settings and see everyone's work.";
   const POLL_MS = 2000;
   const enc = encodeURIComponent;
 
@@ -214,7 +216,9 @@
   const nameOf = (m) => m.display_name || m.username || "?";
   const tagOf = (m) => (m.tags && m.tags[0]) || "";
   const isGone = (m) => m.status === "withdrawn" || m.status === "disabled" || m.role === "viewer";
-  const coders = () => state.data.members.filter((m) => !isGone(m));
+  // not in the coding plan: withdrawn people, viewers and contributors (no coding)
+  const noCoding = (m) => isGone(m) || m.role === "contributor";
+  const coders = () => state.data.members.filter((m) => !noCoding(m));
   const appState = () => (window.CS && window.CS.app ? window.CS.app.state() : {});
 
   // A member without a tag gets one the moment papers are handed out; my own
@@ -452,7 +456,7 @@
     const rows = data.members.map((m) => {
       const est = el("span", { class: "oa-hint" });
       const row = memberRow(m, est, refresh);
-      if (!isGone(m)) estimates.push([m, est]);
+      if (!noCoding(m)) estimates.push([m, est]);
       return row;
     });
     const even = button("Split evenly", "ghost", async () => {
@@ -491,7 +495,7 @@
     const who = nameOf(m);
     const [text, tone] = STATUS[m.status] || [];
     const role = el("select", { class: "select", "aria-label": `Role of ${who}` },
-      [["coder", "Coder"], ["owner", "Owner"], ...(m.role === "viewer" ? [["viewer", "Viewer"]] : [])]
+      [["coder", "Coder"], ["contributor", "Contributor"], ["owner", "Owner"], ...(m.role === "viewer" ? [["viewer", "Viewer"]] : [])]
         .map(([v, t]) => el("option", { value: v, text: t, selected: v === m.role })));
     const locked = !m.user_id || m.status === "invitation" || m.status === "withdrawn";
     if (locked) {
@@ -499,13 +503,19 @@
       role.title = m.status === "invitation" || m.status === "withdrawn"
         ? "An owner needs a Nextcloud account of their own" : "You own this folder";
     }
+    role.title = role.title || ROLE_HINT;
     role.addEventListener("change", async () => {
       const promote = role.value === "owner";
       const ok = (!m.me || await confirmed("Give up ownership?",
         "You will not be able to open these settings any more.", "Change my role", true))
         && (!promote || await confirmed(`Make ${who} an owner?`,
           "Owners see all work, even where it is hidden between coders, and can change these settings.", "Make owner"));
-      if (ok && await run(role, () => putMember(m, { role: role.value }), `${who} is now ${promote ? "an owner" : "a coder"}`)) reload();
+      // a contributor starts read-only with the analysis right (the tasks can be changed in Edit)
+      const patch = role.value === "contributor" ? { role: "contributor", tasks: ["analysis"] }
+        : role.value === "coder" && m.role === "contributor" ? { role: "coder", tasks: TASKS.map(([t]) => t) }
+          : { role: role.value };
+      const label = { owner: "an owner", contributor: "a contributor", coder: "a coder" }[role.value] || role.value;
+      if (ok && await run(role, () => putMember(m, patch), `${who} is now ${label}`)) reload();
       else role.value = m.role;
     });
 
@@ -531,12 +541,12 @@
         el("div", { class: "oa-hint" }, m.username && m.username !== who ? m.username : "",
           text ? [" ", badge(text, tone)] : null)),
       el("td", null, role),
-      el("td", null, isGone(m) ? "" : el("div", { class: "oa-share" }, share, "%", est)),
+      el("td", null, noCoding(m) ? "" : el("div", { class: "oa-share" }, share, "%", est)),
       el("td", null, m.assigned
         ? el("div", null, `${m.done} of ${m.assigned} finished`,
           el("div", { class: "oa-bar", role: "img", "aria-label": `${pct} % finished` }, el("i", { style: `width:${pct}%` })))
         : el("span", { class: "oa-hint", text: "none yet" })),
-      el("td", { class: "oa-actions" }, el("div", null, isGone(m) ? null : papers, inviteBtn, edit)));
+      el("td", { class: "oa-actions" }, el("div", null, noCoding(m) ? null : papers, inviteBtn, edit)));
   }
 
   function putMember(m, patch) {
@@ -554,8 +564,10 @@
       placeholder: kind === "syncandshare" ? "ab12cde@campus.lmu.de" : "Nextcloud username" });
     const accountField = field(kind === "syncandshare" ? "LRZ account" : "Nextcloud username", account);
     const role = el("select", { class: "select" },
-      el("option", { value: "coder", text: "Coder" }), el("option", { value: "owner", text: "Owner" }));
-    const roleField = field("Role", role, "Owners can change these settings and see everyone's work.");
+      el("option", { value: "coder", text: "Coder" }),
+      el("option", { value: "contributor", text: "Contributor (read-only, runs analyses)" }),
+      el("option", { value: "owner", text: "Owner" }));
+    const roleField = field("Role", role, ROLE_HINT);
     const hint = muted("");
     const err = el("p", { class: "oa-error", role: "alert", hidden: true });
     const go = button("", "primary");
@@ -564,8 +576,9 @@
     const sync = () => {
       accountField.hidden = mode !== "account";
       // a share-link invitation can never be an owner
-      roleField.hidden = kind === "nextcloud" && mode === "invite";
-      if (roleField.hidden) role.value = "coder";
+      const ownerOpt = role.querySelector('option[value="owner"]');
+      if (ownerOpt) ownerOpt.hidden = ownerOpt.disabled = kind === "nextcloud" && mode === "invite";
+      if (ownerOpt && ownerOpt.disabled && role.value === "owner") role.value = "coder";
       hint.textContent = mode === "account"
         ? (kind === "syncandshare"
           ? "Share the folder with this person in Sync+Share as well: adding them here does not share it."
@@ -615,7 +628,7 @@
         const a = accounts.find((x) => String(x.id) === pick.value);
         if (!a) return;
         const ok = await run(addBtn, () => api(`${API}/members/${a.id}`, { method: "PUT",
-          body: { role: role.value, tags: [], tasks: TASKS.map(([t]) => t) } }), `${a.display_name || a.username} was added`);
+          body: { role: role.value, tags: [], tasks: role.value === "contributor" ? ["analysis"] : TASKS.map(([t]) => t) } }), `${a.display_name || a.username} was added`);
         if (ok) { box.close(); reload(); }
       });
       box.body.append(el("details", { class: "oa-more" },
