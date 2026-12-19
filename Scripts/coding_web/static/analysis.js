@@ -20,8 +20,8 @@
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
     transfer: false,      // show the transfer outcomes' own pool
     preferParts: false,   // pool the parts of a total instead of the total (next recompute)
-    model: "freq",        // default estimation (multilevel REML) until the Bayesian model is
-                          // three-level too; an explicit Bayes choice is remembered (cs.an.model)
+    model: "bayes",       // default: the three-level Bayesian model (owner decision 2026-12-19);
+                          // an explicit Frequentist choice is remembered (cs.an.model)
     muSd: 10,
     tauSd: 0.5,
     tauPrior: "half-normal",
@@ -407,9 +407,9 @@
   // while "More..." is closed.  [label, how to undo it, what it does]
   function changedSettings() {
     const out = [];
-    if (state.model === "bayes") {
-      out.push(["Bayes (three-level)", () => { state.model = "freq"; savePref(MODEL_PREF, null); },
-        "Estimation is a three-level Bayesian model (the default is frequentist multilevel). Click to return."]);
+    if (state.model === "freq") {
+      out.push(["Frequentist", () => { state.model = "bayes"; savePref(MODEL_PREF, null); },
+        "Estimation is frequentist (the default is the three-level Bayesian model). Click to return to Bayes."]);
     }
     if (state.model === "bayes" && (state.muSd !== 10 || state.tauSd !== 0.5 || state.tauPrior !== "half-normal")) {
       out.push([`Priors: μ N(0, ${state.muSd}²), τ ${state.tauPrior}(${state.tauSd})`,
@@ -2316,7 +2316,7 @@
     $$("#an-model-switch button").forEach((b) => b.addEventListener("click", () => {
       state.model = b.dataset.model;
       // Bayes is the default; only an explicit change to the other reading is remembered
-      savePref(MODEL_PREF, state.model === "freq" ? null : state.model);
+      savePref(MODEL_PREF, state.model === "bayes" ? null : state.model);
       selectionChanged();
     }));
     $("#an-mu-prior")?.addEventListener("change", (e) => {
@@ -2401,7 +2401,7 @@
     try {
       const m = localStorage.getItem(MODEL_PREF);
       if (m === "freq" || m === "bayes") state.model = m;
-    } catch { /* default: frequentist */ }
+    } catch { /* default: three-level Bayes */ }
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
     if (saved === "harmonizer" || saved === "summary") saved = "coding";   // retired tabs
