@@ -85,6 +85,7 @@ CLASSIFICATION: dict[str, str] = {
     "analysis.api_analysis_bayes": ALLOW,
     "analysis.api_analysis_export": ALLOW,            # heavy lane, §7
     "analysis.api_analysis_figure": ALLOW,
+    "analysis.api_analysis_forest": ALLOW,            # pools live from the spec rows, reads only
     "analysis.api_analysis_moderate": ALLOW,
     "analysis.api_analysis_moderators": ALLOW,
     "analysis.api_analysis_note": ALLOW,

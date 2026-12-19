@@ -658,7 +658,11 @@
 
 <main class="workspace analysis" id="view-analysis" hidden>
   <div class="an-page">
-    <div class="an-questions" id="an-questions" role="group" aria-label="Question"></div>
+    <div class="an-topcards" id="an-topcards">
+      <div class="an-questions" id="an-questions" role="group" aria-label="Question"></div>
+      <section class="an-strip" id="an-strip" aria-label="Estimators of the selected question"></section>
+      <section class="an-kpis" id="an-kpis" aria-label="Bayesian and publication-bias indicators"></section>
+    </div>
 
     <div class="an-head">
       <div class="an-controls">
@@ -676,12 +680,13 @@
         <div class="an-chips" id="an-chips" aria-label="Changed settings"></div>
       </div>
       <div class="an-more" id="an-more" hidden>
-        <div class="an-morecol">
+        <section class="an-moregroup an-mg-estimation">
           <h4>Estimation</h4>
-          <div class="seg an-model" id="an-model-switch" title="Bayes adds a posterior estimate and Bayes factors beside the multilevel headline">
-            <button class="active" data-model="freq">Frequentist</button>
-            <button data-model="bayes">Bayes</button>
+          <div class="seg an-model" id="an-model-switch" role="group" aria-label="Estimation">
+            <button data-model="bayes" class="active" title="Posterior mean, 95% credible interval and Bayes factors">Bayes</button>
+            <button data-model="freq" title="Multilevel, single-level (DL) and robust-variance estimates">Frequentist</button>
           </div>
+          <p class="an-opt-h" id="an-model-note"></p>
           <div class="an-priors" id="an-priors" hidden>
             <label class="field-inline"><span>μ prior</span>
               <select class="select" id="an-mu-prior" title="Prior on the pooled effect μ">
@@ -702,16 +707,37 @@
             </label>
             <button class="btn" id="an-sens" title="Bayes-factor robustness across the prior presets">Prior sensitivity</button>
           </div>
-        </div>
-        <div class="an-morecol">
-          <h4>Studies and outcomes</h4>
-          <label class="an-check"><input type="checkbox" id="an-cred"> Credibility outcomes only</label>
-          <label class="an-check"><input type="checkbox" id="an-excl-on" checked> Apply author exclusions</label>
-          <label class="an-check" title="Single-arm studies without a control group; excluded by default"><input type="checkbox" id="an-fully-within"> Include fully-within studies</label>
-          <label class="an-check" title="Peripheral outcomes (metacognition, related attitudes and knowledge) in a pool of their own; the main estimates do not change"><input type="checkbox" id="an-transfer"> Transfer outcomes (separate pool)</label>
-          <label class="an-check" title="A result coded as a part of a total (an item, a subscale, a subgroup) is pooled instead of the total. By default the total is pooled and its parts are left out. Applies from the next Recompute"><input type="checkbox" id="an-prefer-parts"> Pool parts instead of totals</label>
-        </div>
-        <div class="an-morecol">
+        </section>
+        <section class="an-moregroup">
+          <h4>Outcomes</h4>
+          <label class="an-opt" title="Keep credibility judgements only. A study that has none contributes its sharing-intention outcome instead (the pipeline's credibility specification)">
+            <input type="checkbox" id="an-cred"><span class="an-opt-t">Credibility outcomes only</span>
+            <span class="an-opt-h" id="an-cred-hint"></span>
+          </label>
+          <label class="an-opt" title="Peripheral outcomes (metacognition, related attitudes and knowledge) are pooled on their own; the other estimates never contain them">
+            <input type="checkbox" id="an-transfer"><span class="an-opt-t">Transfer outcomes (own pool)</span>
+            <span class="an-opt-h" id="an-transfer-hint"></span>
+          </label>
+        </section>
+        <section class="an-moregroup">
+          <h4>Studies</h4>
+          <label class="an-opt" title="Apply the exclusions the study authors made (attention checks and the like) to each outcome">
+            <input type="checkbox" id="an-excl-on" checked><span class="an-opt-t">Apply author exclusions</span>
+            <span class="an-opt-h" id="an-excl-hint"></span>
+          </label>
+          <label class="an-opt" title="Single-arm studies without a control group; excluded by default">
+            <input type="checkbox" id="an-fully-within"><span class="an-opt-t">Include fully-within studies</span>
+            <span class="an-opt-h" id="an-fw-hint"></span>
+          </label>
+        </section>
+        <section class="an-moregroup">
+          <h4>Totals and parts</h4>
+          <label class="an-opt" title="A result coded as a part of a total (an item, a subscale, a subgroup) is pooled instead of the total. By default the total is pooled and its parts are left out">
+            <input type="checkbox" id="an-prefer-parts"><span class="an-opt-t">Pool parts instead of totals</span>
+            <span class="an-opt-h" id="an-parts-hint"></span>
+          </label>
+        </section>
+        <section class="an-moregroup">
           <h4>Sensitivity analysis</h4>
           <select class="select" id="an-sens-spec" title="Views that mix timepoints; they answer none of the three questions on their own">
             <option value="">Off</option>
@@ -719,8 +745,8 @@
             <option value="fupost">Follow-up where available, else posttest</option>
             <option value="fudidpost">Follow-up, else pretest-corrected, else posttest</option>
           </select>
-          <p class="an-note">These mix timepoints and are not one of the three questions.</p>
-        </div>
+          <p class="an-opt-h">These mix timepoints and are not one of the three questions.</p>
+        </section>
       </div>
       <p class="an-warn" id="an-stale-note" hidden></p>
       <p class="an-note" id="an-right-note" hidden></p>
@@ -728,8 +754,6 @@
 
     <div class="an-body">
     <div class="an-main">
-    <section class="an-strip" id="an-strip"></section>
-    <section class="an-kpis" id="an-kpis"></section>
     <div class="an-sens-panel" id="an-sens-panel" hidden></div>
     <section class="an-card" id="an-transfer-card" hidden></section>
 
@@ -862,19 +886,9 @@
     </section>
     </div>
     <aside class="an-side">
-      <div class="an-sidehead"><h3>Forest plot</h3><span class="an-sidecap" id="an-side-cap"></span></div>
-      <div class="an-sideimg" id="an-side-imgwrap" hidden><img id="an-side-img" alt="Forest plot"></div>
-      <p class="an-empty an-side-none" id="an-side-none">Forest plot not computed yet.</p>
-      <div class="an-sidefoot">
-        <span id="an-side-note" class="an-note" hidden>Shows all studies, not the subgroup.</span>
-        <a id="an-side-png" href="#" target="_blank" rel="noopener" hidden>PNG</a>
-        <a id="an-side-pdf" href="#" target="_blank" rel="noopener" hidden>PDF</a>
-      </div>
-      <!-- One figure per selected moderator (right rail). -->
-      <div class="an-sidefigwrap" id="an-side-figwrap" hidden>
-        <div class="an-sidefighead">Selected moderators</div>
-        <div class="an-sidefigs" id="an-side-figs"></div>
-      </div>
+      <div class="an-sidehead"><h3 id="an-side-title">Forest plot</h3><span class="an-sidecap" id="an-side-cap"></span></div>
+      <div class="an-side-plots" id="an-side-plots" aria-live="polite"></div>
+      <div class="an-sidefoot" id="an-side-foot"></div>
       <!-- Run window/panel: lives in the right column, below the effects figure. -->
       <div class="an-runlog" id="an-runlog" hidden>
         <div class="an-runlog-head">
