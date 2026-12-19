@@ -66,6 +66,7 @@ import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 import contract as CT  # noqa: E402  (canonical timepoint terms)
+import forest_style as FS  # noqa: E402  (one forest layout and one set of human labels)
 from stat_core import (arm_n, first_num, fisher_z_to_g, r_to_g,  # noqa: E402
                        t_to_g)  # shared rules
 
@@ -2097,27 +2098,16 @@ def _save(fig, name):
     plt.close(fig)
 
 
-def forest_plot(res, per_domain, title, name):
-    import matplotlib.pyplot as plt
-    rows = [("overall", res)] + sorted(per_domain.items())
-    labels = [r[0] for r in rows]
-    est = [r[1]["est"] for r in rows]
-    lo = [r[1]["lo"] for r in rows]
-    hi = [r[1]["hi"] for r in rows]
-    ks = [r[1].get("k", 0) for r in rows]
-    fig, ax = plt.subplots(figsize=(7, max(3, 0.35 * len(rows) + 1.2)))
-    yy = np.arange(len(rows))[::-1]
-    ax.errorbar(est, yy, xerr=[np.array(est) - np.array(lo), np.array(hi) - np.array(est)],
-                fmt="o", color="#2166ac", ecolor="#888", capsize=3)
-    ax.axvline(0, color="grey", lw=0.8, ls="--")
-    for i, yv in enumerate(yy):
-        ax.text(0.02, yv, f"k={ks[i]}", transform=ax.get_yaxis_transform(),
-                ha="right", va="center", fontsize=8)
-    ax.set_yticks(yy)
-    ax.set_yticklabels(labels, fontsize=9)
-    ax.set_xlabel("effect (95% CI)")
-    ax.set_title(title, fontsize=10)
-    ax.grid(axis="x", alpha=0.25)
+def forest_plot(res, per_domain, title, name, spec=None):
+    """Overall + per-domain forest.  ``per_domain`` keys may be ``domain:<token>`` (read as
+    the domain's table label); ``title`` is the human question, ``spec`` adds its wording."""
+    items = sorted(((FS.domain_label(k), r["est"], r["lo"], r["hi"], r.get("k"))
+                    for k, r in per_domain.items()), key=lambda t: t[1])
+    ov = {**res, "label": "All contrasts"}
+    sub = FS.title_line("meta", spec or "", res.get("k"), res.get("est"), res.get("lo"),
+                        res.get("hi"), estimator="single-level (DL)")[1]
+    fig = FS.forest_figure(items, ov, title, sub, "Effect (95% CI; higher = more desirable)",
+                           panel_title="By outcome domain")
     _save(fig, name)
 
 
@@ -2137,10 +2127,10 @@ def funnel_plot(yi, vi, egg, title, name):
     if egg:
         xs = np.linspace(min(yi), max(yi), 10)
         # Egger line in y/SE space is not directly plottable; draw PET-style line instead
-        ax.set_title(f"{title}\nEgger intercept={egg['intercept']:.3f} (p={egg['p']:.3f}); k={r['k']}",
-                     fontsize=9)
+        ax.set_title(f"{title}\nEgger intercept {egg['intercept']:.2f} (p = {egg['p']:.3f}) · "
+                     f"{r['k']:,} contrasts", fontsize=9)
     else:
-        ax.set_title(f"{title}; k={r['k']}", fontsize=9)
+        ax.set_title(f"{title}\n{r['k']:,} contrasts", fontsize=9)
     ax.invert_yaxis()
     ax.set_xlabel("effect"); ax.set_ylabel("SE")
     ax.grid(alpha=0.25)
@@ -2190,20 +2180,14 @@ def loo_plot(loo, full, title, name):
 
 def moderator_plot(mod, sub_avail, sub_paper, title, name):
     import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(6, 2.6))
-    items = [("data_available", sub_avail), ("paper_only", sub_paper)]
-    yy = [1, 0]
-    for yv, (lab, r) in zip(yy, items):
-        ax.errorbar(r["est"], yv, xerr=[[r["est"] - r["lo"]], [r["hi"] - r["est"]]],
-                    fmt="o", color="#2166ac", capsize=3)
-        ax.text(0.02, yv, f"k={r['k']}", transform=ax.get_yaxis_transform(),
-                ha="right", va="center", fontsize=8)
-    ax.axvline(0, color="grey", ls="--", lw=0.8)
-    ax.set_yticks(yy); ax.set_yticklabels([i[0] for i in items])
-    txt = (f"moderator b={mod['coef']:.3f} [{mod['lo']:.3f}, {mod['hi']:.3f}], p={mod['p']:.3f}"
+    items = [(FS.human(lab), r["est"], r["lo"], r["hi"], r.get("k"))
+             for lab, r in (("data_available", sub_avail), ("paper_only", sub_paper))
+             if r]
+    txt = (f"difference, primary data minus paper only: {mod['coef']:.2f} "
+           f"[{mod['lo']:.2f}, {mod['hi']:.2f}], p = {mod['p']:.3f}"
            if mod else "moderator not estimable")
-    ax.set_title(f"{title}\n{txt}", fontsize=9)
-    ax.grid(axis="x", alpha=0.25)
+    fig = FS.forest_figure(items, None, f"Primary data available vs paper only · {title}", txt,
+                           "Effect (95% CI)")
     _save(fig, name)
 
 
@@ -2361,8 +2345,7 @@ def main():
                                            "data_available_est": sa["est"], "data_available_k": sa["k"],
                                            "paper_only_est": sp["est"], "paper_only_k": sp["k"]})
                 if mode == "ON":
-                    moderator_plot(mod, sa, sp, f"{spec} (meta, exclusions ON)",
-                                   f"moderator_{spec}")
+                    moderator_plot(mod, sa, sp, FS.spec_label(spec), f"moderator_{spec}")
             yv = pd.to_numeric(tab2[ycol], errors="coerce")
             vv = pd.to_numeric(tab2[vcol], errors="coerce")
             eg = egger(yv, vv)
@@ -2372,7 +2355,7 @@ def main():
             if pp:
                 pp_rows.append({"layer": "meta", "spec": spec, "exclusions": mode, **pp})
                 if mode == "ON":
-                    petpeese_plot(yv, vv, f"PET-PEESE: {spec} (meta, ON)", f"petpeese_{spec}")
+                    petpeese_plot(yv, vv, f"PET and PEESE · {FS.spec_label(spec)}", f"petpeese_{spec}")
             if mode == "ON":
                 try:
                     tf = trim_fill(yv, vv)
@@ -2389,7 +2372,7 @@ def main():
                 loo.insert(0, "exclusions", mode)
                 loo.insert(0, "layer", "meta")
                 loo_all.append(loo)
-                loo_plot(loo, full, f"Leave-one-out: {spec} (meta, ON)", f"loo_{spec}")
+                loo_plot(loo, full, f"Leave-one-study-out · {FS.spec_label(spec)}", f"loo_{spec}")
                 # per-domain forest
                 per_dom = {}
                 for dom, g in tab2.groupby("dv_domain"):
@@ -2397,26 +2380,21 @@ def main():
                         per_dom[f"domain:{dom}"] = dl_random(pd.to_numeric(g[ycol], errors="coerce"),
                                                              pd.to_numeric(g[vcol], errors="coerce"))
                 fullr = dl_random(yv, vv)
-                forest_plot(fullr, per_dom, f"Forest: {spec} (meta, exclusions ON)", f"forest_{spec}")
-                funnel_plot(yv, vv, eg, f"Funnel: {spec} (meta, ON)", f"funnel_{spec}")
+                forest_plot(fullr, per_dom, FS.spec_label(spec), f"forest_{spec}", spec=spec)
+                funnel_plot(yv, vv, eg, f"Funnel plot · {FS.spec_label(spec)}", f"funnel_{spec}")
             if mode == "OFF":
                 # exclusions ON vs OFF forest
                 pass
 
         # exclusions ON vs OFF forest
-        fig, ax = plt.subplots(figsize=(6, 2.4))
-        for i, (lab, tab, yc, vc) in enumerate([("ON", on, "yi", "vi"),
-                                                ("OFF", off, "yi", "vi")]):
+        ex_items = []
+        for lab, tab, yc, vc in (("on", on, "yi", "vi"), ("off", off, "yi", "vi")):
             yy = pd.to_numeric(tab[yc], errors="coerce")
             vv_ = pd.to_numeric(tab[vc], errors="coerce")
             r = dl_random(yy, vv_)
-            ax.errorbar(r["est"], i, xerr=[[r["est"] - r["lo"]], [r["hi"] - r["est"]]],
-                        fmt="o", color="#2166ac", capsize=3)
-            ax.text(r["hi"], i, f" k={r['k']}", va="center", fontsize=8)
-        ax.axvline(0, color="grey", ls="--", lw=0.8)
-        ax.set_yticks([0, 1]); ax.set_yticklabels(["OFF", "ON"])
-        ax.set_title(f"{spec}: exclusions ON vs OFF (meta)", fontsize=10)
-        ax.grid(axis="x", alpha=0.25)
+            ex_items.append((FS.EXCLUSIONS_LABEL[lab], r["est"], r["lo"], r["hi"], r["k"]))
+        fig = FS.forest_figure(ex_items, None, f"Author exclusions applied vs ignored · {FS.spec_label(spec)}",
+                               "single-level random effects (DL)", "Effect (95% CI)")
         _save(fig, f"exclusions_onoff_{spec}")
 
         # exclusions coverage
@@ -2461,39 +2439,29 @@ def main():
     loo_df = pd.concat(loo_all, ignore_index=True) if loo_all else pd.DataFrame()
 
     # side-by-side forest of all specs (immediate posttest, persistence, DiD)
-    import matplotlib.pyplot as plt
     specs_present = [s for s in SPECS if s in spec_frames]
-    fig, ax = plt.subplots(figsize=(6.5, max(2.6, 0.45 * len(specs_present) + 1.0)))
-    for i, spec in enumerate(specs_present):
+    spec_items = []
+    for spec in specs_present:
         on = spec_frames[spec][1]
         r = dl_random(on["yi"], on["vi"])
-        ax.errorbar(r["est"], i, xerr=[[r["est"] - r["lo"]], [r["hi"] - r["est"]]],
-                    fmt="o", color="#2166ac", capsize=3)
-        ax.text(r["hi"], i, f" k={r['k']}", va="center", fontsize=8)
-    ax.axvline(0, color="grey", ls="--", lw=0.8)
-    ax.set_yticks(range(len(specs_present)))
-    ax.set_yticklabels(specs_present)
-    ax.set_title("All specs, exclusions ON (meta layer)", fontsize=10)
-    ax.grid(axis="x", alpha=0.25)
+        spec_items.append((FS.spec_label(spec), r["est"], r["lo"], r["hi"], r["k"]))
+    fig = FS.forest_figure(spec_items, None, "Every specification (reported effects)",
+                           "author exclusions applied · single-level random effects (DL)",
+                           "Effect (95% CI)", wrap_width=40)
     _save(fig, "forest_four_specs")
 
     # domain forest (susceptibility domains)
-    fig, ax = plt.subplots(figsize=(6, 3))
     post = spec_frames.get("post_all", (None, None, None))[1]
-    used = 0
+    dom_items = []
     if post is not None:
         for dom in DR.SUSCEPTIBILITY_DOMAINS:
             g = post[post["dv_domain"] == dom]
             if len(g):
                 r = dl_random(g["yi"], g["vi"])
-                ax.errorbar(r["est"], used, xerr=[[r["est"] - r["lo"]], [r["hi"] - r["est"]]],
-                            fmt="o", color="#2166ac", capsize=3)
-                ax.text(r["hi"], used, f" {dom} k={r['k']}", va="center", fontsize=8)
-                used += 1
-    ax.axvline(0, color="grey", ls="--", lw=0.8)
-    ax.set_yticks(range(max(1, used))); ax.set_yticklabels([])
-    ax.set_title("Sensitivity domains, post_all (meta, ON)", fontsize=10)
-    ax.grid(axis="x", alpha=0.25)
+                dom_items.append((FS.domain_label(dom), r["est"], r["lo"], r["hi"], r["k"]))
+    fig = FS.forest_figure(dom_items, None, f"Susceptibility domains · {FS.spec_label('post_all')}",
+                           "author exclusions applied · single-level random effects (DL)",
+                           "Effect (95% CI)")
     _save(fig, "forest_domains")
 
     sheets = {

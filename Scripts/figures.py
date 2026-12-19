@@ -38,6 +38,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import suite_common as SC  # noqa: E402
 import publication_bias as PB  # noqa: E402
+import forest_style as FS  # noqa: E402  (one layout and one set of labels for every forest)
 
 OUT = SC.FIGDIR
 os.makedirs(OUT, exist_ok=True)
@@ -103,7 +104,7 @@ C_WARN = "#b2182b"
 
 
 def dlabel(dom):
-    return DOMAIN_LABEL.get(str(dom), str(dom).replace("_", " ").capitalize())
+    return DOMAIN_LABEL.get(str(dom)) or FS.domain_label(dom)
 
 
 def save(fig, name):
@@ -114,35 +115,18 @@ def save(fig, name):
 
 
 def caption(layer, spec, k, est, lo=None, hi=None, extra=""):
-    ci = f", 95% CI [{lo:.3f}, {hi:.3f}]" if (lo is not None and np.isfinite(lo)) else ""
-    return (f"{LAYER_LABEL[layer]} | {SPEC_LABEL.get(spec, spec)} | k={k} | "
-            f"pooled={est:.3f}{ci}" + (f" | {extra}" if extra else ""))
+    """Two readable lines: the question and layer, then the numbers (no ``|`` codes)."""
+    title, sub = FS.title_line(layer, spec, k, est, lo, hi, extra=extra, estimator="pooled (DL)")
+    return f"{title}\n{sub}" if sub else title
 
 
 def _forest_panel(ax, items, overall, xlabel, title):
-    """items: list of (label, est, lo, hi, k); overall: dict or None."""
-    n = len(items)
-    ys = np.arange(n)[::-1]
-    est = np.array([it[1] for it in items], float)
-    lo = np.array([it[2] for it in items], float)
-    hi = np.array([it[3] for it in items], float)
-    ax.errorbar(est, ys, xerr=[est - lo, hi - est], fmt="o", color=C_ACCENT,
-                ecolor=C_GREY, ms=5, lw=1.2, capsize=2)
-    labels = [f"{it[0]}  (k={it[4]})" for it in items]
-    ax.set_yticks(ys)
-    ax.set_yticklabels(labels, fontsize=7)
-    ax.axvline(0.0, color="black", lw=0.8, ls="--")
-    if overall is not None and n:
-        y0 = -1.4
-        ax.errorbar([overall["est"]], [y0],
-                    xerr=[[overall["est"] - overall["lo"]], [overall["hi"] - overall["est"]]],
-                    fmt="D", color=C_WARN, ecolor=C_WARN, ms=7, lw=1.6, capsize=3)
-        ax.set_ylim(-2.4, n - 0.3)
-        ax.set_yticks(list(ys) + [y0])
-        ax.set_yticklabels(labels + [f"OVERALL  (k={overall['k']})"], fontsize=7)
-    ax.set_xlabel(xlabel, fontsize=8)
-    ax.set_title(title, fontsize=9)
-    ax.tick_params(axis="x", labelsize=7)
+    """items: list of (label, est, lo, hi, k); overall: dict or None.
+
+    Delegates to ``forest_style.draw_forest``: wrapped row names, the estimates in a
+    column of their own on the right, nothing drawn over the row names.
+    """
+    FS.draw_forest(ax, items, overall, xlabel=xlabel, title=title)
 
 
 def data_for(specs, layer, spec, excl="on"):
@@ -222,19 +206,19 @@ def fig_forest(specs, layer, spec):
         return None
     overall = SC.dl_random(yi, vi)
     items = domain_items(d)
-    fig, ax = plt.subplots(figsize=(7.2, max(3.0, 0.32 * len(items) + 1.4)))
-    _forest_panel(ax, items, overall, "effect (higher = more desirable)",
-                  "Per-domain effects")
-    fig.suptitle(caption(layer, spec, overall["k"], overall["est"], overall["lo"], overall["hi"]),
-                 fontsize=9, y=1.02)
-    fig.tight_layout()
+    title, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                               overall["hi"], n_studies=d["study_key"].nunique(),
+                               estimator="single-level (DL)")
+    fig = FS.forest_figure(items, {**overall, "label": "All contrasts"}, title, sub,
+                           "Effect (95% CI; higher = more desirable)",
+                           panel_title="By outcome domain")
     return save(fig, f"forest_{layer}_{spec}")
 
 
 def fig_four_specs(specs, layer):
     n = len(SPECS)
     nrow = (n + 1) // 2
-    fig, axes = plt.subplots(nrow, 2, figsize=(10.5, 3.5 * nrow))
+    fig, axes = plt.subplots(nrow, 2, figsize=(12.5, 3.6 * nrow), constrained_layout=True)
     axes = np.atleast_1d(axes).ravel()
     for ax, spec in zip(axes, SPECS):
         d, yi, vi = data_for(specs, layer, spec)
@@ -243,14 +227,15 @@ def fig_four_specs(specs, layer):
             continue
         overall = SC.dl_random(yi, vi)
         items = domain_items(d)
-        _forest_panel(ax, items, overall,
-                      "effect", SPEC_LABEL.get(spec, spec))
-        ax.set_title(f"{SPEC_SHORT.get(spec, spec)} | k={overall['k']} | pooled={overall['est']:.3f} "
-                     f"[{overall['lo']:.3f}, {overall['hi']:.3f}]", fontsize=8)
+        title, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                                   overall["hi"], estimator="DL")
+        FS.draw_forest(ax, items, {**overall, "label": "All contrasts"},
+                       xlabel="Effect (95% CI)", title=f"{FS.spec_label(spec)}\n{sub}",
+                       title_size=8.5)
     for ax in axes[n:]:
         ax.axis("off")
-    fig.suptitle(f"{LAYER_LABEL[layer]} - all specifications (exclusions ON)", fontsize=11)
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    fig.suptitle(f"{FS.layer_label(layer)}: every specification (author exclusions applied)",
+                 fontsize=11, fontweight="bold")
     return save(fig, f"forest_four_specs_{layer}")
 
 
@@ -314,7 +299,8 @@ def fig_loo(specs, layer, spec, max_show=45):
     shown = shown.sort_values("est")
     items = [(o, e, l, h, int(k)) for o, e, l, h, k in
              zip(shown["omitted"], shown["est"], shown["lo"], shown["hi"], shown["k_omitted"])]
-    fig, ax = plt.subplots(figsize=(7.0, max(3.0, 0.3 * len(items) + 1.2)))
+    fig, ax = plt.subplots(figsize=(7.4, max(3.0, 0.3 * len(items) + 1.6)),
+                           constrained_layout=True)
     est = np.array([it[1] for it in items], float)
     lo = np.array([it[2] for it in items], float)
     hi = np.array([it[3] for it in items], float)
@@ -324,15 +310,17 @@ def fig_loo(specs, layer, spec, max_show=45):
     ax.errorbar(est, ys, xerr=[est - lo, hi - est], fmt="none", ecolor=C_GREY, lw=0.9, capsize=2)
     ax.scatter(est, ys, c=colors, s=16, zorder=3)
     ax.axvline(full["est"], color=C_WARN, lw=1.3, ls="--",
-               label=f"full pooled = {full['est']:.3f}")
+               label=f"all studies: {full['est']:.2f}")
     ax.set_yticks(ys)
-    ax.set_yticklabels([f"omit {it[0]}  (k={it[4]})" for it in items], fontsize=6.5)
-    ax.set_xlabel("leave-one-study-out pooled estimate", fontsize=9)
-    ax.set_title(caption(layer, spec, full["k"], full["est"], full["lo"], full["hi"],
-                         (note + " | " if note else "") +
-                         f"{int(infl_flags.sum())} influential (red)"), fontsize=8)
+    ax.set_yticklabels([FS.wrap_label(f"Without {it[0]}", 40, 2) for it in items], fontsize=6.5)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlabel("Pooled estimate with that study left out", fontsize=9)
+    extra = ((note + " · ") if note else "") + f"{int(infl_flags.sum())} influential (red)"
+    title, sub = FS.title_line(layer, spec, full["k"], full["est"], full["lo"], full["hi"],
+                               extra=extra, estimator="pooled (DL)")
+    fig.suptitle(f"Leave-one-study-out: {title}", fontsize=10, fontweight="bold", x=0.01, ha="left")
+    ax.set_title(FS.wrap_title(sub, 84), fontsize=8, color="#555555", loc="left")
     ax.legend(fontsize=7)
-    fig.tight_layout()
     return save(fig, f"loo_{layer}_{spec}")
 
 
@@ -349,16 +337,16 @@ def fig_moderator(specs, layer, spec):
         items.append(("Primary data available" if lev == 1 else "Paper only",
                       r["est"], r["lo"], r["hi"], r["k"]))
     overall = SC.dl_random(yi, vi)
-    fig, ax = plt.subplots(figsize=(6.6, 3.2))
-    _forest_panel(ax, items, overall, "effect", "Data-availability moderator")
     if len(levels) > 1:
         res = SC._wls(yi, mod.to_numpy(float), 1 / vi)
-        extra = f"meta-reg slope={res['b']:.3f} (p={res['p_b']:.3g})"
+        extra = f"difference, primary data minus paper only: {res['b']:.2f} (p = {res['p_b']:.3g})"
     else:
-        extra = f"only one level present (data_available={levels[0] if levels else 'n/a'}); no moderator contrast"
-    fig.suptitle(caption(layer, spec, overall["k"], overall["est"], overall["lo"], overall["hi"], extra),
-                 fontsize=9, y=1.04)
-    fig.tight_layout()
+        extra = "only one level present: no moderator contrast"
+    title, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                               overall["hi"], extra=extra, estimator="pooled (DL)")
+    fig = FS.forest_figure(items, {**overall, "label": "All contrasts"},
+                           f"Primary data available vs paper only · {title}", sub,
+                           "Effect (95% CI)")
     return save(fig, f"moderator_{layer}_{spec}")
 
 
@@ -394,23 +382,21 @@ def fig_petpeese(specs, layer, spec):
 
 
 def fig_exclusions(specs, layer):
-    fig, ax = plt.subplots(figsize=(7.0, 4.6))
     items = []
     for spec in SPECS:
-        for excl, tag in (("on", "ON"), ("off", "OFF")):
+        for excl in ("on", "off"):
             d, yi, vi = data_for(specs, layer, spec, excl)
             if not len(d):
                 continue
             r = SC.dl_random(yi, vi)
-            items.append((f"{SPEC_SHORT.get(spec, spec)} - exclusions {tag}",
+            items.append((f"{FS.spec_label(spec, short=True)} · {FS.EXCLUSIONS_LABEL[excl].lower()}",
                           r["est"], r["lo"], r["hi"], r["k"]))
     if not items:
-        plt.close(fig)
         return None
     items.sort(key=lambda t: t[1])
-    _forest_panel(ax, items, None, "effect", "Exclusions ON vs OFF")
-    fig.suptitle(f"{LAYER_LABEL[layer]} - exclusions ON vs OFF (all four specs)", fontsize=10, y=1.02)
-    fig.tight_layout()
+    fig = FS.forest_figure(items, None, f"{FS.layer_label(layer)}: author exclusions applied vs ignored",
+                           "single-level random effects (DL), every specification",
+                           "Effect (95% CI)")
     return save(fig, f"exclusions_{layer}")
 
 
@@ -422,12 +408,11 @@ def fig_domain(specs, layer, spec):
     if not items:
         return None
     overall = SC.dl_random(yi, vi)
-    fig, ax = plt.subplots(figsize=(6.8, max(2.6, 0.6 * len(items) + 1.4)))
-    _forest_panel(ax, items, None, "effect (higher = more desirable)",
-                  "Susceptibility domains")
-    fig.suptitle(caption(layer, spec, overall["k"], overall["est"], overall["lo"], overall["hi"],
-                         "susceptibility domains only"), fontsize=9, y=1.03)
-    fig.tight_layout()
+    title, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                               overall["hi"], extra="credibility, sharing intention and technique "
+                               "recognition only", estimator="pooled (DL)")
+    fig = FS.forest_figure(items, None, title, sub, "Effect (95% CI; higher = more desirable)",
+                           panel_title="Susceptibility domains")
     return save(fig, f"domain_{layer}_{spec}")
 
 
@@ -444,16 +429,17 @@ def fig_intervention_types(specs, layer, spec="post_all"):
         if len(g) < 1:
             continue
         r = SC.dl_random(g["effect"], g["var"])
-        items.append((str(itype), r["est"], r["lo"], r["hi"], r["k"]))
+        items.append((FS.intervention_label(itype), r["est"], r["lo"], r["hi"], r["k"]))
     if len(items) < 2:
         return None
     items.sort(key=lambda t: t[1])
     overall = SC.dl_random(d["effect"], d["var"])
-    fig, ax = plt.subplots(figsize=(7.4, max(3.4, 0.34 * len(items) + 1.6)))
-    _forest_panel(ax, items, overall, "effect (higher = more desirable)",
-                  "Pooled effect by intervention type")
-    fig.suptitle(caption(layer, spec, overall["k"], overall["est"], overall["lo"], overall["hi"],
-                         "exclusions ON"), fontsize=9, y=1.02)
+    title, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                               overall["hi"], extra="author exclusions applied",
+                               estimator="pooled (DL)")
+    fig = FS.forest_figure(items, {**overall, "label": "All contrasts"},
+                           f"Effect by intervention type · {title}", sub,
+                           "Effect (95% CI; higher = more desirable)", width=8.2, wrap_width=46)
     return save(fig, f"intervention_types_{layer}")
 
 
@@ -469,12 +455,13 @@ def fig_sdt_components(specs, layer, spec):
         return None
     d = PB.select(specs, layer, spec, "on")
     overall = SC.dl_random(d["effect"], d["var"]) if len(d) else None
-    fig, ax = plt.subplots(figsize=(7.0, 2.6))
-    _forest_panel(ax, items, None, "mean endorsement (0–1) · criterion c",
-                  "True score, fake score and response bias (criterion c)")
+    title, sub = ("True score, fake score and response bias (criterion c)", "")
     if overall and np.isfinite(overall["est"]) and np.isfinite(overall["lo"]):
-        fig.suptitle(caption(layer, spec, overall["k"], overall["est"],
-                             overall["lo"], overall["hi"]), fontsize=9, y=1.04)
+        t2, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
+                                overall["hi"], estimator="discrimination (DL)")
+        title = f"{t2}: true score, fake score, response bias"
+    fig = FS.forest_figure(items, None, title, sub,
+                           "Mean endorsement (0–1) · response bias (criterion c)")
     return save(fig, f"sdtcomponents_{layer}_{spec}")
 
 

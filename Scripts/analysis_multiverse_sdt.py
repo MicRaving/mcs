@@ -110,6 +110,7 @@ import reanalysis as RA  # noqa: E402  (reuse dl_random / exclusions / meta side
 import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (explicit per-study condition mappings)
+import forest_style as FS  # noqa: E402  (one forest layout and one set of human labels)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
 
 try:  # console-safe output for study names with non-cp1252 characters
@@ -831,16 +832,22 @@ def _save(fig, stem):
     plt.close(fig)
 
 
-def forest(ax, df, label_col, est_col="est", lo_col="lo", hi_col="hi", title=""):
-    ds = df.dropna(subset=[est_col]).iloc[::-1].reset_index(drop=True)
-    ypos = np.arange(len(ds))
-    xerr = np.vstack([ds[est_col] - ds[lo_col], ds[hi_col] - ds[est_col]])
-    ax.errorbar(ds[est_col], ypos, xerr=xerr, fmt="o", color="#1f3b73", ms=3, lw=1)
-    ax.axvline(0, color="grey", lw=0.8, ls="--")
-    ax.set_yticks(ypos)
-    ax.set_yticklabels(ds[label_col].astype(str), fontsize=6)
-    ax.set_title(title, fontsize=8)
-    ax.tick_params(axis="x", labelsize=7)
+def forest(ax, df, label_col, est_col="est", lo_col="lo", hi_col="hi", title="", prefix="",
+           k_col="k"):
+    """One forest panel in the shared layout (human row names, the estimates in a column
+    of their own on the right).  ``prefix`` is put before every row name ("Without ")."""
+    ds = df.dropna(subset=[est_col]).reset_index(drop=True)
+    items = [(prefix + FS.group_label(r[label_col]), r[est_col], r[lo_col], r[hi_col],
+              (int(r[k_col]) if k_col in ds.columns and pd.notna(r[k_col]) else None))
+             for _, r in ds.iterrows()]
+    try:
+        ax.figure.set_layout_engine("constrained")
+    except Exception:  # pragma: no cover - matplotlib before 3.6
+        try:
+            ax.figure.set_constrained_layout(True)
+        except Exception:
+            pass
+    FS.draw_forest(ax, items, None, xlabel="Effect (95% CI)", title=title, title_size=8.5)
 
 
 def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
@@ -855,24 +862,28 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
                            & (results_df["method"] == "two_level")]
             if not len(r):
                 continue
-            fig, ax = plt.subplots(figsize=(6.5, max(1.5, 0.32 * len(r) + 1.2)))
+            fig, ax = plt.subplots(figsize=(7.4, max(2.2, 0.34 * len(r) + 1.6)),
+                                   constrained_layout=True)
             est = r["est"].iloc[0]
-            forest(ax, r, "group", title=f"SDT {spec} — exclusions {ex} — "
-                   f"k={int(r['k'].iloc[0])}, pooled={est:.3f}")
+            forest(ax, r, "group", title=f"{FS.spec_label(spec)} · {FS.EXCLUSIONS_LABEL[ex].lower()}\n"
+                   f"{int(r['k'].iloc[0]):,} contrasts · pooled Δd′ {est:.2f}")
             _save(fig, f"forest_sdt_{spec}_excl{ex}")
     # 2) side-by-side all specs (posttest, persistence, DiD)
     n_specs = len(ALL_SPECS)
-    fig, axes = plt.subplots((n_specs + 1) // 2, 2, figsize=(11, 2.6 * ((n_specs + 1) // 2) + 1))
+    fig, axes = plt.subplots((n_specs + 1) // 2, 2, figsize=(12.5, 3.2 * ((n_specs + 1) // 2) + 1),
+                             constrained_layout=True)
     for ax, spec in zip(axes.ravel(), ALL_SPECS):
         r = results_df[(results_df["spec"] == spec) & (results_df["exclusions"] == "ON")
                        & (results_df["method"] == "two_level")]
         if len(r):
-            forest(ax, r, "group", title=f"{spec}: pooled={r['est'].iloc[0]:.3f} (k={int(r['k'].iloc[0])})")
+            forest(ax, r, "group", title=f"{FS.spec_label(spec)}\n{int(r['k'].iloc[0]):,} contrasts · "
+                   f"pooled Δd′ {r['est'].iloc[0]:.2f}")
         else:
             ax.axis("off")
     for ax in axes.ravel()[n_specs:]:
         ax.axis("off")
-    fig.suptitle("SDT layer — all specifications (exclusions ON)", fontsize=10)
+    fig.suptitle("Signal detection: every specification (author exclusions applied)",
+                 fontsize=11, fontweight="bold")
     _save(fig, "forest_sdt_specs")
     # 3) funnel per spec
     for spec in ALL_SPECS:
@@ -889,18 +900,20 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
             ax.plot(xxx, np.sqrt(((xxx - pooled["est"]) / 1.96) ** 2), color="grey", lw=0.8)
         eg = pub_df[(pub_df["spec"] == spec) & (pub_df["exclusions"] == "ON")
                     & (pub_df["method"] == "egger")]
-        ttl = f"SDT funnel {spec} (ON), k={len(d)}"
+        ttl = f"Funnel plot · {FS.spec_label(spec)} (signal detection)\n{len(d):,} contrasts"
         if len(eg):
-            ttl += f"\nEgger intercept={eg['est'].iloc[0]:.2f} (p={eg['p'].iloc[0]:.3f})"
-        ax.set_xlabel("standardised effect"); ax.set_ylabel("SE"); ax.set_title(ttl, fontsize=8)
+            ttl += f" · Egger intercept {eg['est'].iloc[0]:.2f} (p = {eg['p'].iloc[0]:.3f})"
+        ax.set_xlabel("Standardised effect"); ax.set_ylabel("Standard error")
+        ax.set_title(ttl, fontsize=8)
         _save(fig, f"funnel_sdt_{spec}")
     # 4) LOO per spec
     for spec in ALL_SPECS:
         d = loo_df[(loo_df["spec"] == spec) & (loo_df["exclusions"] == "ON")]
         if not len(d):
             continue
-        fig, ax = plt.subplots(figsize=(6.5, max(1.5, 0.32 * len(d) + 1.2)))
-        forest(ax, d, "omitted_study", title=f"SDT leave-one-study-out {spec} (ON)")
+        fig, ax = plt.subplots(figsize=(7.4, max(2.2, 0.34 * len(d) + 1.6)), constrained_layout=True)
+        forest(ax, d, "omitted_study", prefix="Without ",
+               title=f"Leave-one-study-out · {FS.spec_label(spec)}")
         _save(fig, f"loo_sdt_{spec}")
     # 5) PET-PEESE per spec
     for spec in ALL_SPECS:
@@ -922,8 +935,8 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
             rr = _wls(se ** 2, yi, 1 / se ** 2)
             ax.plot(xs, rr["intercept"] + rr["slope"] * xs ** 2, color="seagreen", lw=1, label="PEESE")
         ax.axhline(0, color="grey", lw=0.6, ls="--")
-        ax.set_xlabel("SE"); ax.set_ylabel("effect"); ax.legend(fontsize=7)
-        ax.set_title(f"SDT PET-PEESE {spec} (ON)", fontsize=8)
+        ax.set_xlabel("Standard error"); ax.set_ylabel("Effect"); ax.legend(fontsize=7)
+        ax.set_title(f"PET and PEESE · {FS.spec_label(spec)} (signal detection)", fontsize=8)
         _save(fig, f"petpeese_sdt_{spec}")
     # 6) exclusions ON vs OFF forest
     for spec in ALL_SPECS:
@@ -931,16 +944,16 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
         if not len(r):
             continue
         r = r.copy(); r["grp"] = r["exclusions"] + " | " + r["group"]
-        fig, ax = plt.subplots(figsize=(6.5, max(1.5, 0.3 * len(r) + 1.2)))
-        forest(ax, r, "grp", title=f"SDT {spec}: exclusions ON vs OFF")
+        fig, ax = plt.subplots(figsize=(7.4, max(2.2, 0.34 * len(r) + 1.6)), constrained_layout=True)
+        forest(ax, r, "grp", title=f"Author exclusions applied vs ignored · {FS.spec_label(spec)}")
         _save(fig, f"excl_onoff_{spec}")
     # 7) four-domain forest (post_all, ON)
     d = results_df[(results_df["spec"] == "post_all") & (results_df["exclusions"] == "ON")
                    & (results_df["method"] == "two_level")
                    & (results_df["group"].str.startswith("domain:"))]
     if len(d):
-        fig, ax = plt.subplots(figsize=(6.5, 2.6))
-        forest(ax, d, "group", title="SDT domain forest (post_all, ON)")
+        fig, ax = plt.subplots(figsize=(7.4, max(2.2, 0.34 * len(d) + 1.6)), constrained_layout=True)
+        forest(ax, d, "group", title=f"Outcome domains · {FS.spec_label('post_all')} (signal detection)")
         _save(fig, "domain_forest_sdt")
 
 
