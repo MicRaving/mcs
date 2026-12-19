@@ -1537,42 +1537,79 @@
       box.appendChild(h("p", { class: "online-muted", text: "No conflicts — your edits merged cleanly." }));
       return;
     }
+    // mass resolution first (a local analysis run can leave dozens): all, or the ticked ones
+    const picked = S.conflictPick || (S.conflictPick = new Set());
+    for (const id of Array.from(picked)) if (!rows.some((c) => String(c.id) === id)) picked.delete(id);
+    const bulk = async (resolution, ids) => {
+      const n = ids ? ids.length : rows.length;
+      const cd = window.CS && window.CS.confirmDialog;
+      const what = ids ? `the ${n} ticked file${n === 1 ? "" : "s"}` : `every file in the list (${n})`;
+      const text = resolution === "mine"
+        ? `Your version of ${what} replaces the server copy.`
+        : `The server copy of ${what} is kept and your version is dropped (a copy of yours stays in the project's .studio/conflicts folder).`;
+      const label = resolution === "mine" ? "Keep mine" : "Keep theirs";
+      const ok = cd ? await cd(`${label} for ${n} conflict${n === 1 ? "" : "s"}?`, text, label, resolution === "mine")
+        : window.confirm(text);
+      if (ok !== true) return;
+      bar.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+      try {
+        const r = await POST("api/online/conflicts/resolve-all", ids ? { resolution, ids } : { resolution });
+        await POST("api/online/sync", {}).catch(() => {});
+        await refreshStatus();
+        const failed = (r && r.failed) || [];
+        toast(failed.length ? "Some conflicts are still open" : "Conflicts resolved",
+          failed.length ? "err" : "ok",
+          `${(r && r.resolved) || 0} resolved` + (failed.length ? `, ${failed.length} failed: ${failed[0].error}` : ""));
+        picked.clear();
+      } catch (err) {
+        toast("Could not resolve the conflicts", "err", String(err.message || err));
+      }
+      await loadPanelData();
+    };
+    const selCount = h("span", { class: "online-muted" });
+    const mineSel = h("button", { class: "btn", type: "button", text: "Keep mine for ticked" });
+    const theirsSel = h("button", { class: "btn", type: "button", text: "Keep theirs for ticked" });
+    const mineAll = h("button", { class: "btn", type: "button", text: `Keep mine for all ${rows.length}` });
+    const theirsAll = h("button", { class: "btn", type: "button", text: `Keep theirs for all ${rows.length}` });
+    const syncSel = () => {
+      const n = picked.size;
+      selCount.textContent = n ? `${n} ticked` : "";
+      mineSel.hidden = theirsSel.hidden = !n;
+      allBox.checked = n > 0 && n === rows.length;
+      allBox.indeterminate = n > 0 && n < rows.length;
+    };
+    mineSel.onclick = () => bulk("mine", Array.from(picked));
+    theirsSel.onclick = () => bulk("theirs", Array.from(picked));
+    mineAll.onclick = () => bulk("mine", null);
+    theirsAll.onclick = () => bulk("theirs", null);
+    const allBox = h("input", { type: "checkbox", "aria-label": "Tick all conflicts" });
+    allBox.onchange = () => {
+      if (allBox.checked) rows.forEach((c) => picked.add(String(c.id))); else picked.clear();
+      list.querySelectorAll("input[type=checkbox]").forEach((b) => { b.checked = allBox.checked; });
+      syncSel();
+    };
+    const bar = h("div", { class: "online-actions" },
+      h("label", { class: "online-muted" }, allBox, " all"), selCount, mineSel, theirsSel, mineAll, theirsAll);
+    box.appendChild(bar);
     const list = h("div", { class: "online-list" });
     rows.forEach((c) => {
-      list.appendChild(h("button", {
-        class: "online-row-item", type: "button",
-        onclick: () => openConflict(c.id),
-      },
-        icon("i-alert", 13),
-        h("span", { class: "online-grow", text: c.path || `conflict ${c.id}` }),
-        h("span", { class: "online-muted", text: when(c.ts) }),
-      ));
+      const id = String(c.id);
+      const tick = h("input", { type: "checkbox", "aria-label": `Tick ${c.path || id}` });
+      tick.checked = picked.has(id);
+      tick.onchange = () => { if (tick.checked) picked.add(id); else picked.delete(id); syncSel(); };
+      list.appendChild(h("div", { class: "online-row-item", style: "display:flex;align-items:center;gap:6px" },
+        tick,
+        h("button", {
+          class: "online-row-item", type: "button", style: "flex:1;border:0;background:none;padding:0",
+          onclick: () => openConflict(c.id),
+        },
+          icon("i-alert", 13),
+          h("span", { class: "online-grow", text: c.path || `conflict ${c.id}` }),
+          h("span", { class: "online-muted", text: when(c.ts) }),
+        )));
     });
     box.appendChild(list);
-    if (rows.length > 1) {
-      const all = h("button", { class: "btn", type: "button", text: `Keep mine for all ${rows.length}` });
-      all.onclick = async () => {
-        const cd = window.CS && window.CS.confirmDialog;
-        const text = `Your version of every file in the list (${rows.length}) replaces the server copy. `
-          + "The server versions are not kept by the app.";
-        const ok = cd ? await cd("Keep mine for all conflicts?", text, "Keep mine for all", true) : window.confirm(text);
-        if (ok !== true) return;
-        all.disabled = true;
-        try {
-          const r = await POST("api/online/conflicts/resolve-all", { resolution: "mine" });
-          await POST("api/online/sync", {}).catch(() => {});
-          await refreshStatus();
-          const failed = (r && r.failed) || [];
-          toast(failed.length ? "Some conflicts are still open" : "Conflicts resolved",
-            failed.length ? "err" : "ok",
-            `${(r && r.resolved) || 0} resolved` + (failed.length ? `, ${failed.length} failed: ${failed[0].error}` : ""));
-        } catch (err) {
-          toast("Could not resolve the conflicts", "err", String(err.message || err));
-        }
-        await loadPanelData();
-      };
-      box.appendChild(h("div", { class: "online-actions" }, all));
-    }
+    syncSel();
   }
 
   function renderPresenceIfOpen() {

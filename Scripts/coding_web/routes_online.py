@@ -1678,7 +1678,7 @@ def api_conflict_resolve(store, cid):
 @bp.post("/api/online/conflicts/resolve-all")
 @online_route
 def api_conflict_resolve_all(store):
-    """Keep mine (or theirs) for every open conflict at once.
+    """Keep mine (or theirs) for every open conflict at once (or for ``ids``).
 
     For a local analysis run whose outputs all collided with the server copies
     (54 figures and workbooks in the owner's project, 2026-12-19).
@@ -1688,7 +1688,11 @@ def api_conflict_resolve_all(store):
     if resolution not in ("mine", "theirs"):
         return _err("bad_request", "resolution must be mine or theirs", 400)
     done, failed = [], []
+    ids = payload.get("ids")
+    wanted = {str(i) for i in ids} if isinstance(ids, list) else None   # None = every open one
     for rec in store.conflicts("open"):
+        if wanted is not None and str(rec.get("id")) not in wanted:
+            continue
         try:
             store.resolve_conflict(rec["id"], resolution)
             done.append(rec["id"])
