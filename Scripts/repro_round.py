@@ -256,8 +256,12 @@ def prompt(key):
         "     (paper wording, the coding's dv_polarity, Scripts/dv_polarity.expected_polarity);",
         "   - veracity only where the DV truly separates true from false stimuli; timepoint right;",
         "   - the condition column and conditions.csv (code, role: intervention|control|",
-        "     active_control|other) match the paper's arms; the control is a no-misinformation-",
-        "     intervention arm; exclusions.csv reflects the authors' exclusion rules (flag_* verbatim);",
+        "     active_control|other) match the paper's arms. role `control` ONLY for the arm(s) the",
+        "     coding uses as the control side of its eligible_primary contrasts (group2_label in",
+        "     Extraction/%s.json); any other non-intervention arm (a stimulus-only arm, a second" % key,
+        "     comparison) is `other` - the reanalysis pools every `control` arm together. If the",
+        "     harmonizer writes conditions.csv itself (a CONDITIONS list), fix it there;",
+        "   - exclusions.csv reflects the authors' exclusion rules (flag_* verbatim);",
         "   - one row per participant/session; N matches the paper after/before exclusions as stated.",
         "   Fix real errors in harmonizer.py (and the products it writes) inside the working copy.",
         "   Keep the contract (AGENTS.md pipeline step 3). Run it twice: products identical.",
@@ -388,6 +392,17 @@ def diff(key):
             rc, sc = _shape(real[name]).get("columns") or [], _shape(staged[name]).get("columns") or []
             out["columns_added"] = [c for c in sc if c not in rc][:40]
             out["columns_removed"] = [c for c in rc if c not in sc][:40]
+    # the arm roles
+    def _roles(path):
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8-sig", newline="") as fh:
+            return {str(r.get("code")): str(r.get("role") or "") for r in csv.DictReader(fh)}
+    ra = _roles(os.path.join(real_ds, key + " - conditions.csv"))
+    sa = _roles(os.path.join(st_ds, key + " - conditions.csv"))
+    out["role_changes"] = [{"code": c, "from": ra.get(c), "to": sa.get(c)}
+                           for c in sorted(set(ra) | set(sa)) if ra.get(c) != sa.get(c)]
+    out["n_control_arms"] = sum(1 for r in sa.values() if r == "control")
     # the report
     sys.path.insert(0, HERE)
     import parse_reproduction_reports as PR
@@ -502,12 +517,69 @@ def check(key, keep=False):
                 findings.get("verdict"), df["report"]["after"]))
     if not keep:
         shutil.rmtree(chk, ignore_errors=True)
+    info["risk"] = risk_flags(df, findings)
     review = {"key": key, "checked": now(), "ok": not problems, "problems": problems,
               "warnings": warnings, "info": info}
     with open(os.path.join(d, "review.json"), "w", encoding="utf-8") as fh:
         json.dump(review, fh, indent=1, ensure_ascii=False, default=str)
     set_status(key, "checked_ok" if not problems else "checked_fail")
     return review
+
+
+_RANK = {"yes": 3, "partial": 2, "no": 1}
+
+
+def risk_flags(df, findings):
+    """What the supervisor must look at before applying (empty = routine)."""
+    r = []
+    side = df.get("sidecar_changes", [])
+    if any(s["field"] == "dv_polarity" for s in side):
+        r.append("polarity")
+    if any(s["field"] in ("dv_domain", "veracity", "timepoint", "role") for s in side):
+        r.append("sidecar_meaning")
+    if any(s["field"] == "row" for s in side):
+        r.append("dv_added_or_removed")
+    if df.get("role_changes"):
+        r.append("arm_roles")
+    if df.get("n_control_arms", 0) > 1:
+        r.append("several_control_arms")
+    sh = df.get("harmonized_shape") or {}
+    if sh and (sh.get("real", {}).get("rows") != sh.get("staged", {}).get("rows")):
+        r.append("rows_changed")
+    if df.get("columns_removed"):
+        r.append("columns_removed")
+    rb, ra = df.get("report", {}).get("before"), df.get("report", {}).get("after")
+    if rb in _RANK and ra in _RANK and _RANK[ra] < _RANK[rb]:
+        r.append("verdict_down")
+    if findings and findings.get("owner_questions"):
+        r.append("owner_questions")
+    return r
+
+
+def triage():
+    """One row per checked study: verdicts, changes, risk flags (``triage.csv``)."""
+    rows = []
+    for key in sorted(statuses()):
+        p = os.path.join(key_dir(key), "review.json")
+        if not os.path.isfile(p):
+            continue
+        rev = json.load(open(p, encoding="utf-8"))
+        i = rev.get("info", {})
+        df = i.get("diff", {})
+        c = i.get("cells", {})
+        rows.append({"key": key, "ok": rev.get("ok"), "status": statuses()[key].get("status"),
+                     "before": df.get("report", {}).get("before"), "after": df.get("report", {}).get("after"),
+                     "changed": len(df.get("changed", [])) + len(df.get("added", [])),
+                     "risk": ";".join(i.get("risk") or risk_flags(df, None)),
+                     "cells": "%s/%s" % (c.get("paper_found"), c.get("n")),
+                     "problems": len(rev.get("problems", [])), "first_problem": (rev.get("problems") or [""])[0][:160]})
+    out = os.path.join(WORK, "triage.csv")
+    if rows:
+        with open(out, "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    return rows, out
 
 
 def summary_line(rev):
@@ -521,7 +593,8 @@ def summary_line(rev):
                 rev["key"], "PASS" if rev["ok"] else "FAIL", v.get("before"), v.get("after"),
                 len(df.get("changed", [])), len(df.get("added", [])), len(df.get("sidecar_changes", [])),
                 len(pol), c.get("paper_found"), c.get("n"), c.get("reproduced_found"),
-                c.get("with_reproduced"), len(rev["problems"]), len(rev["warnings"])))
+                c.get("with_reproduced"), len(rev["problems"]), len(rev["warnings"]))
+            + (" | risk: %s" % ",".join(i.get("risk") or []) if i.get("risk") else ""))
 
 
 # ------------------------------------------------------------------ apply
@@ -581,6 +654,7 @@ def main(argv=None):
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--mark", nargs=2, metavar=("KEY", "STATUS"))
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--triage", action="store_true")
     a = ap.parse_args(argv)
     if a.worklist:
         rows, out = worklist()
@@ -605,6 +679,9 @@ def main(argv=None):
         print("\n".join(apply(a.apply, a.yes)))
     if a.mark:
         set_status(a.mark[0], a.mark[1])
+    if a.triage:
+        rows, out = triage()
+        print("%d checked studies -> %s" % (len(rows), out))
     if a.status:
         from collections import Counter
         print(Counter(e.get("status") for e in statuses().values()))
