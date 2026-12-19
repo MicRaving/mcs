@@ -312,6 +312,20 @@ organisational authors are expected non-"canonical" matches).
    the counter must stay **0**.  Both callers (`metaanalysis.py` and
    `analysis_multiverse_meta.py`) must use the same grouping, or the parity gate
    reports a workbook DIVERGENCE.
+   **Bayesian model** (owner decision 2026-12-19): `stat_core.bayes_three_level` /
+   `bayes_three_level_meta` - the same dependence structure as the REML headline (contrasts in
+   experiments in studies; `cluster` and `study` exactly as `three_level_re` takes them, i.e.
+   `cluster_id` and `study_key`, experiments keyed by (study, cluster)).  `mu` (or every
+   coefficient) ~ N(0, mu_sd^2) is integrated out analytically; the three SDs (study, experiment,
+   contrast) get the chosen half-normal / half-Cauchy prior each and are integrated on a
+   deterministic tensor grid (coarse zoom rounds onto the posterior, then 21 points per SD with
+   trapezoid weights; the nested Sherman-Morrison closed forms make a grid point O(k)).  A level
+   the data cannot separate is left out like in `three_level_re` (its SD is `None`).  `tau` is the
+   posterior mean of the TOTAL SD; `bf10` is Savage-Dickey on the mean, `bf01_tau0` is "all SDs 0",
+   `bf01_study` / `bf01_experiment` / `bf01_contrast` one level at a time.  Every Bayesian number of
+   the Analysis tab (pooled card, domain / age / intervention groups, forests, moderator models,
+   PET / Egger, APA text, `pb_bayes_pooled.csv`) comes from it; the single-level `bayes_pool` is only
+   the labelled `single_level` line of the prior-sensitivity panel.
 7. **State** — `Scripts/analysis/state.py` writes `Results/state.json` (abstract/full-text
    exclusions by reason, full texts acquired/coded, datasets reproduced/harmonized, missing datasets).
 8. **Audit & gates** — `run_analysis.py` also wires `persist` (`Scripts/persist_repro_artifacts.py`),

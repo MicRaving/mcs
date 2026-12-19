@@ -83,7 +83,7 @@ descriptive.
 
 | Control | Effect |
 |---|---|
-| **Frequentist / Bayes** | Bayesian gives a posterior mean and credible interval; the priors are shown and can be changed |
+| **Frequentist / Bayes** | Frequentist is the multilevel REML model (the default). Bayes is a three-level model with the same dependence structure (contrasts in experiments in studies): a posterior mean and credible interval, one standard deviation per level, and Bayes factors; the priors are shown and can be changed. The old single-level Bayesian model (every contrast independent) survives only as a labelled line in the prior-sensitivity panel |
 | **Credibility only** | restricts the pool to studies judged credible on the pre-specified criteria |
 | **Apply author exclusions** | applies the studies' own attention checks (recommended on) |
 | **Include fully-within studies** | single-arm, no-control studies are excluded by default; this opts them in |

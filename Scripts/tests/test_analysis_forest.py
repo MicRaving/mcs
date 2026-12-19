@@ -340,6 +340,64 @@ def test_an_unknown_moderator_is_reported_not_guessed(client):
     assert p["rows"] == [] and p["error"] == "unknown moderator"
 
 
+# ---------------------------------------------------------------- the three-level Bayesian model
+def _bayes(client, **q):
+    base = {"layer": "meta", "spec": "post_all", "exclusions": "on"}
+    res = client.get("/api/analysis/bayes", query_string={**base, **q})
+    assert res.status_code == 200
+    return res.get_json()
+
+
+def test_the_bayesian_pool_is_three_level_and_names_its_levels(client):
+    d = _bayes(client)
+    p = d["pooled"]
+    assert d["ok"] and p["model"] == "bayes3"
+    # 24 contrasts, 12 studies; every contrast is its own experiment (`cluster_id` differs)
+    assert (p["k"], p["n_studies"], p["n_experiments"]) == (24, 12, 24)
+    assert p["free_levels"] == {"study": True, "experiment": True, "contrast": False}
+    assert p["tau_experiment"] is not None and p["tau_contrast"] is None   # one contrast each
+    assert p["tau_study"] is not None and p["tau_study_lo"] <= p["tau_study"] <= p["tau_study_hi"]
+    assert p["lo"] < p["est"] < p["hi"] and 0.0 < p["p_gt0"] <= 1.0
+    for key in ("bf10_present", "bf01_tau0_present", "bf01_study_present"):
+        assert "display" in p[key]
+    assert "three levels" in p["bf10_present"]["note"]
+    assert d["prior"]["tau_prior"] == "half-normal"
+    assert d["bias"]["k"] == 24 and d["bias"]["pet_lo"] < d["bias"]["pet_hi"]
+    assert {x["dv_domain"] for x in d["domain"]} == {"credibility", "sharing_intention"}
+
+
+def test_the_forest_and_the_cards_show_the_same_bayesian_number(client):
+    card = _bayes(client)["pooled"]
+    overall = _forest(client, model="bayes")["overall"]
+    assert (overall["est"], overall["lo"], overall["hi"]) == (card["est"], card["lo"], card["hi"])
+
+
+def test_a_repeated_bayes_request_is_cached_and_sensitivity_keeps_the_single_level_line(
+        client, monkeypatch):
+    calls = []
+    real = routes_analysis._bayes_pool_rows
+    monkeypatch.setattr(routes_analysis, "_bayes_pool_rows",
+                        lambda *a, **k: calls.append(1) or real(*a, **k))
+    first, again = _bayes(client), _bayes(client)
+    assert first == again and len(calls) == 1
+    sens = _bayes(client, sensitivity="1")["sensitivity"]        # another request
+    single = sens["single_level"]
+    assert single is not None and single["lo"] < single["est"] < single["hi"]
+    three = first["pooled"]
+    assert (single["hi"] - single["lo"]) <= (three["hi"] - three["lo"]) + 1e-9
+    assert len(sens["mu"]) == 4 and len(sens["tau"]) == 5
+
+
+def test_the_subgroup_route_pools_the_bayesian_levels_with_three_levels(client, monkeypatch):
+    seen = []
+    real = AL._bayes_three_level
+    monkeypatch.setattr(AL, "_bayes_three_level", lambda *a, **k: seen.append(a[2:4]) or real(*a, **k))
+    res = client.get("/api/analysis/subgroup", query_string={
+        "by": "dv_domain", "layer": "meta", "spec": "post_all", "model": "bayes"})
+    rows = res.get_json()["rows"]
+    assert {r["level"] for r in rows} == {"credibility", "sharing_intention"} and seen
+    assert all(len(cluster) == len(study) for cluster, study in seen)
+
 def test_the_forest_route_is_read_only_and_classified():
     from browser_policy import CLASSIFICATION, ALLOW
     assert CLASSIFICATION["analysis.api_analysis_forest"] == ALLOW

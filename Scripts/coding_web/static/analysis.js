@@ -393,10 +393,10 @@
     const note = $("#an-model-note");
     if (note) {
       note.textContent = state.model === "bayes"
-        ? "Posterior mean and 95% credible interval of a SINGLE-LEVEL model: every contrast counts as " +
-          "independent, so the interval is narrower and the Bayes factors are larger than the data " +
-          "support. A sensitivity view until the three-level Bayesian model is in. The three question " +
-          "cards stay multilevel (REML)."
+        ? "Posterior mean and 95% credible interval of a THREE-LEVEL model (contrasts in experiments in " +
+          "studies, the dependence structure of the multilevel headline), with half-normal or half-Cauchy " +
+          "priors on the three standard deviations. The three question cards stay multilevel (REML); " +
+          "the old single-level Bayesian model is a labelled line in the prior-sensitivity panel."
         : "Multilevel (the headline), single-level (DL) and robust-variance (RVE) estimates.";
     }
     renderChips();
@@ -408,8 +408,8 @@
   function changedSettings() {
     const out = [];
     if (state.model === "bayes") {
-      out.push(["Bayes (single-level)", () => { state.model = "freq"; savePref(MODEL_PREF, null); },
-        "Estimation is a single-level Bayesian model (the default is frequentist multilevel). Click to return."]);
+      out.push(["Bayes (three-level)", () => { state.model = "freq"; savePref(MODEL_PREF, null); },
+        "Estimation is a three-level Bayesian model (the default is frequentist multilevel). Click to return."]);
     }
     if (state.model === "bayes" && (state.muSd !== 10 || state.tauSd !== 0.5 || state.tauPrior !== "half-normal")) {
       out.push([`Priors: μ N(0, ${state.muSd}²), τ ${state.tauPrior}(${state.tauSd})`,
@@ -672,9 +672,10 @@
       "How much the true effects differ between contrasts (single-level model)."));
     if (state.model === "bayes" && bayes?.pooled) {
       const bp = bayes.pooled;
-      items.push(kpi("Bayesian (single-level)", esc(`${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`),
+      items.push(kpi("Bayesian (three-level)", esc(`${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`),
         "posterior mean · 95% CrI", "",
-        "Posterior mean and 95% credible interval of the pooled effect (one level, every contrast independent)."));
+        "Posterior mean and 95% credible interval of the pooled effect: contrasts in experiments in studies, " +
+        "like the multilevel estimate."));
     }
     host.innerHTML = items.join("");
   }
@@ -695,12 +696,22 @@
         cards.push(
           kpi("P(effect > 0)", fmt(bp.p_gt0, 3), "posterior", bp.p_gt0 >= 0.95 ? "" : "warn",
             "Posterior probability that the pooled effect is positive."),
-          kpi("τ (posterior)", fmt(bp.tau, 3), `95% CrI ${ci(bp.tau_lo, bp.tau_hi, 3)}`, "",
-            "Between-contrast standard deviation of the true effects."),
+          kpi("τ total (posterior)", fmt(bp.tau, 3), `95% CrI ${ci(bp.tau_lo, bp.tau_hi, 3)}`, "",
+            "Posterior mean of the total standard deviation of the true effects, √(τ²study + τ²experiment + τ²contrast)."),
+          kpi("τ study / experiment / contrast",
+            [bp.tau_study, bp.tau_experiment, bp.tau_contrast].map((x) => (num(x) === null ? "–" : fmt(x, 2))).join(" / "),
+            `study ${ci(bp.tau_study_lo, bp.tau_study_hi, 2)}`, "",
+            "Posterior mean standard deviation between studies, between experiments of one study and between " +
+            "contrasts of one experiment. A dash: the data cannot separate that level (as in the multilevel model). " +
+            "Between-study 95% CrI shown below."),
           bfCard("BF₁₀ (effect)", bfPresent(bp.bf10_present, bp.bf10), bp.bf10,
             "Evidence for a non-zero pooled effect.", "an effect", "no effect"),
           bfCard("BF₀₁ (τ = 0)", bfPresent(bp.bf01_tau0_present, bp.bf01_tau0), bp.bf01_tau0,
-            "Above 1 the data favour no heterogeneity.", "no heterogeneity", "heterogeneity"));
+            "No heterogeneity at all: all three standard deviations 0. Above 1 the data favour a model without random effects.",
+            "no heterogeneity", "heterogeneity"),
+          bfCard("BF₀₁ (τ study = 0)", bfPresent(bp.bf01_study_present, bp.bf01_study), bp.bf01_study,
+            "No true differences between studies, the other levels estimated. Above 1 the data favour equal study effects.",
+            "no between-study heterogeneity", "between-study heterogeneity"));
         const bb = bayes.bias;
         if (bb) {
           cards.push(
@@ -814,6 +825,7 @@
       host.innerHTML = `<div class="an-empty">Prior sensitivity unavailable for this selection.</div>`;
       return;
     }
+    const sl = d.sensitivity.single_level || null;
     const muRows = (d.sensitivity.mu || []).map((r) => `<tr>
       <td>N(0, ${esc(r.mu_sd)}²)</td><td class="num">${esc(bfFmt(r.bf10))}</td>
       <td class="num">${esc(fmt(r.est))}</td><td class="num">${esc(fmt(r.lo))}, ${esc(fmt(r.hi))}</td></tr>`).join("");
@@ -821,8 +833,11 @@
       <td>${esc(r.tau_prior)}(${esc(r.tau_sd)})</td><td class="num">${esc(bfFmt(r.bf01_tau0))}</td>
       <td class="num">${esc(fmt(r.tau, 3))}</td><td class="num">${esc(bfFmt(r.bf10))}</td></tr>`).join("");
     host.innerHTML =
-      `<p class="an-note">Prior sensitivity — the posterior mean/CrI are stable, but Bayes factors move ` +
-      `with the prior. Selected: μ ~ N(0, ${esc(d.prior.mu_sd)}²), τ ~ ${esc(d.prior.tau_prior)}(${esc(d.prior.tau_sd)}).</p>` +
+      `<p class="an-note">Prior sensitivity (three-level model) — the posterior mean/CrI are stable, but Bayes factors move ` +
+      `with the prior. Selected: μ ~ N(0, ${esc(d.prior.mu_sd)}²), τ ~ ${esc(d.prior.tau_prior)}(${esc(d.prior.tau_sd)}) at each level.</p>` +
+      (sl ? `<p class="an-note">Single-level sensitivity (every contrast independent; NOT the estimate above): ` +
+        `${esc(fmt(sl.est))} ${esc(ci(sl.lo, sl.hi))}, BF₁₀ ${esc(bfFmt(sl.bf10))}, BF₀₁(τ=0) ${esc(bfFmt(sl.bf01_tau0))}. ` +
+        `Its interval is too narrow and its Bayes factors too large because the contrasts of one study are not independent.</p>` : "") +
       `<div class="an-sens-grid">` +
       `<div><h4>Effect prior (μ)</h4><table class="an-table"><thead><tr><th>Prior</th><th>BF₁₀</th><th>Mean</th><th>95% CrI</th></tr></thead><tbody>${muRows}</tbody></table></div>` +
       `<div><h4>Heterogeneity prior (τ)</h4><table class="an-table"><thead><tr><th>Prior</th><th>BF₀₁(τ=0)</th><th>τ</th><th>BF₁₀</th></tr></thead><tbody>${tauRows}</tbody></table></div>` +
@@ -1370,7 +1385,7 @@
     }
     const bayes = state.model === "bayes";
     const crI = bayes ? "95% CrI" : "95% CI";
-    const how = bayes ? "Posterior mean and 95% credible interval (single-level)."
+    const how = bayes ? "Posterior mean and 95% credible interval (three-level)."
       : "Multilevel estimate and 95% CI.";
     const plots = byMod ? (d.plots || []) : [{ ...d, label: "By outcome domain", name: "domains" }];
     const intro = byMod
@@ -1617,12 +1632,21 @@
           (r.r2 !== null && r.r2 !== undefined && isFinite(r.r2)) ? Number(r.r2).toFixed(2) : "–",
           bayes ? "posterior fit" : ""),
         kpi("R² among τ", r2tau === null ? "–" : r2tau, "between-study variance"),
-        kpi("τ between", (tauB !== null && tauB !== undefined) ? Number(tauB).toFixed(3) : "–",
-          (i2B !== null && i2B !== undefined) ? `I² ${fmt(i2B, 0)}%` : ""),
-        kpi("τ within", (tauW !== null && tauW !== undefined) ? Number(tauW).toFixed(3) : "–",
-          (i2W !== null && i2W !== undefined) ? `I² ${fmt(i2W, 0)}%` : ""),
+        ...(bayes ? [
+          kpi("τ study", num(r.tau_study) !== null ? Number(r.tau_study).toFixed(3) : "–",
+            num(r.tau_study) !== null ? `95% CrI ${ci(r.tau_study_lo, r.tau_study_hi, 3)}` : "not separable"),
+          kpi("τ experiment", num(r.tau_experiment) !== null ? Number(r.tau_experiment).toFixed(3) : "–",
+            num(r.tau_experiment) !== null ? `95% CrI ${ci(r.tau_experiment_lo, r.tau_experiment_hi, 3)}` : "not separable"),
+          kpi("τ contrast", num(r.tau_contrast) !== null ? Number(r.tau_contrast).toFixed(3) : "–",
+            num(r.tau_contrast) !== null ? `95% CrI ${ci(r.tau_contrast_lo, r.tau_contrast_hi, 3)}` : "not separable"),
+        ] : [
+          kpi("τ between", (tauB !== null && tauB !== undefined) ? Number(tauB).toFixed(3) : "–",
+            (i2B !== null && i2B !== undefined) ? `I² ${fmt(i2B, 0)}%` : ""),
+          kpi("τ within", (tauW !== null && tauW !== undefined) ? Number(tauW).toFixed(3) : "–",
+            (i2W !== null && i2W !== undefined) ? `I² ${fmt(i2W, 0)}%` : ""),
+        ]),
         bayes
-          ? kpi("Model", "Bayes · two-level", "posterior mean / 95% CrI")
+          ? kpi("Model", "Bayes · three-level", "posterior mean / 95% CrI")
           : kpi("Q_M", (r.qm === null || r.qm === undefined) ? "–" : Number(r.qm).toFixed(2),
                 (r.qm_p !== null && r.qm_p !== undefined) ? pText(r.qm_p) : ""),
       ].join("");
@@ -1630,7 +1654,7 @@
     const rows = (r.terms || []).map((t) => modRow(t, bayes)).join("");
     const heading = modHeading(bayes);
     const note = (bayes
-      ? `<p class="an-note">Bayesian two-level random-effects meta-regression: effects are nested in studies (weak Normal prior on the coefficients, half-normal priors on both τ levels). BF₁₀ is the Savage–Dickey Bayes factor for the coefficient.</p>`
+      ? `<p class="an-note">Bayesian three-level random-effects meta-regression fitted on the contrasts: contrasts are nested in experiments in studies (weak Normal prior on the coefficients, the chosen prior on each of the three τ levels). BF₁₀ is the Savage–Dickey Bayes factor for the coefficient.</p>`
       : `<p class="an-note">Two-level random-effects meta-regression: stage 1 combines the effects within each study, stage 2 regresses the study estimates on the moderators (between-study τ in the weights, CR1 SEs); within-study τ is reported in the indicator strip above.</p>`) +
       (r2tau !== null
         ? `<p class="an-note">R² among τ = ${esc(r2tau)} — the proportional reduction in between-study variance relative to an intercept-only model.</p>`

@@ -7,8 +7,8 @@ import glob
 import math
 import os
 import re
-from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
-from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_meta, _bayes_pool, _bayes_tau_within, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
+from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_cluster_study, _bayes_for, _bayes_groups, _bayes_pool_rows, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
+from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_three_level_meta, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
 from analysis_forest import cached as forest_cached, domain_forest, moderator_forests
 from studio_lib import _norm, _values
 from studio_state import FROZEN, S, analysis_right
@@ -66,6 +66,14 @@ def api_analysis_moderators():
 
 @bp.get("/api/analysis/bayes")
 def api_analysis_bayes():
+    # A three-level Bayesian pool takes a second or so and the page asks again for every
+    # change it makes elsewhere: answer from the cache keyed by (project, saved tables,
+    # codings, layer, spec, filters, priors) - the request parameters are all of those.
+    params = [("__endpoint__", "bayes")] + sorted(request.args.items(multi=True))
+    return jsonify(forest_cached(params, _bayes_response, limit=48))
+
+
+def _bayes_response():
     layer = (request.args.get("layer") or "meta").strip()
     spec = (request.args.get("spec") or "").strip()
     exclusions = (request.args.get("exclusions") or "on").strip().lower()
@@ -76,19 +84,24 @@ def api_analysis_bayes():
     rows = _apply_study_filter(rows, *_filter_args(request))
     rows = _bayes_rows(rows)
     if not rows:
-        return jsonify({"ok": False, "error": "no contrasts for this selection",
-                        "layer": layer, "spec": spec, "exclusions": exclusions})
+        return {"ok": False, "error": "no contrasts for this selection",
+                "layer": layer, "spec": spec, "exclusions": exclusions}
     mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(request.args)
-    pooled = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
-                         mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+    pooled = _bayes_pool_rows(rows, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior, bf=True)
     pooled["n_studies"] = len({r["study_key"] for r in rows})
     # W6-AN: the normal-normal Savage-Dickey BF over thousands of contrasts can
     # overflow to ~1e200; never hand a raw 1e204 to the UI.  These fields add a
     # capped/log10 presentation WITHOUT touching the estimator.
     _prior_note = (f"prior: \u03bc ~ N(0, {mu_sd}\u00b2), "
-                   f"\u03c4 ~ {tau_prior}({tau_sd})")
-    pooled["bf10_present"] = bf_presentation(pooled.get("bf10"), _prior_note)
-    pooled["bf01_tau0_present"] = bf_presentation(pooled.get("bf01_tau0"), _prior_note)
+                   f"\u03c4 ~ {tau_prior}({tau_sd}) at each of the three levels")
+    # the three-level Savage-Dickey factors are computed in the log domain: keep their exact
+    # log10 even where the raw value overflows / underflows
+    for _key in ("bf10", "bf01_tau0", "bf01_study"):
+        _pres = bf_presentation(pooled.get(_key), _prior_note)
+        _lg = pooled.get("log10_" + _key)
+        if isinstance(_lg, float) and math.isfinite(_lg):
+            _pres["log10"] = _lg
+        pooled[_key + "_present"] = _pres
     resp = {
         "ok": True, "model": "bayes", "layer": layer, "spec": spec,
         "exclusions": exclusions, "scope": scope, "pooled": pooled,
@@ -107,9 +120,11 @@ def api_analysis_bayes():
     if layer != "sdt" and len(rows) >= 4:
         try:
             _se = [math.sqrt(r["var"]) for r in rows]
-            _bm = _bayes_meta([r["effect"] for r in rows], [[1.0, s] for s in _se],
-                              [r["var"] for r in rows],
-                              mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+            _cl, _st = _bayes_cluster_study(rows)
+            _bm = _bayes_three_level_meta([r["effect"] for r in rows], [[1.0, s] for s in _se],
+                                          [r["var"] for r in rows], _cl, _st,
+                                          mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior,
+                                          bf=False)
         except Exception:
             _bm = None
         _terms = (_bm or {}).get("terms") or []
@@ -123,7 +138,7 @@ def api_analysis_bayes():
             }
     if (request.args.get("sensitivity") or "").strip().lower() in ("1", "true", "yes"):
         resp["sensitivity"] = _bayes_sensitivity(rows)
-    return jsonify(resp)
+    return resp
 
 @bp.get("/api/analysis/forest")
 def api_analysis_forest():
@@ -185,7 +200,7 @@ def api_analysis_pooled():
     two = _dl_pool(st_y, st_v)
     comp.update({"est": two["est"], "se": two["se"], "lo": two["lo"], "hi": two["hi"]})
     fit = _wls_cluster(y, [[1.0] for _ in y], [1.0 / vi for vi in v], groups)
-    bayes = _bayes_pool(y, v, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+    bayes = _bayes_pool_rows(rows, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior, bf=True)
     if bayes:
         bayes["n_studies"] = len(set(groups))
     return jsonify({
@@ -429,13 +444,20 @@ def api_analysis_moderate():
 
     if model == "bayes":
         mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(payload)
-        bfit = _bayes_meta(st_y, st_X, st_v, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        # Three-level model on the contrasts themselves (contrasts in experiments in
+        # studies, the headline's dependence structure), not on study averages.
+        _cl, _st = _bayes_cluster_study(kept)
+        try:
+            bfit = _bayes_three_level_meta(y, X, v, _cl, _st, mu_sd=mu_sd, tau_sd=tau_sd,
+                                           tau_prior=tau_prior, bf=False)
+        except Exception:  # noqa: BLE001 - a singular design must not 500 the panel
+            bfit = None
         if bfit is None:
             return jsonify({"ok": False, "error": "Bayesian fit failed (singular design?)",
                             "figures": mod_figures}), 200
-        tw = _bayes_tau_within(y, v, groups, tau_sd=tau_sd, tau_prior=tau_prior)
         beta_mean = [t["estimate"] for t in bfit["terms"]]
-        w2 = [1.0 / (vi + max(bfit["tau2"], 0.0)) for vi in st_v]
+        # descriptive R2 on the study-level aggregates, weighted with the between-study variance
+        w2 = [1.0 / (vi + (bfit.get("tau_study") or 0.0) ** 2) for vi in st_v]
         sw = sum(w2)
         ybar = sum(wi * yi for wi, yi in zip(w2, st_y)) / sw if sw else 0.0
         rss = sum(w2[i] * (st_y[i] - sum(st_X[i][a] * beta_mean[a] for a in range(len(terms)))) ** 2
@@ -451,15 +473,22 @@ def api_analysis_moderate():
                           "z": (t["estimate"] / t["se"] if t["se"] > 0 else float("nan")),
                           "p": t["p"], "prob_gt0": t["prob_gt0"], "bf10": t["bf10"],
                           "kind": "intercept" if a == 0 else ("interaction" if " × " in term else "moderator")})
-        return jsonify({"ok": True, "model": "bayes", "two_level": True,
-                        "k": len(kept), "n_studies": comp["n_studies"], "dropped": dropped,
+        return jsonify({"ok": True, "model": "bayes", "two_level": False, "three_level": True,
+                        "k": len(kept), "n_studies": comp["n_studies"],
+                        "n_experiments": bfit["n_experiments"], "dropped": dropped,
                         "r2": r2, "r2_tau": r2_tau,
-                        "tau_between": bfit["tau"], "tau_within": (tw["tau"] if tw else None),
-                        "tau_between_lo": bfit["tau_lo"], "tau_between_hi": bfit["tau_hi"],
-                        "tau_within_lo": (tw["lo"] if tw else None),
-                        "tau_within_hi": (tw["hi"] if tw else None),
+                        "tau": bfit["tau"], "tau_lo": bfit["tau_lo"], "tau_hi": bfit["tau_hi"],
+                        "tau_study": bfit["tau_study"], "tau_study_lo": bfit["tau_study_lo"],
+                        "tau_study_hi": bfit["tau_study_hi"],
+                        "tau_experiment": bfit["tau_experiment"],
+                        "tau_experiment_lo": bfit["tau_experiment_lo"],
+                        "tau_experiment_hi": bfit["tau_experiment_hi"],
+                        "tau_contrast": bfit["tau_contrast"],
+                        "tau_contrast_lo": bfit["tau_contrast_lo"],
+                        "tau_contrast_hi": bfit["tau_contrast_hi"],
+                        # the between-study SD keeps its old name for the shared cards
+                        "tau_between": bfit["tau_study"],
                         "tau2": bfit["tau2"],
-                        "i2_between": comp["i2_between"], "i2_within": comp["i2_within"],
                         "terms": coefs, "dropped_terms": dropped_terms,
                         "levels": level_effects, "figures": mod_figures,
                         "substitutions": substitutions,
@@ -563,7 +592,7 @@ def api_analysis_subgroup():
         if len(y) < 2:
             continue
         if model == "bayes":
-            res = _bayes_pool(y, vv, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+            res = _bayes_pool_rows(gg, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
             if not res:
                 continue
             out.append({"level": v, "label": _mod_label(by, v), "k": res["k"],

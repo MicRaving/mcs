@@ -12,7 +12,8 @@ the same spec rows as every table, with the same functions:
   jointly with another moderator, so there is no interaction between the plots.
 
 The estimator is the page's: multilevel REML (the headline) for the frequentist reading,
-the posterior mean and 95% credible interval for Bayes.
+the three-level Bayesian posterior mean and 95% credible interval (contrasts in experiments
+in studies, the same dependence structure) for Bayes.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from analysis_lib import (SUSCEPTIBILITY, _CONTRAST_NAMES, _apply_study_filter, 
                           _forest_style, _human_mod_label, _inputs_fingerprint, _level_cap,
                           _mod_label, _moderator_catalog, _mods_for_row, _participant_cov_names,
                           _participant_rows_for, _pool_rows, _spec_files_key, _spec_rows_for)
-from statslib import _bayes_pool
+from analysis_lib import _bayes_pool_rows
 from studio_lib import _norm, _values
 from studio_state import S
 
@@ -68,7 +69,7 @@ def pool_row(rows, label, key, layer="meta", model="freq", priors=None):
         mu_sd, tau_prior, tau_sd = priors or (None, None, None)
         kw = {k: v for k, v in (("mu_sd", mu_sd), ("tau_prior", tau_prior), ("tau_sd", tau_sd))
               if v is not None}
-        res = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows], **kw)
+        res = _bayes_pool_rows(rows, **kw)
         if not res:
             return None
         return {"key": key, "label": label, "k": int(res["k"]), "n_studies": n_studies,

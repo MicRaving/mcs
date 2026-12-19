@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from statslib import BAYES_MU_SD, BAYES_MU_SD_PRESETS, BAYES_TAU_PRESETS, BAYES_TAU_SD, _bayes_pool, _wls
+from statslib import BAYES_MU_SD, BAYES_MU_SD_PRESETS, BAYES_TAU_PRESETS, BAYES_TAU_SD, _bayes_pool, _bayes_three_level, _bayes_three_level_meta, _wls
 from studio_lib import _is_continuous, _is_object_field, _norm, _schema, _summary_field_lists, _values, atomic_replace, load_extraction
 from studio_state import FROZEN, S, analysis_right, log, paper_keys, run_analysis_locally
 try:  # ``Scripts/`` reaches sys.path through studio_state; keep a fallback anyway
@@ -1908,7 +1908,7 @@ def _moderator_level_effects(kept, moderators, kind_of, model):
             return None
         n_studies = len({x["study_key"] for x in recs})
         if model == "bayes":
-            res = _bayes_pool(y, vv)
+            res = _bayes_pool_rows(recs)
             if not res:
                 return None
             return {"value": value, "label": label, "k": res["k"], "n_studies": n_studies,
@@ -1978,6 +1978,38 @@ def _bayes_rows(rows):
     return [r for r in rows
             if math.isfinite(r["effect"]) and math.isfinite(r["var"]) and r["var"] > 0]
 
+def _bayes_cluster_study(rows):
+    """``(cluster, study)`` of every row, defined exactly as ``_pool_rows`` does.
+
+    The experiment (``cluster_id``; the study key when the row has none) is nested in the
+    study; ``bayes_three_level`` keys experiments by (study, cluster), like
+    ``three_level_re``.
+    """
+    cluster = [(r.get("cluster_id") or r.get("study_key") or "") for r in rows]
+    study = [r.get("study_key") or "" for r in rows]
+    return cluster, study
+
+
+def _bayes_pool_rows(rows, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD, tau_prior="half-normal",
+                     bf=False, grid_n=None):
+    """Three-level Bayesian pool of one row set (the Analysis tab's Bayesian estimate).
+
+    Contrasts in experiments in studies, the same dependence structure as the multilevel
+    REML headline; the single-level ``bayes_pool`` treats every contrast as independent
+    and is only kept as a labelled sensitivity (``_bayes_single_level``).
+    """
+    cluster, study = _bayes_cluster_study(rows)
+    return _bayes_three_level([r["effect"] for r in rows], [r["var"] for r in rows],
+                              cluster, study, mu_sd=mu_sd, tau_sd=tau_sd,
+                              tau_prior=tau_prior, grid_n=grid_n, bf=bf)
+
+
+def _bayes_single_level(rows, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD, tau_prior="half-normal"):
+    """The old single-level Bayesian pool (every contrast independent): sensitivity only."""
+    return _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
+                       mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+
+
 def _bayes_for(layer, spec, exclusions, scope="unrestricted"):
     rows = _spec_rows_for(layer, spec, exclusions)
     if scope == "restricted":
@@ -1985,7 +2017,7 @@ def _bayes_for(layer, spec, exclusions, scope="unrestricted"):
     rows = _bayes_rows(rows)
     if not rows:
         return None
-    res = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows])
+    res = _bayes_pool_rows(rows, bf=True)
     if res:
         res["n_studies"] = len({r["study_key"] for r in rows})
     return res
@@ -2000,8 +2032,7 @@ def _bayes_groups(rows, by, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD, tau_prior="h
     for v, gg in groups.items():
         if len(gg) < 2:
             continue
-        res = _bayes_pool([r["effect"] for r in gg], [r["var"] for r in gg],
-                          mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        res = _bayes_pool_rows(gg, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
         if not res:
             continue
         out.append({"level": v, "label": _mod_label(by, v), "k": res["k"],
@@ -2019,8 +2050,7 @@ def _bayes_domain(rows, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD, tau_prior="half-
     for dom, gg in groups.items():
         if len(gg) < 2:
             continue
-        res = _bayes_pool([r["effect"] for r in gg], [r["var"] for r in gg],
-                          mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        res = _bayes_pool_rows(gg, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
         if not res:
             continue
         out.append({"dv_domain": dom, "k": res["k"],
@@ -2032,24 +2062,26 @@ def _bayes_domain(rows, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD, tau_prior="half-
 
 def _bayes_sensitivity(rows, grid_n=161):
     """BF robustness across the constrained prior presets (for the UI table)."""
-    y = [r["effect"] for r in rows]
-    v = [r["var"] for r in rows]
     mu = []
     for sd in BAYES_MU_SD_PRESETS:
-        r = _bayes_pool(y, v, grid_n=grid_n, mu_sd=sd,
-                        tau_sd=BAYES_TAU_SD, tau_prior="half-normal")
+        r = _bayes_pool_rows(rows, mu_sd=sd, tau_sd=BAYES_TAU_SD, tau_prior="half-normal")
         if r:
             mu.append({"mu_sd": sd, "bf10": r["bf10"], "est": r["est"],
                        "lo": r["lo"], "hi": r["hi"]})
     tau = []
     for kind, sd in BAYES_TAU_PRESETS:
-        r = _bayes_pool(y, v, grid_n=grid_n, mu_sd=BAYES_MU_SD,
-                        tau_sd=sd, tau_prior=kind)
+        r = _bayes_pool_rows(rows, mu_sd=BAYES_MU_SD, tau_sd=sd, tau_prior=kind, bf="total")
         if r:
             tau.append({"tau_prior": kind, "tau_sd": sd, "bf01_tau0": r["bf01_tau0"],
                         "tau": r["tau"], "tau_lo": r["tau_lo"], "tau_hi": r["tau_hi"],
                         "bf10": r["bf10"]})
-    return {"mu": mu, "tau": tau}
+    # the old single-level model (every contrast independent), kept as a labelled
+    # sensitivity: its interval is too narrow for dependent contrasts
+    single = _bayes_single_level(rows)
+    single_level = ({"est": single["est"], "lo": single["lo"], "hi": single["hi"],
+                     "tau": single["tau"], "bf10": single["bf10"],
+                     "bf01_tau0": single["bf01_tau0"]} if single else None)
+    return {"mu": mu, "tau": tau, "single_level": single_level}
 
 def _transient_figures_dir():
     """Where the interactive moderator pictures go (never ``Results/figures``).

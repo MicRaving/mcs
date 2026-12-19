@@ -247,9 +247,13 @@ def test_methods_only_describe_what_is_reported(project):
 def test_the_chosen_priors_reach_the_bayesian_estimate(project):
     wide = _context(analyses=["pooled_bayes"], priors={"mu_sd": 10, "tau_sd": 0.5})
     tight = _context(analyses=["pooled_bayes"], priors={"mu_sd": 1.0, "tau_sd": 0.5})
-    est = [_table(c, "Bayesian Random")["rows"][0]["Estimate"] for c in (wide, tight)]
-    note = _table(tight, "Bayesian Random")["note"]
+    est = [_table(c, "Bayesian Three-Level")["rows"][0]["Estimate"] for c in (wide, tight)]
+    note = _table(tight, "Bayesian Three-Level")["note"]
     assert "N(0, 1\u00b2)" in note, note
+    assert "experiments in studies" in note, note
+    # the three levels are reported next to the total
+    row = _table(wide, "Bayesian Three-Level")["rows"][0]
+    assert {"τ (total)", "τ study", "τ experiment", "τ contrast"} <= set(row), row
     assert len(est) == 2
 
 def test_statistical_symbols_are_italic_and_greek_letters_are_not():

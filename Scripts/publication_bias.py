@@ -529,11 +529,13 @@ def sdt_available_sensitivity(specs):
 
 
 def bayes_rows(specs):
-    """Bayesian random-effects pooled estimate per (layer x spec x exclusions).
+    """Three-level Bayesian random-effects pooled estimate per (layer x spec x exclusions).
 
     D5: reproduces the app's Bayesian layer from the pipeline so every app number
-    is reproducible.  The tau grid is truncated at ``BAYES_TAU_MAX`` (disclosed
-    in the ``tau_max`` column).
+    is reproducible.  Contrasts in experiments (``cluster_id``) in studies, like the
+    multilevel REML headline; ``tau`` is the total heterogeneity SD and ``tau_study`` /
+    ``tau_experiment`` / ``tau_contrast`` the three levels.  The tau grid is truncated at
+    ``BAYES_TAU_MAX`` (disclosed in the ``tau_max`` column).
 
     Also reports the heterogeneity Bayes factor (``bf01_tau0``: evidence for
     tau = 0) and a Bayes-appropriate small-study-effect analysis: a Bayesian
@@ -550,7 +552,12 @@ def bayes_rows(specs):
                     continue
                 y = d["effect"].to_numpy(float)
                 v = d["var"].to_numpy(float)
-                r = SC._sc.bayes_pool(y, v)
+                # three-level model: contrasts in experiments (cluster_id) in studies, the
+                # same cluster / study definition as the app and as pool_dependence
+                cluster = (d["cluster_id"].astype(str).to_numpy() if "cluster_id" in d.columns
+                           else d["study_key"].astype(str).to_numpy())
+                study = d["study_key"].astype(str).to_numpy()
+                r = SC._sc.bayes_three_level(y, v, cluster, study)
                 if r is None:
                     continue
                 # ---- Bayes-appropriate small-study-effect analysis --------------
@@ -563,7 +570,9 @@ def bayes_rows(specs):
                 if layer != "sdt" and len(y) >= 4:
                     se = np.sqrt(v)
                     try:
-                        bm = SC._sc.bayes_meta(list(y), [[1.0, float(s)] for s in se], list(v))
+                        bm = SC._sc.bayes_three_level_meta(
+                            list(y), [[1.0, float(s)] for s in se], list(v), cluster, study,
+                            bf=False)
                     except Exception:
                         bm = None
                     terms = (bm or {}).get("terms") or []
@@ -579,6 +588,18 @@ def bayes_rows(specs):
                     "p": r["p"], "tau": r["tau"], "tau2": r["tau2"],
                     "tau_lo": r["tau_lo"], "tau_hi": r["tau_hi"],
                     "bf10": r["bf10"], "bf01_tau0": r.get("bf01_tau0"),
+                    "n_studies": r.get("n_studies"), "n_experiments": r.get("n_experiments"),
+                    "tau_study": r.get("tau_study"), "tau_study_lo": r.get("tau_study_lo"),
+                    "tau_study_hi": r.get("tau_study_hi"),
+                    "tau_experiment": r.get("tau_experiment"),
+                    "tau_experiment_lo": r.get("tau_experiment_lo"),
+                    "tau_experiment_hi": r.get("tau_experiment_hi"),
+                    "tau_contrast": r.get("tau_contrast"),
+                    "tau_contrast_lo": r.get("tau_contrast_lo"),
+                    "tau_contrast_hi": r.get("tau_contrast_hi"),
+                    "bf01_study": r.get("bf01_study"),
+                    "bf01_experiment": r.get("bf01_experiment"),
+                    "bf01_contrast": r.get("bf01_contrast"), "model": r.get("model"),
                     "prior_mu_sd": r["prior_mu_sd"],
                     "prior_tau_sd": r["prior_tau_sd"], "tau_prior": r["tau_prior"],
                     "tau_max": r["tau_max"], "grid_n": r["grid_n"],
