@@ -215,6 +215,8 @@ FINDINGS_SCHEMA = """{
   "cells": [{"label": "Exp1, false headlines, control mean accuracy", "paper_value": "3.21",
              "paper_location": "Table 2, p. 7", "reproduced_value": "3.214", "match": true,
              "note": ""}],
+  "retrieval": {"needed": true, "searched": ["paper data statement", "OSF search ..."],
+                "found": false, "url": "", "files": [], "licence": "", "on_request": false},
   "coding_concerns": ["anything in Extraction/<Key>.json that looks wrong (never edit it)"],
   "owner_questions": ["a judgement the paper does not settle"]
 }"""
@@ -268,6 +270,22 @@ def prompt(key):
         "   - one row per participant/session; N matches the paper after/before exclusions as stated.",
         "   Fix real errors in harmonizer.py (and the products it writes) inside the working copy.",
         "   Keep the contract (AGENTS.md pipeline step 3). Run it twice: products identical.",
+        "2b. MISSING DATA. If the working copy holds no participant-level data (a 0-row table, only",
+        "   aggregates or a retrieval CSV), look for a PUBLIC deposit before you conclude 'no data':",
+        "   the paper's data-availability statement, its supplements, and OSF, Dataverse, Zenodo,",
+        "   figshare, GitHub, ICPSR, the journal page (use web search/fetch). If you find openly",
+        "   downloadable participant data (no login, no request form), download it into",
+        "   %s/Datasets/%s/raw_retrieved/ (never over an existing file), add a section" % (rel, key),
+        "   '## Retrieved <date>' to Datasets/%s/SOURCE.md with the URL, the licence, and every" % key,
+        "   downloaded file name, then harmonize it (step 2) and reproduce it (step 3). Data offered",
+        "   only on request, behind a login or under restricted access: do NOT try to get it - set",
+        "   retrieval.on_request = true in the findings (it goes to the data-request list). Record",
+        "   every place you searched in retrieval.searched.",
+        "2c. COVERAGE. Run `python -B Scripts/harmonization_coverage.py` in the working copy root",
+        "   (%s) and read its Results/harmonization_coverage.csv for this key: fill every slot" % rel,
+        "   whose status is missing/partial that the deposit and the paper support (e.g. the",
+        "   condition roles, exclusions, veracity, timepoints, covariates); say in the findings why",
+        "   the others stay empty.",
         "3. Reproduction: run `python \"%s - reproduction.py\"` in the working copy's" % key,
         "   Datasets/%s/ (create or fix it if missing/broken; generate_repro_wrappers.py --key may help)." % key,
         "   Compare >= 5 printed cells of the paper (means/SDs/Ns/test statistics/effects, from the",
@@ -373,9 +391,14 @@ def diff(key):
     for rel in real:
         if rel not in staged:
             removed.append(rel)
-    bad = [r for r in changed + added + removed if not WRITABLE.search(os.path.basename(r))]
+    src_md = staged.get("SOURCE.md")
+    src_txt = open(src_md, encoding="utf-8", errors="replace").read() if src_md else ""
+    retrieved = [r for r in added if not WRITABLE.search(os.path.basename(r))
+                 and os.path.basename(r) in src_txt and re.search(r"https?://", src_txt)]
+    bad = [r for r in changed + added + removed if not WRITABLE.search(os.path.basename(r))
+           and r not in retrieved]
     out = {"changed": sorted(changed), "added": sorted(added), "removed": sorted(removed),
-           "not_allowed": sorted(bad)}
+           "not_allowed": sorted(bad), "retrieved": sorted(retrieved)}
     # the sidecar, field by field
     rs = _read_sidecar(os.path.join(real_ds, key + " - harmonized_variables.csv"))
     ss = _read_sidecar(os.path.join(st_ds, key + " - harmonized_variables.csv"))
@@ -443,6 +466,9 @@ def check(key, keep=False):
     info["diff"] = df
     if df["not_allowed"]:
         problems.append("files outside the allowed products/code changed: %s" % df["not_allowed"][:8])
+        if any(not WRITABLE.search(os.path.basename(x)) for x in df["added"]):
+            problems.append("new raw data files must be named in Datasets/%s/SOURCE.md together with "
+                            "their URL (retrieval step 2b)" % key)
     if df["removed"]:
         problems.append("files removed from Datasets/%s/: %s" % (key, df["removed"][:8]))
     if df["extraction_changed"]:
@@ -551,6 +577,8 @@ def risk_flags(df, findings):
         r.append("sidecar_meaning")
     if any(s["field"] == "row" for s in side):
         r.append("dv_added_or_removed")
+    if df.get("retrieved"):
+        r.append("retrieved_data")
     if df.get("role_changes"):
         r.append("arm_roles")
     if df.get("n_control_arms", 0) > 1:
