@@ -1946,7 +1946,441 @@ def bayes_meta(y, X, v, grid_n=161, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD,
             "grid_n": grid_n}
 
 
+# ----------------------------------------------------------------------------
+# Three-level Bayesian random-effects model (contrasts in experiments in studies)
+# ----------------------------------------------------------------------------
+#
+#   y_ijk = X b + u_k (study) + w_jk (experiment in study) + e_ijk (contrast) + sampling error v_ijk
+#
+# Priors: every coefficient ~ N(0, mu_sd^2); each of the three SDs independently ~ the chosen
+# tau prior (half-normal / half-Cauchy, same scale).  The coefficients are integrated out
+# analytically (Gaussian); the three SDs are integrated on a deterministic tensor grid that
+# is first ZOOMED onto the posterior (coarse rounds, no random numbers) and then evaluated
+# on a fine grid with trapezoid weights.  The marginal covariance of a study is
+# ``diag(v + t_e) + t_c * [same experiment] + t_s * [same study]``; its log-determinant and
+# the quadratic forms W' V^-1 W are closed forms (Sherman-Morrison applied twice, the same
+# algebra as ``_nested_eval``), so one grid point costs O(k) and a whole chunk of grid points
+# is one batch of array operations (``np.add.reduceat`` over the experiment / study blocks).
+#
+# A level the data cannot separate from its neighbours is not part of the model, exactly as
+# in ``three_level_re``: no experiment with two contrasts -> no contrast level; no study with
+# two experiments -> no experiment level; a single study -> no study level.  Its SD is
+# reported as ``None``.
+
+BAYES3_LEVELS = ("study", "experiment", "contrast")
+_B3_ZOOM_THRESHOLD = 12.0         # log-density drop that still counts as posterior mass
+_B3_COARSE_N = {1: 41, 2: 15, 3: 9}
+_B3_FINE_N = {1: 161, 2: 41, 3: 21}
+_B3_CACHE = {}
+_B3_CACHE_LIMIT = 256
+_NDTR = {}
+
+
+def _ndtr(x):
+    """Standard normal CDF for arrays (scipy when present, else ``math.erf``)."""
+    fn = _NDTR.get("fn")
+    if fn is None and "failed" not in _NDTR:
+        try:  # pragma: no cover - scipy is bundled in the packaged app
+            from scipy.special import ndtr as fn_mod
+        except Exception:  # noqa: BLE001
+            _NDTR["failed"] = True
+        else:
+            _NDTR["fn"] = fn = fn_mod
+    if fn is None:
+        erf = np.vectorize(math.erf, otypes=[float])
+        return 0.5 * (1.0 + erf(np.asarray(x, float) / math.sqrt(2.0)))
+    return fn(x)
+
+
+def _tau_log_prior_np(tau, sd, kind):
+    tau = np.asarray(tau, float)
+    if kind == "half-cauchy":
+        return -np.log1p((tau / sd) ** 2)
+    return -0.5 * (tau / sd) ** 2
+
+
+class _B3Data:
+    """Study / experiment blocks of one pool, sorted so every block is contiguous."""
+
+    def __init__(self, y, X, v, cluster, study):
+        y = np.asarray(y, float)
+        v = np.asarray(v, float)
+        X = np.asarray(X, float)
+        if X.ndim == 1:
+            X = X[:, None]
+        g = [str(c) for c in cluster]
+        s = [str(x) for x in study]
+        m = np.isfinite(y) & np.isfinite(v) & (v > 0) & np.all(np.isfinite(X), axis=1)
+        keep = np.flatnonzero(m)
+        self.n_dropped = int(len(y) - len(keep))
+        y, v, X = y[keep], v[keep], X[keep]
+        g = [g[i] for i in keep]
+        s = [s[i] for i in keep]
+        self.k = len(y)
+        self.p = X.shape[1]
+        if self.k == 0:
+            self.n_studies = self.n_experiments = 0
+            return
+        study_code = {}
+        for x in s:
+            study_code.setdefault(x, len(study_code))
+        pair_code = {}
+        for key in zip(s, g):
+            pair_code.setdefault(key, len(pair_code))
+        st = np.array([study_code[x] for x in s])
+        pc = np.array([pair_code[key] for key in zip(s, g)])
+        order = np.lexsort((pc, st))              # study first, then experiment
+        y, v, X, st, pc = y[order], v[order], X[order], st[order], pc[order]
+        new_cl = np.r_[True, pc[1:] != pc[:-1]]
+        self.cl_starts = np.flatnonzero(new_cl)
+        cl_study = st[self.cl_starts]
+        self.st_starts = np.flatnonzero(np.r_[True, cl_study[1:] != cl_study[:-1]])
+        self.y, self.v, self.X = y, v, X
+        self.n_experiments = len(self.cl_starts)
+        self.n_studies = len(self.st_starts)
+        # the same identifiability rule as three_level_re (contrast, experiment, study)
+        self.free_levels = [self.n_studies > 1, self.n_experiments > self.n_studies,
+                            self.k > self.n_experiments]
+        pn = self.p + 1
+        self.W = np.column_stack([X, y])           # columns: X..., y
+        iu = np.triu_indices(pn)
+        self.iu = iu
+        self.pairs = self.W[:, iu[0]] * self.W[:, iu[1]]
+        self.first_is_ones = bool(np.all(X[:, 0] == 1.0))
+
+
+def _b3_tensor(D, ax_s, ax_c, ax_e, s2, want_beta):
+    """Log marginal likelihood (constants dropped) on a tensor grid of SDs.
+
+    ``ax_s`` / ``ax_c`` / ``ax_e`` are the 1-D arrays of between-study, between-experiment
+    and within-experiment SDs (a fixed level is ``[0.0]``).  Returns ``(ll, beta, bvar)``
+    flattened in C order over (study, experiment, contrast); ``beta``/``bvar`` are the
+    posterior mean and variance of every coefficient given the SDs (``None`` unless
+    ``want_beta``).  The contrast variance enters only the k-sized sums, which are done
+    once per contrast SD; experiment and study sums are then cheap array operations.
+    """
+    p, pn = D.p, D.p + 1
+    ts = np.asarray(ax_s, float) ** 2
+    tc = np.asarray(ax_c, float) ** 2
+    A, B, C = len(ts), len(tc), len(ax_e)
+    ll_all = np.empty((A, B, C))
+    beta_all = np.empty((A, B, C, p)) if want_beta else None
+    bvar_all = np.empty((A, B, C, p)) if want_beta else None
+    idx = np.arange(p)
+    for j, sd_e in enumerate(np.asarray(ax_e, float)):
+        d = D.v + sd_e * sd_e
+        inv = 1.0 / d
+        logd = float(np.log(d).sum())
+        Zc = np.empty((D.n_experiments, pn))
+        for a in range(pn):
+            Zc[:, a] = np.add.reduceat(inv * D.W[:, a], D.cl_starts)
+        a_c = Zc[:, 0] if D.first_is_ones else np.add.reduceat(inv, D.cl_starts)
+        flat = inv @ D.pairs
+        S0 = np.empty((pn, pn))
+        S0[D.iu[0], D.iu[1]] = flat
+        S0[D.iu[1], D.iu[0]] = flat
+        qc = 1.0 + tc[:, None] * a_c[None, :]                       # (B, nc)
+        b_s = np.add.reduceat(a_c[None, :] / qc, D.st_starts, axis=1)  # (B, ns)
+        qs = 1.0 + ts[:, None, None] * b_s[None, :, :]               # (A, B, ns)
+        logdet_v = (logd + np.log(qc).sum(axis=1)[None, :] + np.log(qs).sum(axis=2))  # (A, B)
+        # experiment level: Zc' diag(tc/qc) Zc
+        Qc = np.matmul((Zc[None, :, :] * (tc[:, None] / qc)[:, :, None]).transpose(0, 2, 1),
+                       Zc[None, :, :])                                # (B, pn, pn)
+        us = np.add.reduceat(Zc[None, :, :] / qc[:, :, None], D.st_starts, axis=1)  # (B,ns,pn)
+        # study level: sum_s ts/qs * us_i us_j
+        ws = ts[:, None, None] / qs                                   # (A, B, ns)
+        pair = us[:, :, D.iu[0]] * us[:, :, D.iu[1]]                  # (B, ns, npairs)
+        qflat = np.matmul(ws.transpose(1, 0, 2), pair).transpose(1, 0, 2)  # (A, B, npairs)
+        Qs = np.empty((A, B, pn, pn))
+        Qs[:, :, D.iu[0], D.iu[1]] = qflat
+        Qs[:, :, D.iu[1], D.iu[0]] = qflat
+        T = S0[None, None] - Qc[None] - Qs                            # (A, B, pn, pn)
+        M = T[:, :, :p, :p].copy()
+        M[:, :, idx, idx] += 1.0 / s2
+        bvec = T[:, :, :p, p]
+        yvy = T[:, :, p, p]
+        if p == 1:
+            m00 = M[:, :, 0, 0]
+            quad = yvy - bvec[:, :, 0] ** 2 / m00
+            logdet_m = np.log(m00)
+            if want_beta:
+                beta_all[:, :, j, 0] = bvec[:, :, 0] / m00
+                bvar_all[:, :, j, 0] = 1.0 / m00
+        else:
+            sol = np.linalg.solve(M, bvec[..., None])[..., 0]
+            quad = yvy - np.einsum("abi,abi->ab", bvec, sol)
+            _, logdet_m = np.linalg.slogdet(M)
+            if want_beta:
+                beta_all[:, :, j, :] = sol
+                bvar_all[:, :, j, :] = np.einsum("abii->abi", np.linalg.inv(M))
+        ll_all[:, :, j] = -0.5 * (logdet_v + p * math.log(s2) + logdet_m + quad)
+    if not want_beta:
+        return ll_all.ravel(), None, None
+    return ll_all.ravel(), beta_all.reshape(-1, p), bvar_all.reshape(-1, p)
+
+
+def _b3_trap(n):
+    w = np.ones(n)
+    w[0] = w[-1] = 0.5
+    return w
+
+
+def _b3_grid(D, free_idx, s2, tau_sd, tau_prior, fine_n=None, want_beta=True):
+    """Posterior grid over the free SDs: zoom onto the mass, then a fine trapezoid grid.
+
+    Returns a dict ``axes`` (list of 1-D arrays), ``lp`` (log posterior kernel on the
+    fine grid, flattened C-order), ``wgt`` (trapezoid weights), ``beta``/``bvar`` and
+    ``log_z`` (log of the integral of exp(lp) over the grid box, in the tau units).
+    """
+    d = len(free_idx)
+
+    def lp_of(axes, beta_too):
+        full = [np.zeros(1), np.zeros(1), np.zeros(1)]
+        for ax, i in zip(axes, free_idx):
+            full[i] = ax
+        ll, be, bv = _b3_tensor(D, full[0], full[1], full[2], s2, beta_too)
+        prior = np.zeros(len(ll))
+        if d:
+            pts = np.stack([a.ravel() for a in np.meshgrid(*axes, indexing="ij")], axis=1)
+            prior = np.sum(_tau_log_prior_np(pts, tau_sd, tau_prior), axis=1)
+        return ll + prior, be, bv
+
+    if d == 0:
+        lp, be, bv = lp_of([], want_beta)
+        return {"axes": [], "lp": lp, "wgt": np.ones(1), "beta": be, "bvar": bv,
+                "log_z": float(lp[0]), "n": 1}
+    lo = np.zeros(d)
+    hi = np.full(d, float(BAYES_TAU_MAX))
+    nc = _B3_COARSE_N[d]
+    for _ in range(10):
+        axes = [np.linspace(lo[i], hi[i], nc) for i in range(d)]
+        pts = np.stack([a.ravel() for a in np.meshgrid(*axes, indexing="ij")], axis=1)
+        lp, _, _ = lp_of(axes, False)
+        mass = lp >= lp.max() - _B3_ZOOM_THRESHOLD
+        cell = (hi - lo) / (nc - 1)
+        nlo = np.maximum(lo, pts[mass].min(axis=0) - cell)
+        nhi = np.minimum(hi, pts[mass].max(axis=0) + cell)
+        if np.all((nhi - nlo) > 0.7 * (hi - lo)):
+            break
+        lo, hi = nlo, nhi
+    nf = int(fine_n or _B3_FINE_N[d])
+    axes = [np.linspace(lo[i], hi[i], nf) for i in range(d)]
+    lp, be, bv = lp_of(axes, want_beta)
+    w1 = _b3_trap(nf)
+    wgt = w1
+    for _ in range(d - 1):
+        wgt = np.multiply.outer(wgt, w1)
+    wgt = wgt.ravel()
+    vol = float(np.prod((hi - lo) / (nf - 1)))
+    mx = float(lp.max())
+    log_z = mx + math.log(float(np.sum(wgt * np.exp(lp - mx)))) + math.log(vol)
+    return {"axes": axes, "lp": lp, "wgt": wgt, "beta": be, "bvar": bv, "log_z": log_z,
+            "n": nf}
+
+
+def _b3_mixture(w, means, sds):
+    """Posterior summary of one coefficient from a weighted normal mixture."""
+    keep = w > w.max() * 1e-12
+    w, m, s = w[keep], means[keep], np.maximum(sds[keep], 1e-12)
+    w = w / w.sum()
+    pm = float(np.sum(w * m))
+    pv = float(np.sum(w * (s * s + m * m)) - pm * pm)
+    lo_b = float(np.min(m - 10 * s)) - 1.0
+    hi_b = float(np.max(m + 10 * s)) + 1.0
+
+    def quant(q):
+        lo, hi = lo_b, hi_b
+        for _ in range(55):
+            mid = 0.5 * (lo + hi)
+            if float(np.sum(w * _ndtr((mid - m) / s))) < q:
+                lo = mid
+            else:
+                hi = mid
+        return 0.5 * (lo + hi)
+
+    p_gt0 = float(np.sum(w * _ndtr(m / s)))
+    logpdf0 = -0.5 * (m / s) ** 2 - np.log(s) - 0.5 * math.log(2.0 * math.pi)
+    mx = float(np.max(np.log(w) + logpdf0))
+    log_post0 = mx + math.log(float(np.sum(np.exp(np.log(w) + logpdf0 - mx))))
+    return {"mean": pm, "sd": math.sqrt(max(pv, 0.0)), "lo": quant(0.025), "hi": quant(0.975),
+            "p_gt0": p_gt0, "log_post0": log_post0}
+
+
+def _b3_marginal(axis, mass):
+    """Mean and 95% interval of one SD from its (trapezoid) marginal on a grid axis."""
+    if len(axis) < 2 or float(mass.sum()) <= 0:
+        return float(axis[0]) if len(axis) else 0.0, float(axis[0]), float(axis[0])
+    dx = np.diff(axis)
+    cum = np.r_[0.0, np.cumsum(0.5 * (mass[1:] + mass[:-1]) * dx)]
+    tot = cum[-1]
+    cum = cum / tot
+    mean = float(np.sum(0.5 * (axis[1:] * mass[1:] + axis[:-1] * mass[:-1]) * dx) / tot)
+    lo = float(np.interp(0.025, cum, axis))
+    hi = float(np.interp(0.975, cum, axis))
+    return mean, lo, hi
+
+
+def _b3_weighted_quantiles(x, w, qs):
+    order = np.argsort(x)
+    xs, cw = x[order], np.cumsum(w[order])
+    cw = cw / cw[-1]
+    return [float(xs[min(int(np.searchsorted(cw, q)), len(xs) - 1)]) for q in qs]
+
+
+def _b3_key(y, X, v, cluster, study, kw):
+    return (np.asarray(y, float).tobytes(), np.asarray(X, float).tobytes(),
+            np.asarray(v, float).tobytes(), tuple(str(c) for c in cluster),
+            tuple(str(c) for c in study), tuple(sorted(kw.items())))
+
+
+def _bayes3_fit(y, X, v, cluster, study, mu_sd, tau_sd, tau_prior, grid_n, bf):
+    D = _B3Data(y, X, v, cluster, study)
+    if D.k == 0:
+        return None
+    s2 = float(mu_sd) ** 2
+    free_idx = [i for i in range(3) if D.free_levels[i]]
+    g = _b3_grid(D, free_idx, s2, tau_sd, tau_prior, fine_n=grid_n, want_beta=True)
+    d = len(free_idx)
+    lp = g["lp"]
+    w = np.exp(lp - lp.max()) * g["wgt"]
+    w = w / w.sum()
+    p = D.p
+    terms = []
+    prior_log0 = -math.log(float(mu_sd) * math.sqrt(2.0 * math.pi))
+    for a in range(p):
+        s = _b3_mixture(w, g["beta"][:, a], np.sqrt(np.maximum(g["bvar"][:, a], 0.0)))
+        log_bf10 = prior_log0 - s["log_post0"]
+        terms.append({"estimate": s["mean"], "se": s["sd"], "lo": s["lo"], "hi": s["hi"],
+                      "prob_gt0": s["p_gt0"],
+                      "p": 2.0 * min(s["p_gt0"], 1.0 - s["p_gt0"]),
+                      "bf10": (math.exp(log_bf10) if log_bf10 < 690 else 1e300),
+                      "log10_bf10": log_bf10 / math.log(10.0)})
+    # SD posteriors: per level (marginals on the grid) and the total heterogeneity SD
+    levels = {name: None for name in BAYES3_LEVELS}
+    pts = None
+    if d:
+        shape = (g["n"],) * d
+        wk = np.exp(lp - lp.max()).reshape(shape)
+        trap = _b3_trap(g["n"])
+        for pos, idx in enumerate(free_idx):
+            other = wk
+            for ax in sorted((j for j in range(d) if j != pos), reverse=True):
+                shape_ax = [1] * other.ndim
+                shape_ax[ax] = g["n"]
+                other = np.sum(other * trap.reshape(shape_ax), axis=ax)
+            mean, lo, hi = _b3_marginal(g["axes"][pos], other)
+            levels[BAYES3_LEVELS[idx]] = {"tau": mean, "lo": lo, "hi": hi}
+        pts = np.stack([a.ravel() for a in np.meshgrid(*g["axes"], indexing="ij")], axis=1)
+        tot = np.sqrt(np.sum(pts * pts, axis=1))
+        tau = float(np.sum(w * tot))
+        tau2 = float(np.sum(w * tot * tot))
+        tlo, thi = _b3_weighted_quantiles(tot, w, (0.025, 0.975))
+    else:
+        tau = tau2 = tlo = thi = 0.0
+    out = {"k": D.k, "n_studies": D.n_studies, "n_experiments": D.n_experiments, "p": p,
+           "terms": terms,
+           "tau": tau, "tau2": tau2, "tau_lo": tlo, "tau_hi": thi,
+           "tau_study": (levels["study"] or {}).get("tau"),
+           "tau_study_lo": (levels["study"] or {}).get("lo"),
+           "tau_study_hi": (levels["study"] or {}).get("hi"),
+           "tau_experiment": (levels["experiment"] or {}).get("tau"),
+           "tau_experiment_lo": (levels["experiment"] or {}).get("lo"),
+           "tau_experiment_hi": (levels["experiment"] or {}).get("hi"),
+           "tau_contrast": (levels["contrast"] or {}).get("tau"),
+           "tau_contrast_lo": (levels["contrast"] or {}).get("lo"),
+           "tau_contrast_hi": (levels["contrast"] or {}).get("hi"),
+           "free_levels": {name: bool(D.free_levels[i]) for i, name in enumerate(BAYES3_LEVELS)},
+           "model": "bayes3", "prior_mu_sd": mu_sd, "prior_tau_sd": tau_sd,
+           "tau_prior": tau_prior, "tau_max": BAYES_TAU_MAX, "grid_n": g["n"],
+           "grid_dims": d, "grid_points": int(len(lp))}
+    if bf and d:
+        out.update(_b3_heterogeneity_bf(D, free_idx, g["log_z"], s2, tau_sd, tau_prior,
+                                        grid_n, per_level=(bf != "total")))
+    elif bf:
+        out.update({"bf01_tau0": None, "bf01_study": None, "bf01_experiment": None,
+                    "bf01_contrast": None})
+    return out
+
+
+def _b3_heterogeneity_bf(D, free_idx, log_z_full, s2, tau_sd, tau_prior, grid_n,
+                         per_level=True):
+    """Savage-Dickey Bayes factors for "no heterogeneity" (all SDs 0) and per level.
+
+    ``bf01_tau0``: every free SD = 0 (the model without random effects, the direct
+    analogue of the single-level tau = 0 test); ``bf01_<level>``: that level's SD = 0
+    with the other free levels estimated.  A value above 1 favours the restriction.
+    The marginal posterior density at 0 is the integral of the kernel over the other
+    SDs with this one fixed at 0 (a smaller zoomed grid), divided by the full integral.
+    """
+    from math import log
+    prior0 = _tau_prior_density0(tau_sd, tau_prior)
+    ll0, _, _ = _b3_tensor(D, [0.0], [0.0], [0.0], s2, False)
+    log_bf_all = float(ll0[0]) - log_z_full - len(free_idx) * log(prior0)
+    out = {"bf01_tau0": math.exp(log_bf_all) if -700 < log_bf_all < 690 else (1e300 if log_bf_all >= 690 else 0.0),
+           "log10_bf01_tau0": log_bf_all / log(10.0),
+           "bf01_study": None, "bf01_experiment": None, "bf01_contrast": None}
+    for idx in (free_idx if per_level else []):
+        rest = [i for i in free_idx if i != idx]
+        gs = _b3_grid(D, rest, s2, tau_sd, tau_prior, fine_n=grid_n, want_beta=False)
+        lb = gs["log_z"] - log_z_full - log(prior0)
+        out[f"bf01_{BAYES3_LEVELS[idx]}"] = math.exp(lb) if -700 < lb < 690 else (1e300 if lb >= 690 else 0.0)
+        out[f"log10_bf01_{BAYES3_LEVELS[idx]}"] = lb / log(10.0)
+    return out
+
+
+def _bayes3_cached(y, X, v, cluster, study, mu_sd, tau_sd, tau_prior, grid_n, bf):
+    import copy
+    kw = {"mu_sd": mu_sd, "tau_sd": tau_sd, "tau_prior": tau_prior, "grid_n": grid_n,
+          "bf": ("total" if bf == "total" else bool(bf))}
+    bf = kw["bf"]
+    key = _b3_key(y, X, v, cluster, study, kw)
+    hit = _B3_CACHE.get(key)
+    if hit is None:
+        hit = _bayes3_fit(y, X, v, cluster, study, mu_sd, tau_sd, tau_prior, grid_n, bf)
+        if len(_B3_CACHE) >= _B3_CACHE_LIMIT:
+            _B3_CACHE.pop(next(iter(_B3_CACHE)))
+        _B3_CACHE[key] = hit
+    return copy.deepcopy(hit)
+
+
+def bayes_three_level_meta(y, X, v, cluster, study, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD,
+                           tau_prior="half-normal", grid_n=None, bf=True):
+    """Three-level Bayesian random-effects meta-regression (``terms`` per coefficient).
+
+    ``cluster`` is the experiment id and ``study`` the study key of every contrast, exactly
+    as ``three_level_re`` takes them (experiments are keyed by (study, cluster)).  Each term
+    carries ``estimate/se/lo/hi/prob_gt0/p/bf10``; the result also has the SD posteriors per
+    level (``tau_study`` / ``tau_experiment`` / ``tau_contrast`` with ``_lo``/``_hi``), the
+    total heterogeneity SD ``tau`` and, with ``bf``, the Savage-Dickey ``bf01_tau0`` (all
+    SDs 0) and ``bf01_<level>``.  ``None`` for an empty pool.
+    """
+    return _bayes3_cached(y, X, v, cluster, study, float(mu_sd), float(tau_sd), tau_prior,
+                          grid_n, bf)
+
+
+def bayes_three_level(y, v, cluster, study, mu_sd=BAYES_MU_SD, tau_sd=BAYES_TAU_SD,
+                      tau_prior="half-normal", grid_n=None, bf=True):
+    """Three-level Bayesian pooled effect, in the shape of ``bayes_pool`` (plus the levels).
+
+    ``est/sd/se/lo/hi/p_gt0/p/bf10`` describe the pooled mean (posterior mean, 95%
+    credible interval, Savage-Dickey BF10); ``tau`` is the posterior mean of the TOTAL
+    heterogeneity SD ``sqrt(tau_study^2 + tau_experiment^2 + tau_contrast^2)``.
+    """
+    n = len(y)
+    r = _bayes3_cached(y, np.ones((n, 1)), v, cluster, study, float(mu_sd), float(tau_sd),
+                       tau_prior, grid_n, bf)
+    if r is None:
+        return None
+    t = r.pop("terms")[0]
+    r.update({"est": t["estimate"], "sd": t["se"], "se": t["se"], "lo": t["lo"],
+              "hi": t["hi"], "p_gt0": t["prob_gt0"], "p": t["p"], "bf10": t["bf10"],
+              "log10_bf10": t["log10_bf10"]})
+    return r
+
+
 # underscore aliases used by the app's statslib import surface
+_bayes_three_level = bayes_three_level
+_bayes_three_level_meta = bayes_three_level_meta
 _bayes_pool = bayes_pool
 _bayes_meta = bayes_meta
 _bayes_tau_within = bayes_tau_within

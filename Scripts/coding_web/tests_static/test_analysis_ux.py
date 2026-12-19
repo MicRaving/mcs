@@ -66,23 +66,24 @@ def test_every_option_has_a_hint_line_and_every_existing_control_survives():
 
 
 def test_frequentist_is_the_default_and_only_an_explicit_choice_is_remembered():
-    """Owner decision 2026-12-19: Frequentist (multilevel) stays the default until the
-    Bayesian model is three-level; the app's Bayes is single-level for now."""
+    """Owner decision 2026-12-19: Frequentist (multilevel) stays the default.  The Bayesian
+    model is three-level now; making it the default again is a separate owner decision."""
     assert re.search(r'model:\s*"freq"', JS)
     assert 'const MODEL_PREF = "cs.an.model"' in JS
     # reading: only the two known values are accepted from storage
     assert 'if (m === "freq" || m === "bayes") state.model = m;' in JS
     # writing: Frequentist (the default) clears the key, an explicit Bayes is stored
     assert 'savePref(MODEL_PREF, state.model === "freq" ? null : state.model)' in JS
-    # the switch lists Frequentist first and marks it active; Bayes says it is single-level
+    # the switch lists Frequentist first and marks it active; Bayes says it is three-level
     sw = _section('id="an-model-switch"', "</div>")
     assert sw.index('data-model="freq"') < sw.index('data-model="bayes"')
     assert 'data-model="freq" class="active"' in sw
-    assert "Bayes (single-level)" in sw
+    assert "Bayes (three-level)" in sw
+    assert "Bayes (single-level)" not in sw
 
 
 def test_chips_name_every_non_default_setting_and_bayes_is_one_of_them():
-    for chip in ('"Bayes (single-level)"', '"Credibility outcomes only"', '"Author exclusions ignored"',
+    for chip in ('"Bayes (three-level)"', '"Credibility outcomes only"', '"Author exclusions ignored"',
                  '"Fully-within studies included"', '"Transfer outcomes shown"',
                  '"Parts instead of totals"'):
         assert chip in JS, chip
@@ -132,3 +133,18 @@ def test_forest_rows_are_wrapped_cut_and_laid_out_without_overlap():
     f = dict(re.findall(r"(labelW|plotX|plotW|valX|w):\s*(\d+)", JS[JS.index("const FOREST"):][:200]))
     assert int(f["labelW"]) < int(f["plotX"]) < int(f["plotX"]) + int(f["plotW"]) < int(f["valX"]) < int(f["w"])
     assert "esc(plot.label" in svg and "r.label" in svg
+
+
+def test_every_bayesian_surface_says_three_level_and_single_level_is_only_a_labelled_sensitivity():
+    # model note, chip, strip card, forest caption and moderator card all name the three-level model
+    assert "THREE-LEVEL model" in JS
+    assert "SINGLE-LEVEL model" not in JS
+    assert 'kpi("Bayesian (three-level)"' in JS and 'kpi("Bayesian (single-level)"' not in JS
+    assert "Posterior mean and 95% credible interval (three-level)." in JS
+    assert 'kpi("Model", "Bayes · three-level"' in JS and "Bayes · two-level" not in JS
+    # the three heterogeneity levels have cards, and the old model is a labelled line
+    for card in ('"τ total (posterior)"', '"τ study / experiment / contrast"',
+                 '"BF₀₁ (τ study = 0)"', '"τ experiment"', '"τ contrast"'):
+        assert card in JS, card
+    sens = JS[JS.index("async function showSensitivity"):]
+    assert "Single-level sensitivity (every contrast independent; NOT the estimate above)" in sens

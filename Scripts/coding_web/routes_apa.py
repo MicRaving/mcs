@@ -13,7 +13,7 @@ import statistics
 from agreement_lib import _agreement_index, reliability_rows
 from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_metric, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
 from contract import DEFAULT_PREPOST_R
-from statslib import _bayes_meta, _bayes_pool, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance, _chi2_sf, dl_random as _dl_full
+from statslib import _bayes_three_level, _bayes_three_level_meta, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance, _chi2_sf, dl_random as _dl_full
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
 
@@ -747,8 +747,11 @@ def _apa_freq_models(rows, layer):
         "estimand": "intervention-vs-control" if layer == "sdt" else "reported effect",
     }
 
-def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
-    """Two-level fit (frequentist or Bayesian) for a prepared design matrix.
+def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None, clusters=None):
+    """Meta-regression for a prepared design matrix: two-stage frequentist, three-level Bayesian.
+
+    The Bayesian model is fitted on the contrasts themselves (contrasts in experiments in
+    studies; ``clusters`` = the experiment id of every row, the study when omitted).
 
     Also returns R² among τ (proportional reduction in the method-of-moments
     residual between-study variance relative to the intercept-only model, on the
@@ -778,7 +781,8 @@ def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
                 r2_tau = 1.0 - tau2_res / tau2_nul
     out_rows = []
     if model == "bayes":
-        bfit = _bayes_meta(st_y, st_X, st_v, mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        bfit = _bayes_three_level_meta(y, X, v, clusters or groups, groups, mu_sd=mu_sd,
+                                       tau_sd=tau_sd, tau_prior=tau_prior, bf=False)
         if not bfit:
             return None
         for a, term in enumerate(terms):
@@ -807,9 +811,15 @@ def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None):
                              "SE": _ap_num(fit["se"][a], 3),
                              "95% CI": _ap_ci(lo, hi),
                              "p": _ap_p(p)})
-    return {"rows": out_rows, "k": comp["k"], "tau_between": comp["tau2_between"],
-            "tau_within": comp["tau2_within"], "model": model,
-            "tau2_between": tau2_null, "r2_tau": r2_tau}
+    out = {"rows": out_rows, "k": comp["k"], "tau_between": comp["tau2_between"],
+           "tau_within": comp["tau2_within"], "model": model,
+           "tau2_between": tau2_null, "r2_tau": r2_tau}
+    if model == "bayes":
+        out["three_level"] = {key: bfit.get(key) for key in (
+            "tau_study", "tau_experiment", "tau_contrast", "tau_study_lo", "tau_study_hi",
+            "tau_experiment_lo", "tau_experiment_hi", "tau_contrast_lo", "tau_contrast_hi",
+            "n_experiments")}
+    return out
 
 def _level_label(name, value):
     """Presentation label for a moderator level (humanises raw snake_case tokens)."""
@@ -825,9 +835,18 @@ def _model_note(fit):
     first-value substitution for multi-valued cells, and the explicit "Other"
     bucket for rare levels.
     """
-    note = (f"k = contrasts at that level (intercept: reference level). Method-of-moments "
-            f"between-study τ² before the moderator = {_ap_num(fit.get('tau_between'), 3)}, "
-            f"within-study τ² = {_ap_num(fit.get('tau_within'), 3)}")
+    tl = fit.get("three_level")
+    if fit.get("model") == "bayes" and tl:
+        note = (f"k = contrasts at that level (intercept: reference level). Three-level "
+                f"model fitted on the contrasts (posterior mean τ: studies "
+                f"{_ap_num(tl.get('tau_study'), 3)}, experiments "
+                f"{_ap_num(tl.get('tau_experiment'), 3)}, contrasts "
+                f"{_ap_num(tl.get('tau_contrast'), 3)}; a dash marks a level the data cannot "
+                f"separate)")
+    else:
+        note = (f"k = contrasts at that level (intercept: reference level). Method-of-moments "
+                f"between-study τ² before the moderator = {_ap_num(fit.get('tau_between'), 3)}, "
+                f"within-study τ² = {_ap_num(fit.get('tau_within'), 3)}")
     if fit.get("r2_tau") is not None:
         note += (f"; R² (proportional reduction of the between-study variance) = "
                  f"{_ap_bounded(max(0.0, fit['r2_tau']), 2)}")
@@ -909,7 +928,8 @@ def _apa_moderator(moderator, label, kind, rows, model, priors):
         X = [[1.0, x - mu] for x in xs]
         terms = ["Intercept", f"{label} (centered)"]
         k_by_term = {"Intercept": len(data), terms[1]: len(data)}
-        fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
+        fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term,
+                              clusters=[r.get("cluster_id") or r["study_key"] for r in data])
         if not fit:
             return None, data
         fit["title"] = f"Meta-Regression on {label}"
@@ -944,7 +964,8 @@ def _apa_moderator(moderator, label, kind, rows, model, priors):
     k_by_term = {"Intercept": counts[ref]}
     for lv, term in zip(base_levels, terms[1:]):
         k_by_term[term] = sum(counts[x] for x in rest) if lv == "__other__" else counts[lv]
-    fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
+    fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term,
+                          clusters=[r.get("cluster_id") or r["study_key"] for r in data])
     if not fit:
         return None, data
     fit["title"] = f"Meta-Regression on {label}"
@@ -1038,7 +1059,8 @@ def _apa_combined_moderators(names, interactions, rows, model, priors, kind_of=N
     y = [r["effect"] for r, _ in data]
     v = [r["var"] for r, _ in data]
     groups = [r["study_key"] for r, _ in data]
-    fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term)
+    fit = _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=k_by_term,
+                          clusters=[r.get("cluster_id") or r["study_key"] for r, _ in data])
     if not fit:
         return None
     fit["title"] = "Combined Meta-Regression on All Selected Moderators"
@@ -1417,11 +1439,18 @@ def _apa_context(payload):
         bayes_text.append(
             ("The primary estimate is the posterior mean with a 95% credible interval from a "
              if model == "bayes" else "In addition, we fitted a ")
-            + "Bayesian normal–normal random-effects model, which treats the contrasts as "
-              f"independent. Priors were μ ~ N(0, {mu_sd:g}²) and τ ~ "
-              f"{tau_prior}({tau_sd:g}); the posterior was evaluated on a grid of τ from 0 "
-              "to 3. Bayes factors were obtained with the Savage–Dickey density ratio "
-              "(Wagenmakers et al., 2010).")
+            + f"Bayesian three-level random-effects model with contrasts nested in {unit}s "
+              "nested in studies, the dependence structure of the multilevel model below "
+              f"(y = μ + study + {unit} + contrast + sampling error). Priors were "
+              f"μ ~ N(0, {mu_sd:g}²) and, for each of the three between-level standard "
+              f"deviations, τ ~ {tau_prior}({tau_sd:g}). μ was integrated out analytically; the "
+              "three standard deviations were integrated on a deterministic grid from 0 to 3 "
+              "(zoomed onto the posterior, trapezoid rule), so no random numbers are involved. "
+              "A level the data cannot separate (for example no study with two experiments) "
+              "was left out of the model, as in the multilevel REML model. Bayes factors were "
+              "obtained with the Savage–Dickey density ratio (Wagenmakers et al., 2010): "
+              "BF₁₀ for the pooled effect and BF₀₁ for no heterogeneity at all (all three "
+              "standard deviations 0).")
     if want_freq:
         refs.update(("cheung", "konst", "rve", "tipton", "dl", "higgins"))
         freq_text.append(
@@ -1474,11 +1503,14 @@ def _apa_context(payload):
 
     if moderator_names:
         method("Moderator analyses",
-               "Each moderator was tested in a two-stage meta-regression: effects and moderator "
-               "codes were first combined within study by inverse variance, and the study "
-               "estimates were then regressed on the moderator "
-               + (f"in a Bayesian random-effects model (priors β ~ N(0, {mu_sd:g}²), "
-                  f"τ ~ {tau_prior}({tau_sd:g}))." if model == "bayes" else
+               ("Each moderator was tested in a Bayesian three-level meta-regression of the "
+                "contrasts, " if model == "bayes" else
+                "Each moderator was tested in a two-stage meta-regression: effects and moderator "
+                "codes were first combined within study by inverse variance, and the study "
+                "estimates were then regressed on the moderator ")
+               + (f"in a Bayesian three-level random-effects model (priors β ~ N(0, {mu_sd:g}²), "
+                  f"τ ~ {tau_prior}({tau_sd:g}) at each level; contrasts in experiments in "
+                  "studies, fitted on the contrasts themselves)." if model == "bayes" else
                   "with weights 1/(v + τ²), where τ² is the method-of-moments "
                   "between-study variance, cluster-robust (CR1) standard errors and t(G − 1) "
                   "tests.")
@@ -1580,25 +1612,33 @@ def _apa_context(payload):
     synth_tables, synth_paras = [], []
     bayes_tables, bayes_paras = [], []
     if want_bayes:
-        bp = _bayes_pool([r["effect"] for r in rows], [r["var"] for r in rows],
-                         mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior)
+        bp = _bayes_three_level([r["effect"] for r in rows], [r["var"] for r in rows],
+                                [r.get("cluster_id") or r.get("study_key") for r in rows],
+                                [r.get("study_key") for r in rows],
+                                mu_sd=mu_sd, tau_sd=tau_sd, tau_prior=tau_prior, bf=True)
         if bp:
             bayes_tables.append({
-                "title": "Bayesian Random-Effects Estimate",
-                "columns": ["k", "Studies", "Estimate", "95% CrI", "τ",
-                            "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
+                "title": "Bayesian Three-Level Random-Effects Estimate",
+                "columns": ["k", "Studies", "Estimate", "95% CrI", "τ (total)", "τ study",
+                            "τ experiment", "τ contrast", "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
                 "rows": [{"k": _n(len(rows)), "Studies": _n(len(_pool_studies)),
                           "Estimate": _ap_num(bp["est"]), "95% CrI": _ap_ci(bp["lo"], bp["hi"]),
-                          "τ": _ap_num(bp["tau"], 3),
+                          "τ (total)": _ap_num(bp["tau"], 3),
+                          "τ study": _ap_num(bp.get("tau_study"), 3),
+                          "τ experiment": _ap_num(bp.get("tau_experiment"), 3),
+                          "τ contrast": _ap_num(bp.get("tau_contrast"), 3),
                           "BF₁₀ (effect)": _bf_text(bp.get("bf10")),
                           "BF₀₁ (τ = 0)": _bf_text(bp.get("bf01_tau0"))}],
-                "note": f"Priors: μ ~ N(0, {mu_sd:g}²); τ ~ {tau_prior}({tau_sd:g}). "
-                        "CrI = credible interval. Contrasts are treated as independent."})
+                "note": f"Priors: μ ~ N(0, {mu_sd:g}²); τ ~ {tau_prior}({tau_sd:g}) at each of "
+                        "the three levels. CrI = credible interval. Contrasts are nested in "
+                        "experiments in studies; τ (total) is the posterior mean of "
+                        "√(τ²study + τ²experiment + τ²contrast); a dash marks a level the data "
+                        "cannot separate. BF₀₁ (τ = 0) tests all standard deviations = 0."})
             bayes_paras.append(
                 ("The posterior mean of " + ("Δd′" if layer == "sdt" else
                                              "the pooled standardised effect")
                  + f" was {_ap_num(bp['est'])}, 95% CrI {_ap_ci(bp['lo'], bp['hi'])}, with "
-                   f"τ = {_ap_num(bp['tau'], 3)} (Bayesian model; {size_txt})."))
+                   f"total τ = {_ap_num(bp['tau'], 3)} (Bayesian three-level model; {size_txt})."))
     if want_freq:
         if "pooled_freq" in analyses:
             two, cl = freq["two"], freq["cluster"]
@@ -1713,12 +1753,12 @@ def _apa_context(payload):
                      "95% CrI": _ap_ci(b0.get("bayes_pet_lo"), b0.get("bayes_pet_hi"))},
                     {"Term": "Egger asymmetry (slope on SE)",
                      "Estimate": _ap_num(b0.get("bayes_egger_slope")), "95% CrI": slope_ci}],
-                "note": f"Bayesian meta-regression of the effect on its standard error with the "
+                "note": f"Bayesian three-level meta-regression of the effect on its standard error with the "
                         f"default priors of the analysis pipeline (k = {_n(b0.get('k'))}). "
                         f"Posterior probability of a positive slope: "
                         f"{_ap_bounded(b0.get('bayes_egger_slope_p_pos'), 3)}."})
             synth_paras.append(
-                f"A Bayesian meta-regression of the effect on its standard error gave an "
+                f"A Bayesian three-level meta-regression of the effect on its standard error gave an "
                 f"intercept (PET) of {_ap_num(b0.get('bayes_pet_intercept'))} and a slope of "
                 f"{_ap_num(b0.get('bayes_egger_slope'))}, 95% CrI {slope_ci}.")
     results.append({"heading": "Synthesis of effects", "paragraphs": synth_paras,
@@ -1935,7 +1975,7 @@ def _apa_context(payload):
                              "fit with inverse sampling-variance weights."
                              if kind == "continuous" else
                              ("Posterior means with 95% credible intervals per level, from a "
-                              "separate model for each level." if model == "bayes" else
+                              "separate three-level model for each level." if model == "bayes" else
                               "DerSimonian–Laird estimates with 95% confidence intervals per "
                               "level; contrasts are treated as independent.")
                              + " These are descriptive and differ from the regression "
