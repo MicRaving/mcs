@@ -9,6 +9,7 @@ import os
 import re
 from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_for, _bayes_groups, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
 from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_meta, _bayes_pool, _bayes_tau_within, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
+from analysis_forest import cached as forest_cached, domain_forest, moderator_forests
 from studio_lib import _norm, _values
 from studio_state import FROZEN, S, analysis_right
 
@@ -123,6 +124,39 @@ def api_analysis_bayes():
     if (request.args.get("sensitivity") or "").strip().lower() in ("1", "true", "yes"):
         resp["sensitivity"] = _bayes_sensitivity(rows)
     return jsonify(resp)
+
+@bp.get("/api/analysis/forest")
+def api_analysis_forest():
+    """Forest-plot rows for the right bar, pooled live from the selected spec rows.
+
+    ``by=domain`` (default): one row per outcome domain plus the overall pool.
+    ``by=moderators&moderators=A,B``: ONE forest per moderator (its levels plus the
+    overall pool), each pooled on its own rows, never jointly.  The page's selection
+    (layer, spec, exclusions, scope, subgroup filter, fully-within, estimation and
+    priors) is the request, so the picture always follows the numbers beside it.
+    """
+    by = (request.args.get("by") or "domain").strip().lower()
+    layer = (request.args.get("layer") or "meta").strip()
+    spec = (request.args.get("spec") or "").strip()
+    exclusions = (request.args.get("exclusions") or "on").strip().lower()
+    scope = (request.args.get("scope") or "unrestricted").strip()
+    model = "bayes" if (request.args.get("model") or "").strip().lower() == "bayes" else "freq"
+    fname, fvalue = _filter_args(request)
+    mu_sd, tau_prior, tau_sd = _resolve_bayes_priors(request.args)
+    priors = (mu_sd, tau_prior, tau_sd)
+    base = {"ok": True, "layer": layer, "spec": spec, "exclusions": exclusions,
+            "scope": scope, "model": model, "estimand": spec_estimand(layer, spec),
+            "filter": {"name": fname, "value": fvalue}}
+    params = sorted(request.args.items(multi=True))
+    if by == "moderators":
+        names = [n.strip() for n in (request.args.get("moderators") or "").split(",") if n.strip()]
+        names = list(dict.fromkeys(names))[:12]
+        body = forest_cached(params, lambda: moderator_forests(
+            names, layer, spec, exclusions, scope, fname, fvalue, model, priors))
+    else:
+        body = forest_cached(params, lambda: domain_forest(
+            layer, spec, exclusions, scope, fname, fvalue, model, priors))
+    return jsonify({**base, **body})
 
 @bp.get("/api/analysis/pooled")
 def api_analysis_pooled():
@@ -646,7 +680,8 @@ def api_analysis_table():
     if name == "headline":
         layer = (request.args.get("layer") or "meta").strip()
         excl = (request.args.get("exclusions") or "on").strip().lower()
-        specs = [s for s in (request.args.get("spec") or "").split(",") if s.strip()][:6]
+        # the three questions under both readings (all outcomes / credibility) + a sensitivity view
+        specs = [s for s in (request.args.get("spec") or "").split(",") if s.strip()][:8]
         rows = _headline_rows(layer, specs, excl, *_filter_args(request),
                               include_fully_within=_include_fully_within())
         return jsonify({"name": name, "label": "Headline estimates", "rows": rows,
@@ -829,7 +864,9 @@ def api_analysis_transfer():
 def api_analysis_run():
     payload = request.get_json(force=True, silent=True) or {}
     kind = (payload.get("kind") or "essential").strip()
-    force = bool(payload.get("force"))
+    # the transfer pool is cheap and a later full run with the switch off deletes its
+    # file, so "cached" would be a lie: it is always rebuilt when asked for
+    force = bool(payload.get("force")) or kind == "transfer"
     if kind not in ANALYSIS_RUN_KINDS:
         return jsonify({"ok": False, "error": "unknown run kind"}), 400
     status = start_background_run(kind, force, payload.get("fully_within"),

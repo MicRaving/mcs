@@ -463,3 +463,31 @@ def test_author_routes_are_owner_only_and_need_a_nextcloud_project(client, make_
     assert listing["supported"] is False and "Nextcloud project" in listing["reason"]
     resp = client.post("/api/online/admin/authors", json={"name": "X", "keys": ["K1"]})
     assert resp.status_code == 400 and "Nextcloud project for now" in resp.get_json()["message"]
+
+
+def test_resolve_all_takes_every_open_conflict_or_only_the_ticked_ones(client, server, make_node):
+    """The sync panel resolves conflicts in bulk: all of them, or the ticked ids."""
+    server.add_user("h")
+    server.add_member(PID, "h", "coder", ["H"], ["coding", "harmonize"])
+    rels = [f"Datasets/K{i}/K{i} - variable_assignments.csv" for i in (1, 2, 3)]
+    own, h = make_node("own"), make_node("h")
+    for rel in rels:
+        own.write(rel, "var,uniform\nx,base\n")
+    assert own.tick() and h.tick()
+    for rel in rels:
+        h.store.ensure_local(rel)
+        own.write(rel, "var,uniform\nx,owner\n")
+        h.write(rel, "var,uniform\nx,coder\n")
+    assert own.tick()
+    h.tick()
+    _open(client, h)
+    open_ids = [c["id"] for c in client.get("/api/online/conflicts").get_json()["conflicts"]]
+    assert len(open_ids) == 3, open_ids
+    r = client.post("/api/online/conflicts/resolve-all",
+                    json={"resolution": "theirs", "ids": [open_ids[0]]}).get_json()
+    assert r["resolved"] == 1 and r["failed"] == []
+    assert len(client.get("/api/online/conflicts").get_json()["conflicts"]) == 2
+    r = client.post("/api/online/conflicts/resolve-all", json={"resolution": "mine"}).get_json()
+    assert r["resolved"] == 2
+    assert client.get("/api/online/conflicts").get_json()["conflicts"] == []
+

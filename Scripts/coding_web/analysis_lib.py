@@ -84,6 +84,8 @@ ANALYSIS_RUN_KINDS = {
     "full": ["analysis_multiverse_meta.py", "publication_bias.py", "figures.py",
              "build_sdt_participant.py"],
     "bias": ["publication_bias.py"], "figures": ["figures.py"],
+    # only the transfer-outcomes pool (temp/pb_transfer.csv): minutes, no other product moves
+    "transfer": ["transfer_pool.py"],
     "all": ["analysis_multiverse_meta.py", "publication_bias.py", "figures.py",
             "build_sdt_participant.py"],
     # The SDT multiverse suite (also writes ``temp/sdt_specs.csv``).  Kept as its
@@ -788,6 +790,8 @@ _CAT_LOCK = threading.Lock()
 _INPUTS_FP_CACHE = {"at": 0.0, "fp": None}
 
 _PREWARM = {"started": False}
+#: finished forest-plot payloads of the right bar (a Bayesian pool takes seconds); see analysis_forest
+_FOREST_CACHE = collections.OrderedDict()
 
 def _invalidate_analysis_caches():
     """Reset every in-process analysis cache after a spec/table rebuild (M4).
@@ -804,6 +808,7 @@ def _invalidate_analysis_caches():
     _FW_KEYS_CACHE.update(at=0.0, records=None, studies=None)
     _INPUTS_FP_CACHE.update(at=0.0, fp=None)
     _NEWEST_INPUT_CACHE.update(at=0.0, mtime=0.0)
+    _FOREST_CACHE.clear()
     _invalidate_figure_cache()
     _ROWCOUNT_CACHE.clear()
 
@@ -2114,6 +2119,33 @@ def _slug(name):
     s = re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
     return s[:60] or "mod"
 
+_FOREST_STYLE = []
+
+
+def _forest_style():
+    """``Scripts/forest_style.py`` (the shared forest layout and labels), or ``None``.
+
+    Loaded from beside the app first: the project's own ``Scripts/`` folder may predate
+    the module, and the packaged app bundles it.
+    """
+    if not _FOREST_STYLE:
+        mod = None
+        try:
+            import importlib.util
+            here = os.path.dirname(os.path.abspath(__file__))
+            for base in (os.path.dirname(here), here, os.path.join(S.ROOT or "", "Scripts")):
+                path = os.path.join(base, "forest_style.py")
+                if os.path.isfile(path):
+                    spec = importlib.util.spec_from_file_location("forest_style", path)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    break
+        except Exception:  # noqa: BLE001 - the picture falls back to its plain layout
+            mod = None
+        _FOREST_STYLE.append(mod)
+    return _FOREST_STYLE[0]
+
+
 def _moderator_single_figure(name, kind, entries, rows):
     """One picture for a single moderator.
 
@@ -2172,21 +2204,29 @@ def _moderator_single_figure(name, kind, entries, rows):
                    if _fin(e.get("estimate")) and _fin(e.get("lo")) and _fin(e.get("hi"))]
         if not entries:
             return None
-        names = [e["label"] for e in entries][::-1]
-        est = [e["estimate"] for e in entries][::-1]
-        lo = [e["lo"] for e in entries][::-1]
-        hi = [e["hi"] for e in entries][::-1]
-        ys = list(range(len(entries)))
-        fig, ax = plt.subplots(figsize=(6.4, max(2.2, 0.42 * len(entries) + 1.0)))
-        ax.errorbar(est, ys, xerr=[[e - l for e, l in zip(est, lo)],
-                                   [h - e for e, h in zip(est, hi)]],
-                    fmt="o", ms=4, color="#2166ac", ecolor="#999", capsize=2)
-        ax.axvline(0, color="grey", ls="--", lw=0.8)
-        ax.set_yticks(ys)
-        ax.set_yticklabels(names, fontsize=8)
-        ax.set_xlabel("pooled effect (95% CI)", fontsize=9)
-        ax.set_title(f"{label} · {len(entries)} level(s)", fontsize=9)
-        ax.grid(axis="x", alpha=0.25)
+        FS = _forest_style()
+        if FS is not None:
+            # shared layout: wrapped row names, the estimates in a column of their own
+            fig = FS.forest_figure(
+                [(e["label"], e["estimate"], e["lo"], e["hi"], e.get("k")) for e in entries],
+                None, label, f"{len(entries)} level{'s' if len(entries) != 1 else ''}",
+                "Pooled effect (95% CI)")
+        else:  # pragma: no cover - forest_style ships beside the app
+            names = [e["label"] for e in entries][::-1]
+            est = [e["estimate"] for e in entries][::-1]
+            lo = [e["lo"] for e in entries][::-1]
+            hi = [e["hi"] for e in entries][::-1]
+            ys = list(range(len(entries)))
+            fig, ax = plt.subplots(figsize=(6.4, max(2.2, 0.42 * len(entries) + 1.0)))
+            ax.errorbar(est, ys, xerr=[[e - l for e, l in zip(est, lo)],
+                                       [h - e for e, h in zip(est, hi)]],
+                        fmt="o", ms=4, color="#2166ac", ecolor="#999", capsize=2)
+            ax.axvline(0, color="grey", ls="--", lw=0.8)
+            ax.set_yticks(ys)
+            ax.set_yticklabels(names, fontsize=8)
+            ax.set_xlabel("pooled effect (95% CI)", fontsize=9)
+            ax.set_title(f"{label} · {len(entries)} level(s)", fontsize=9)
+            ax.grid(axis="x", alpha=0.25)
     tag = hashlib.sha1((str(name) + "|" + str(kind)).encode("utf-8")).hexdigest()[:8]
     fname = f"modsingle_{_slug(name)}_{tag}.png"
     try:
@@ -2675,7 +2715,11 @@ def _transfer_table():
                                                     "three_hi", "dl_est", "dl_lo", "dl_hi",
                                                     "rve_est", "rve_lo", "rve_hi")}}
             for r in _read_table(path)[1]]
-    return {"built": True, "rows": rows}
+    try:
+        built_at = datetime.fromtimestamp(os.path.getmtime(path)).isoformat(timespec="minutes")
+    except OSError:
+        built_at = None
+    return {"built": True, "built_at": built_at, "rows": rows}
 
 
 def _analysis_worker(kind, force=False, include_fully_within=False, include_transfer=False,

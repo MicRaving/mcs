@@ -719,13 +719,15 @@ def sign_audit(pl):
 def forest_matrix(mat, path, title, xlabel, logx=False):
     """mat: dict outcome -> list of (label, est, lo, hi, sig)"""
     outs = [o for o, _l, _s in OUTCOMES if o in mat]
-    fig, axes = plt.subplots(1, len(outs), figsize=(5.4 * len(outs), 5.6))
+    fig, axes = plt.subplots(1, len(outs), figsize=(5.4 * len(outs), 5.6), constrained_layout=True)
     if len(outs) == 1:
         axes = [axes]
     for ax, o in zip(axes, outs):
         rows = mat[o]
         labs = [r[0] for r in rows]
         ys = np.arange(len(rows))[::-1]
+        ax.margins(x=0.2)                      # room for the value written after the interval
+        ax.xaxis.set_major_locator(plt.MaxNLocator(5))   # tick labels never run into each other
         for y, (lab, est, lo, hi, sig) in zip(ys, rows):
             col = "#C44E52" if sig and est > (1 if logx else 0) else (
                 "#4C72B0" if sig else "#8d8d8d")
@@ -741,8 +743,7 @@ def forest_matrix(mat, path, title, xlabel, logx=False):
         ax.set_title(lbl, fontsize=10)
         ax.set_xlabel(xlabel)
     fig.suptitle(title, fontsize=12)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return path
 

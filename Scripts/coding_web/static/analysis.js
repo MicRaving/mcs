@@ -20,7 +20,7 @@
     fullyWithin: false,   // include fully-within (single-arm, no-control) studies
     transfer: false,      // show the transfer outcomes' own pool
     preferParts: false,   // pool the parts of a total instead of the total (next recompute)
-    model: "freq",
+    model: "bayes",       // default estimation; an explicit choice is remembered (cs.an.model)
     muSd: 10,
     tauSd: 0.5,
     tauPrior: "half-normal",
@@ -87,10 +87,11 @@
   // The three questions, each mapped to the specification metaanalysis.py pools
   // for it.  They are never pooled together.
   const QUESTIONS = [
-    { id: "post", name: "Posttest", sub: "Right after the intervention" },
-    { id: "persistence", name: "Persistence", sub: "At a later follow-up" },
-    { id: "did", name: "Pre\u2192post", sub: "Change from the pretest, against control" },
+    { id: "post", name: "Posttest", tip: "Right after the intervention" },
+    { id: "persistence", name: "Persistence", tip: "At a later follow-up" },
+    { id: "did", name: "Pre\u2192post", tip: "Change from the pretest, against control" },
   ];
+  const MODEL_PREF = "cs.an.model";
   const SENS_LABEL = {
     didpost: "Pretest-corrected where possible, else posttest",
     fupost: "Follow-up where available, else posttest",
@@ -388,24 +389,55 @@
     const fw = $("#an-fully-within"); if (fw) fw.checked = !!state.fullyWithin;
     const tr = $("#an-transfer"); if (tr) tr.checked = !!state.transfer;
     const pp = $("#an-prefer-parts"); if (pp) pp.checked = !!state.preferParts;
+    const note = $("#an-model-note");
+    if (note) {
+      note.textContent = state.model === "bayes"
+        ? "Posterior mean and 95% credible interval of a single-level model, P(effect > 0) and Bayes " +
+          "factors, computed live from the saved effect tables (nothing to run). The three question " +
+          "cards stay multilevel (REML)."
+        : "Multilevel (the headline), single-level (DL) and robust-variance (RVE) estimates.";
+    }
     renderChips();
+    renderOptionHints();
   }
 
   // Every setting that differs from the default is visible and removable, also
-  // while "More..." is closed.
+  // while "More..." is closed.  [label, how to undo it, what it does]
   function changedSettings() {
     const out = [];
-    if (state.sens) out.push(["Sensitivity: " + SENS_LABEL[state.sens], () => { state.sens = ""; }]);
-    if (state.model === "bayes") out.push(["Bayesian", () => { state.model = "freq"; }]);
+    if (state.model === "freq") {
+      out.push(["Frequentist", () => { state.model = "bayes"; savePref(MODEL_PREF, null); },
+        "Estimation is frequentist (the default is Bayes). Click to return to Bayes."]);
+    }
     if (state.model === "bayes" && (state.muSd !== 10 || state.tauSd !== 0.5 || state.tauPrior !== "half-normal")) {
       out.push([`Priors: μ N(0, ${state.muSd}²), τ ${state.tauPrior}(${state.tauSd})`,
-        () => { state.muSd = 10; state.tauSd = 0.5; state.tauPrior = "half-normal"; }]);
+        () => { state.muSd = 10; state.tauSd = 0.5; state.tauPrior = "half-normal"; },
+        "Non-default Bayesian priors. Click to restore the defaults."]);
     }
-    if (state.cred) out.push(["Credibility only", () => { state.cred = false; }]);
-    if (state.exclusions === "off") out.push(["Author exclusions ignored", () => { state.exclusions = "on"; }]);
-    if (state.fullyWithin) out.push(["Fully-within included", () => { state.fullyWithin = false; }]);
-    if (state.transfer) out.push(["Transfer outcomes shown", () => { state.transfer = false; }]);
-    if (state.preferParts) out.push(["Parts instead of totals", () => { state.preferParts = false; }]);
+    if (state.sens) {
+      out.push(["Sensitivity: " + SENS_LABEL[state.sens], () => { state.sens = ""; },
+        "A view that mixes timepoints. Click to return to the question."]);
+    }
+    if (state.cred) {
+      out.push(["Credibility outcomes only", () => { state.cred = false; },
+        "Only credibility judgements (a study with none contributes its sharing-intention outcome). Click to include every outcome."]);
+    }
+    if (state.exclusions === "off") {
+      out.push(["Author exclusions ignored", () => { state.exclusions = "on"; },
+        "The authors' own exclusions are not applied. Click to apply them."]);
+    }
+    if (state.fullyWithin) {
+      out.push(["Fully-within studies included", () => { state.fullyWithin = false; },
+        "Single-arm studies without a control group are included. Click to leave them out."]);
+    }
+    if (state.transfer) {
+      out.push(["Transfer outcomes shown", () => { state.transfer = false; },
+        "The transfer outcomes' own pool is shown below the estimates; the other numbers do not change."]);
+    }
+    if (state.preferParts) {
+      out.push(["Parts instead of totals", () => { state.preferParts = false; },
+        "The parts of a total are pooled instead of the total (from the next Recompute)."]);
+    }
     return out;
   }
 
@@ -413,12 +445,49 @@
     const host = $("#an-chips");
     if (!host) return;
     const chips = changedSettings();
-    host.innerHTML = chips.map(([label], i) =>
-      `<button class="an-chip" data-i="${i}" title="Remove this setting">${esc(label)} <span aria-hidden="true">✕</span></button>`).join("");
+    host.innerHTML = chips.map(([label, , tip], i) =>
+      `<button class="an-chip" data-i="${i}" title="${esc(tip)}">${esc(label)} <span aria-hidden="true">✕</span></button>`).join("");
     $$("#an-chips .an-chip").forEach((b) => b.addEventListener("click", () => {
       chips[Number(b.dataset.i)][1]();
       selectionChanged();
     }));
+  }
+
+  function savePref(key, value) {
+    try {
+      if (value === null || value === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    } catch { /* private mode: the choice just is not remembered */ }
+  }
+
+  // One short line under each option: what it keeps (counts from the saved tables),
+  // and whether it acts at once or only from the next Recompute.
+  function renderOptionHints() {
+    const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+    const q = QUESTIONS.find((x) => x.id === state.question) || QUESTIONS[0];
+    const allR = headRow(`${q.id}_all`), credR = headRow(`${q.id}_cred`);
+    let cred = "Credibility judgements; a study without one contributes its sharing-intention outcome.";
+    if (allR && allR.k && credR && credR.k) {
+      cred = `${q.name}: ${count(credR.k)} of ${count(allR.k)} contrasts, ${count(credR.n_studies)} of ` +
+        `${count(allR.n_studies)} studies. Studies without a credibility judgement count with ` +
+        "their sharing-intention outcome.";
+    }
+    set("#an-cred-hint", cred);
+    set("#an-excl-hint", state.exclusions === "off"
+      ? "The authors' exclusions are ignored."
+      : "The authors' own exclusions (attention checks and the like) are applied.");
+    const s = state.overview || {};
+    const fwStale = s.available && s.built_fully_within !== null && s.built_fully_within !== undefined &&
+      !!s.built_fully_within !== !!state.fullyWithin;
+    set("#an-fw-hint", fwStale
+      ? "The saved tables were built the other way: press Recompute for the full effect."
+      : "Single-arm studies without a control group; left out by default.");
+    set("#an-parts-hint", state.preferParts
+      ? "Takes effect with the next Recompute (the saved tables pool the totals)."
+      : "Default: the total is pooled and its parts are left out. Applies from the next Recompute.");
+    set("#an-transfer-hint", state.transfer
+      ? "Shown as its own table below the estimates; the numbers above do not change."
+      : "Off: no transfer table. When on, it appears below the estimates; the other numbers never change.");
   }
 
   // The one path for every change of the selection: nothing computed for the old
@@ -443,9 +512,13 @@
   }
 
   const TRANSFER_QUESTION = { posttest: "Posttest", persistence: "Persistence", "pre->post": "Pre\u2192post" };
+  const transferGroup = (g) => /^ALL\b/.test(String(g)) ? "All transfer outcomes (mixed constructs)"
+    : (DOMAIN_LABEL[g] || words(g));
 
-  // The transfer outcomes' own pool, as the last run wrote it.  It is shown
-  // beside the main estimates and never changes them.
+  // The transfer outcomes' own pool, as the last run wrote it.  It is shown beside
+  // the main estimates and never changes them (by design: the core pools never
+  // contain a transfer outcome).  The pool is a product of its own, so when it is
+  // missing the card offers to compute exactly that, in minutes, without a Recompute.
   async function loadTransfer() {
     const card = $("#an-transfer-card");
     if (!card) return;
@@ -456,22 +529,43 @@
     try { data = await api("api/analysis/transfer"); }
     catch (e) { data = { failed: String(e.message || e) }; }
     if (!current()) return;
-    const head = "<h3>Transfer outcomes</h3><p class=\"an-note\">A pool of their own: reported " +
-      "effects of rows coded as transfer outcomes, author exclusions applied. They are in none " +
-      "of the other estimates, and the subgroup and sensitivity settings do not apply here. " +
-      "The line for all of them mixes different constructs.</p>";
-    let body;
+    const busy = state.runActive || !rightAllowed();
+    const button = (label, cls = "") => `<button class="btn ${cls}" id="an-transfer-run"` +
+      `${busy ? " disabled" : ""}>${esc(label)}</button>`;
+    const head = `<div class="an-trhead"><h3>Transfer outcomes</h3><span class="an-badge">own pool</span></div>` +
+      "<p class=\"an-note\">Peripheral outcomes (metacognition, related attitudes and knowledge) are pooled " +
+      "on their own, so switching this on <b>does not change the estimates above</b>: the question cards, " +
+      "tables and forest plots never contain a transfer outcome. Author exclusions are applied; the " +
+      "subgroup and sensitivity settings do not apply here. The line for all of them mixes different constructs.</p>";
+    let body, foot = "";
     if (data.failed) body = `<div class="an-empty">${esc(data.failed)}</div>`;
-    else if (!data.built) body = `<div class="an-empty">Not computed yet. Press Recompute at the top.</div>`;
-    else if (!data.rows.length) body = `<div class="an-empty">No result is coded as a transfer outcome yet.</div>`;
-    else body = `<table class="an-table"><thead><tr><th>Question</th><th>Outcomes</th><th>k</th>` +
-      `<th>Studies</th><th>Multilevel</th><th>DL</th><th>RVE</th></tr></thead><tbody>` +
-      data.rows.map((r) => `<tr><td>${esc(TRANSFER_QUESTION[r.question] || r.question)}</td>` +
-        `<td>${esc(String(r.group).replace(/_/g, " "))}</td>` +
-        `<td class="num">${esc(count(r.dl_k))}</td><td class="num">${esc(count(r.n_studies))}</td>` +
-        ["three", "dl", "rve"].map((p) => `<td class="num">${esc(estCI(r, p))}</td>`).join("") +
-        `</tr>`).join("") + `</tbody></table>`;
-    card.innerHTML = head + `<div style="overflow-x:auto">${body}</div>`;
+    else if (!data.built) {
+      body = `<div class="an-empty">The transfer pool has not been computed for this project yet.<br>` +
+        `<span class="an-note">It takes about a minute, writes only this table and changes nothing else.</span><br>` +
+        `${button("Compute the transfer pool", "primary")}</div>`;
+    } else if (!data.rows.length) body = `<div class="an-empty">No result is coded as a transfer outcome yet.</div>`;
+    else {
+      body = `<table class="an-table"><thead><tr><th>Question</th><th>Outcomes</th><th>k</th>` +
+        `<th>Studies</th><th>Multilevel</th><th>DL</th><th>RVE</th></tr></thead><tbody>` +
+        data.rows.map((r) => `<tr><td>${esc(TRANSFER_QUESTION[r.question] || r.question)}</td>` +
+          `<td>${esc(transferGroup(r.group))}</td>` +
+          `<td class="num">${esc(count(r.dl_k))}</td><td class="num">${esc(count(r.n_studies))}</td>` +
+          ["three", "dl", "rve"].map((p) => `<td class="num">${esc(estCI(r, p))}</td>`).join("") +
+          `</tr>`).join("") + `</tbody></table>`;
+      foot = `<p class="an-note">Computed ${esc(String(data.built_at || "").replace("T", " "))}. ` +
+        `${button("Compute again")}</p>`;
+    }
+    card.innerHTML = head + `<div style="overflow-x:auto">${body}</div>${foot}`;
+    $("#an-transfer-run")?.addEventListener("click", askTransferRun);
+  }
+
+  async function askTransferRun() {
+    if (state.runActive || !rightAllowed()) return;
+    const ok = await window.CS.confirmDialog("Compute the transfer pool?",
+      "This pools the results coded as transfer outcomes and replaces the saved transfer table " +
+      "(temp/pb_transfer.csv). It takes about a minute and no other table or figure changes.",
+      "Compute");
+    if (ok) run("transfer");
   }
 
   // ---------------------------------------------------------------- render
@@ -532,12 +626,12 @@
       else if (!r || !r.k || num(r.three_est) === null) {
         body = `<span class="an-q-val">–</span><span class="an-q-ci">${status === "error" ? "Could not load" : "Not computed for this selection"}</span>`;
       } else {
-        body = `<span class="an-q-val">${fmt(r.three_est)} <small>${unitName()}, multilevel</small></span>` +
-          `<span class="an-q-ci">95% CI ${ci(r.three_lo, r.three_hi)}</span>` +
+        body = `<span class="an-q-val">${fmt(r.three_est)} <small>${unitName()}</small></span>` +
+          `<span class="an-q-ci">${ci(r.three_lo, r.three_hi)} · multilevel</span>` +
           `<span class="an-q-n">${count(r.k)} contrasts · ${count(r.n_studies)} studies</span>`;
       }
-      return `<button class="an-q" data-q="${q.id}" aria-pressed="${on}">` +
-        `<span class="an-q-name">${esc(q.name)}</span><span class="an-q-sub">${esc(q.sub)}</span>${body}</button>`;
+      return `<button class="an-q" data-q="${q.id}" aria-pressed="${on}" title="${esc(q.tip)}">` +
+        `<span class="an-q-name">${esc(q.name)}</span>${body}</button>`;
     }).join("");
     $$("#an-questions .an-q").forEach((b) => b.addEventListener("click", () => {
       if (!state.sens && state.question === b.dataset.q) return;
@@ -547,12 +641,8 @@
     }));
   }
 
-  function stripItem(label, value, sub = "") {
-    return `<div class="an-stripitem"><span class="l">${esc(label)}</span><b>${esc(value)}</b>` +
-      `${sub ? `<span class="s">${esc(sub)}</span>` : ""}</div>`;
-  }
-
-  // The other estimators of the same pool, beside the multilevel headline.
+  // The other estimators of the same pool, as compact cards in the same row as the
+  // three question cards (one strip: question, estimators, bias indicators).
   function renderStrip(bayes = null) {
     const host = $("#an-strip");
     if (!host) return;
@@ -561,30 +651,30 @@
     const units = state.layer === "sdt"
       ? "Δd′ is the intervention-minus-control difference in discrimination (probit units), from studies with true and false items. It is not comparable with the meta-analysis g."
       : "g is Hedges’ g (SD units) of the coded intervention-versus-control contrasts; higher is more desirable.";
-    const explain =
-      `<p><b>Multilevel</b> (headline): contrasts in experiments in studies. The variance at each level is ` +
-      `estimated (REML), and the weights and interval allow for contrasts of one study belonging together.</p>` +
-      `<p><b>DL</b>: single-level random effects, every contrast treated as independent.</p>` +
-      `<p><b>RVE</b> (robust variance estimation): clustered by study. Each study is weighted by its mean ` +
-      `sampling variance plus the between-study variance (correlation .5 assumed within a study), with ` +
-      `small-sample corrected (CR2) standard errors.</p>` +
-      `<p>${units}</p>` +
-      `<p>“Studies” are the sources with at least one poolable contrast in this selection, fewer than the studies included in the review or coded.</p>`;
     const items = [];
     if (state.sens) {
-      items.push(`<div class="an-stripitem sens"><span class="l">Sensitivity view</span><b>${esc(SENS_LABEL[state.sens])}</b>` +
-        `<span class="s">Mixes timepoints</span></div>`);
-      items.push(stripItem("Multilevel", estCI(r, "three"), `${count(r.k)} contrasts · ${count(r.n_studies)} studies`));
+      items.push(kpi("Sensitivity view", esc(SENS_LABEL[state.sens]), "mixes timepoints", "sens",
+        "A view that mixes timepoints; it answers none of the three questions on its own."));
+      items.push(kpi("Multilevel", esc(estCI(r, "three")),
+        `${count(r.k)} contrasts · ${count(r.n_studies)} studies`, "",
+        "Contrasts in experiments in studies; the variance of each level is estimated (REML)."));
     }
-    items.push(stripItem("Single-level (DL)", estCI(r, "dl")));
-    items.push(stripItem("Robust variance (RVE)", estCI(r, "rve")));
-    items.push(stripItem("Heterogeneity", num(r.dl_i2) !== null ? `I² ${fmt(r.dl_i2, 0)}%` : "–",
-      num(r.dl_tau2) !== null ? `τ² ${fmt(r.dl_tau2, 3)}` : ""));
+    items.push(kpi("Single-level (DL)", esc(estCI(r, "dl")), "", "",
+      `Single-level random effects: every contrast is treated as independent. ${units} ` +
+      "“Studies” are the sources with at least one poolable contrast in this selection."));
+    items.push(kpi("Robust variance (RVE)", esc(estCI(r, "rve")), "", "",
+      "Robust variance estimation, clustered by study (correlation .5 assumed within a study, " +
+      "small-sample corrected CR2 standard errors)."));
+    items.push(kpi("Heterogeneity", num(r.dl_i2) !== null ? `I² ${fmt(r.dl_i2, 0)}%` : "–",
+      num(r.dl_tau2) !== null ? `τ² ${fmt(r.dl_tau2, 3)}` : "", "",
+      "How much the true effects differ between contrasts (single-level model)."));
     if (state.model === "bayes" && bayes?.pooled) {
       const bp = bayes.pooled;
-      items.push(stripItem("Bayesian (single-level)", `${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`, "95% credible interval"));
+      items.push(kpi("Bayesian (single-level)", esc(`${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`),
+        "posterior mean · 95% CrI", "",
+        "Posterior mean and 95% credible interval of the pooled effect (one level, every contrast independent)."));
     }
-    host.innerHTML = items.join("") + info(explain, "What these estimates are");
+    host.innerHTML = items.join("");
   }
 
   function renderKpis(pb, bayes, sdtc) {
@@ -687,10 +777,11 @@
   }
 
   // Multilevel, DL and RVE for the three questions (and the sensitivity view).
-  async function fetchHeadline() {
-    const suffix = state.cred ? "cred" : "all";
-    const specs = QUESTIONS.map((q) => `${q.id}_${suffix}`);
-    if (state.sens) specs.push(state.spec);
+  async function fetchHeadline(suffixes, withSens = true) {
+    // The selected reading first (the cards), the other one afterwards: the
+    // "Credibility outcomes" option states how many contrasts it keeps of the other.
+    const specs = suffixes.flatMap((suffix) => QUESTIONS.map((q) => `${q.id}_${suffix}`));
+    if (state.sens && withSens) specs.push(state.spec);
     const p = new URLSearchParams({ name: "headline", layer: state.layer, spec: specs.join(","),
                                     exclusions: state.exclusions });
     filterParams(p);
@@ -758,11 +849,19 @@
     $("#an-strip").innerHTML = "";
     $("#an-kpis").innerHTML = "";
     host.innerHTML = loading("Loading results…");
-    const headP = fetchHeadline().then((rows) => {
+    const selected = state.cred ? "cred" : "all", other = state.cred ? "all" : "cred";
+    const headP = fetchHeadline([selected]).then((rows) => {
       if (!current()) return;
       state.head = rows;
       renderQuestions();
       renderStrip();
+      renderOptionHints();
+      // the other reading of the same questions: only the option hints use it
+      return fetchHeadline([other], false).then((more) => {
+        if (!current()) return;
+        state.head = state.head.concat(more);
+        renderOptionHints();
+      }).catch(() => {});
     }).catch((e) => {
       if (!current()) return;
       renderQuestions("error");
@@ -835,7 +934,9 @@
         summaryBlock("By outcome domain (Bayes)", bDomCols, (ok.domain || []).slice(0, 20), post),
         varBlock, biasBlock,
         summaryBlock("Author exclusions applied vs ignored (DL)", exCols, ex.rows),
-      ] : [pooled, `<div class="an-empty">The Bayesian model could not be estimated for this selection.</div>`];
+      ] : [pooled, `<div class="an-empty">The Bayesian model could not be estimated for this selection` +
+        `${bayes && bayes.error ? ` (${esc(bayes.error)})` : ""}. Frequentist estimates are one click away under ` +
+        `<b>More… › Estimation</b>.</div>`];
     } else {
       blocks = [
         pooled, varBlock,
@@ -1079,58 +1180,221 @@
       `</span>`;
   }
 
-  // ---------------------------------------------------------------- effects figure (right)
-  // Only the forest plot of exactly this layer and specification: another
-  // question's plot beside these numbers would be read as theirs.
-  function renderEffectsFigure() {
-    renderModFigures();
-    const img = $("#an-side-img"), wrap = $("#an-side-imgwrap"), cap = $("#an-side-cap");
-    const none = $("#an-side-none"), png = $("#an-side-png"), pdf = $("#an-side-pdf");
-    const note = $("#an-side-note");
-    if (!img) return;
-    const figs = (state.overview?.figures || []).filter((f) =>
-      f.ext === ".png" && f.kind === "forest" && f.spec === state.spec);
-    const f = figs.find((x) => x.layer === state.layer) ||
-      (state.layer === "meta" ? figs.find((x) => x.layer === "both") : null);
-    const missing = () => {
-      wrap.hidden = true;
-      none.hidden = false;
-      png.hidden = pdf.hidden = note.hidden = true;
-    };
-    cap.textContent = `${LAYER_LABEL[state.layer] || ""} · ${SPEC_SHORT[state.spec] || state.spec}`;
-    if (!f) { missing(); return; }
-    const url = `api/analysis/figure/${encodeURIComponent(f.stem)}`;
-    none.hidden = true;
-    wrap.hidden = false;
-    img.onerror = missing;
-    img.src = `${url}.png?t=${encodeURIComponent(f.modified || "")}`;
-    png.href = url + ".png"; png.hidden = false;
-    pdf.href = url + ".pdf"; pdf.hidden = !f.pdf;
-    note.hidden = !(state.filterName && state.filterValue);
+  // ---------------------------------------------------------------- forest plots (right bar)
+  // Drawn here (SVG) from /api/analysis/forest, so they follow the page's selection -
+  // question, layer, estimation, subgroup, outcomes and studies - without a saved figure
+  // or a Recompute.  Without a moderator ticked: one plot of the outcome domains.  With
+  // one or more ticked: ONE plot per moderator (its levels and the overall pool), each
+  // pooled on its own rows, never jointly with another moderator.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const FOREST = { w: 430, labelW: 132, plotX: 140, plotW: 148, valX: 298, rowH: 34, top: 8, axisH: 40 };
+
+  function wrapText(text, width = 23, maxLines = 2) {
+    const words = String(text == null ? "" : text).trim().split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = "";
+    for (let w of words) {
+      while (w.length > width) {            // a word longer than a line is cut
+        if (cur) { lines.push(cur); cur = ""; }
+        lines.push(w.slice(0, width)); w = w.slice(width);
+      }
+      if (!cur) cur = w;
+      else if ((cur + " " + w).length <= width) cur += " " + w;
+      else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    if (lines.length <= maxLines) return lines.length ? lines : [""];
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = kept[maxLines - 1].slice(0, Math.max(1, width - 1)).replace(/\s+$/, "") + "…";
+    return kept;
   }
 
-  // ---------------------------------------------------------------- moderator panel
-  /* One figure per selected moderator, stacked in the right rail.  These are the
-     per-moderator level/association plots (independent of the fitted model), so
-     every selected moderator always has its own picture even before/without a
-     successful meta-regression fit. */
-  function renderModFigures() {
-    const host = $("#an-side-figs");
-    const wrap = $("#an-side-figwrap");
+  function niceTicks(lo, hi) {
+    const span = Math.max(hi - lo, 1e-9);
+    const raw = span / 5;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || mag * 10;
+    const out = [];
+    for (let t = Math.ceil(lo / step - 1e-9) * step; t <= hi + 1e-9; t += step) out.push(Math.abs(t) < step / 1e6 ? 0 : t);
+    return { ticks: out, step };
+  }
+
+  const tickText = (t, step) => {
+    const d = step >= 1 ? 0 : Math.min(3, Math.max(1, Math.ceil(-Math.log10(step) - 1e-9)));
+    return (Math.abs(t) < 1e-9 ? 0 : t).toFixed(d).replace(/^-0(\.0+)?$/, "0$1");
+  };
+
+  // One forest as an SVG string.  Row names are wrapped to two lines and cut with an
+  // ellipsis (the full name is the tooltip); the estimates sit in a column of their
+  // own, so nothing is ever drawn over anything else.
+  function forestSvg(plot, crI = "95% CI") {
+    const F = FOREST;
+    const rows = (plot.rows || []).filter((r) => num(r.est) !== null);
+    const overall = plot.overall && num(plot.overall.est) !== null ? plot.overall : null;
+    const all = overall ? rows.concat([overall]) : rows;
+    let lo = 0, hi = 0;
+    all.forEach((r) => {
+      lo = Math.min(lo, num(r.lo) ?? num(r.est), num(r.est));
+      hi = Math.max(hi, num(r.hi) ?? num(r.est), num(r.est));
+    });
+    const pad = (hi - lo || 1) * 0.06;
+    lo -= pad; hi += pad;
+    const x = (v) => F.plotX + (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo) * F.plotW;
+    const { ticks, step } = niceTicks(lo, hi);
+    const n = rows.length + (overall ? 1 : 0);
+    const gap = overall ? 10 : 0;
+    const height = F.top + n * F.rowH + gap + F.axisH;
+    const out = [`<svg xmlns="${SVG_NS}" viewBox="0 0 ${F.w} ${height}" width="${F.w}" height="${height}" ` +
+      `role="img" aria-label="${esc(plot.label || "Forest plot")}" font-family="Segoe UI, system-ui, sans-serif">`,
+      `<rect width="${F.w}" height="${height}" fill="#fff"/>`];
+    // grid + reference line
+    const gridBottom = F.top + n * F.rowH + gap;
+    ticks.forEach((t) => out.push(`<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${F.top}" y2="${gridBottom}" ` +
+      `stroke="#e6e6e6" stroke-width="1"/>`));
+    if (lo < 0 && hi > 0) out.push(`<line x1="${x(0).toFixed(1)}" x2="${x(0).toFixed(1)}" y1="${F.top}" y2="${gridBottom}" ` +
+      `stroke="#222" stroke-width="1" stroke-dasharray="4 3"/>`);
+    const rowOut = (r, i, isOverall) => {
+      const y = F.top + i * F.rowH + (isOverall ? gap : 0) + F.rowH / 2;
+      const est = num(r.est), l = num(r.lo) ?? est, h = num(r.hi) ?? est;
+      const col = isOverall ? "#b2182b" : "#1f5fa8";
+      const lines = wrapText(isOverall ? "All contrasts" : r.label);
+      const tspans = lines.map((t, j) => `<tspan x="${F.labelW}" dy="${j === 0 ? (lines.length === 1 ? 0 : -6) : 12}">${esc(t)}</tspan>`).join("");
+      const fallback = r.estimator === "dl" ? " †" : "";
+      const k = num(r.k) !== null ? `k = ${count(r.k)}` : "";
+      const st = num(r.n_studies) !== null ? ` · ${count(r.n_studies)} studies` : "";
+      const bits = [];
+      bits.push(`<g><title>${esc(isOverall ? "All contrasts of this selection" : r.label)}</title>` +
+        `<text x="${F.labelW}" y="${y + 3.5}" text-anchor="end" font-size="10.5" fill="#1a1a1a">${tspans}</text></g>`);
+      bits.push(`<line x1="${x(l).toFixed(1)}" x2="${x(h).toFixed(1)}" y1="${y}" y2="${y}" stroke="${isOverall ? col : "#4d4d4d"}" stroke-width="1.6"/>`);
+      [l, h].forEach((c) => bits.push(`<line x1="${x(c).toFixed(1)}" x2="${x(c).toFixed(1)}" y1="${y - 4}" y2="${y + 4}" stroke="${isOverall ? col : "#4d4d4d"}" stroke-width="1.2"/>`));
+      bits.push(isOverall
+        ? `<path d="M${x(est).toFixed(1)} ${y - 6} l6 6 l-6 6 l-6 -6 z" fill="${col}"/>`
+        : `<circle cx="${x(est).toFixed(1)}" cy="${y}" r="3.8" fill="${col}"/>`);
+      bits.push(`<text x="${F.valX}" y="${y - 1}" font-size="10" fill="#222">${esc(`${fmt(est)} [${fmt(l)}, ${fmt(h)}]${fallback}`)}</text>` +
+        `<text x="${F.valX}" y="${y + 11}" font-size="9" fill="#666">${esc(k + st)}</text>`);
+      return bits.join("");
+    };
+    rows.forEach((r, i) => out.push(rowOut(r, i, false)));
+    if (overall) {
+      out.push(`<line x1="${F.plotX - F.labelW + 4}" x2="${F.w - 4}" y1="${F.top + rows.length * F.rowH + gap / 2}" ` +
+        `y2="${F.top + rows.length * F.rowH + gap / 2}" stroke="#d0d0d0" stroke-width="1"/>`);
+      out.push(rowOut(overall, rows.length, true));
+    }
+    // axis
+    const ay = gridBottom + 2;
+    out.push(`<line x1="${F.plotX}" x2="${F.plotX + F.plotW}" y1="${ay}" y2="${ay}" stroke="#333" stroke-width="1"/>`);
+    ticks.forEach((t) => out.push(`<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${ay}" y2="${ay + 4}" stroke="#333"/>` +
+      `<text x="${x(t).toFixed(1)}" y="${ay + 15}" text-anchor="middle" font-size="9.5" fill="#333">${esc(tickText(t, step))}</text>`));
+    out.push(`<text x="${F.plotX + F.plotW / 2}" y="${ay + 31}" text-anchor="middle" font-size="9.5" fill="#444">` +
+      `${esc(`Effect (${state.layer === "sdt" ? "Δd′" : "Hedges’ g"}, ${crI}); higher = more desirable`)}</text>`);
+    out.push(`<text x="${F.valX}" y="${ay + 15}" font-size="9" fill="#666">estimate [${esc(crI)}]</text>`);
+    out.push("</svg>");
+    return out.join("");
+  }
+
+  function forestFigure(plot, crI) {
+    const rows = (plot.rows || []).filter((r) => num(r.est) !== null);
+    const title = plot.label || "Forest plot";
+    const slug = String(plot.name || plot.by || "forest").replace(/[^a-z0-9]+/gi, "_").toLowerCase();
+    const body = rows.length
+      ? forestSvg(plot, crI)
+      : `<div class="an-empty">${esc(plot.error || "Too few contrasts to pool for this selection.")}</div>`;
+    const fallback = rows.some((r) => r.estimator === "dl") || (plot.overall && plot.overall.estimator === "dl");
+    const notes = [plot.note, fallback ? "† single-level estimate: too few contrasts for the multilevel model." : ""]
+      .filter(Boolean).map((t) => `<p class="an-note">${esc(t)}</p>`).join("");
+    return `<figure class="an-forest" data-slug="${esc(slug)}"><figcaption>${esc(title)}</figcaption>` +
+      `<div class="an-forest-svg">${body}</div>${notes}` +
+      (rows.length ? `<div class="an-figlinks"><button class="linklike" data-save="png" title="Save this plot as a picture">PNG</button>` +
+        `<button class="linklike" data-save="svg" title="Save this plot as a vector graphic">SVG</button></div>` : "") +
+      `</figure>`;
+  }
+
+  function saveForest(fig, kind) {
+    const svg = fig.querySelector("svg");
+    if (!svg) return;
+    const name = `forest_${fig.dataset.slug || "plot"}`;
+    const text = new XMLSerializer().serializeToString(svg);
+    const download = (blob, file) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = file;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+    if (kind === "svg") { download(new Blob([text], { type: "image/svg+xml" }), `${name}.svg`); return; }
+    const img = new Image();
+    img.onload = () => {
+      const scale = 3, c = document.createElement("canvas");
+      c.width = svg.viewBox.baseVal.width * scale; c.height = svg.viewBox.baseVal.height * scale;
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => b && download(b, `${name}.png`), "image/png");
+    };
+    img.onerror = () => toast("Could not save the picture", "err");
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text);
+  }
+
+  let forestTimer = null;
+  // The one call every change of the selection makes; a burst of ticks draws once.
+  function renderEffectsFigure(delay = 0) {
+    clearTimeout(forestTimer);
+    forestTimer = setTimeout(drawForestRail, delay);
+  }
+
+  async function drawForestRail() {
+    const host = $("#an-side-plots");
     if (!host) return;
-    const figs = state.modFigures || [];
-    if (!figs.length) { host.innerHTML = ""; if (wrap) wrap.hidden = true; return; }
-    if (wrap) wrap.hidden = false;
-    host.innerHTML = figs.map((f) => {
-      const stem = String(f.file || "").replace(/\.png$/, "");
-      if (!stem) return "";
-      const url = `api/analysis/figure/${encodeURIComponent(stem)}`;
-      const label = esc(f.label || f.name);
-      return `<figure class="an-sidefig"><figcaption>${label}</figcaption>` +
-        `<img src="${url}.png?t=${Date.now()}" alt="${label}">` +
-        `<div class="an-figlinks"><a href="${url}.png" target="_blank" rel="noopener">PNG</a>` +
-        `<a href="${url}.pdf" target="_blank" rel="noopener">PDF</a></div></figure>`;
-    }).join("");
+    const current = ticket("forest");
+    const mods = Array.from(state.selMods);
+    const byMod = mods.length > 0;
+    const title = $("#an-side-title"), cap = $("#an-side-cap"), foot = $("#an-side-foot");
+    if (title) title.textContent = byMod ? (mods.length > 1 ? "Forest plots by moderator" : "Forest plot by moderator") : "Forest plot";
+    if (cap) cap.textContent = `${LAYER_LABEL[state.layer] || ""} · ${SPEC_SHORT[state.spec] || state.spec}`;
+    if (foot) foot.innerHTML = "";
+    host.innerHTML = loading("Drawing the forest plot…");
+    const p = new URLSearchParams({ by: byMod ? "moderators" : "domain", layer: state.layer,
+      spec: state.spec, exclusions: state.exclusions, scope: state.cred ? "restricted" : "unrestricted",
+      model: state.model });
+    priorParams(p);
+    filterParams(p);
+    if (byMod) p.set("moderators", mods.join(","));
+    let d;
+    try { d = await api(`api/analysis/forest?${p}`); }
+    catch (e) { d = { ok: false, error: String(e.message || e) }; }
+    if (!current()) return;
+    if (!d || d.ok === false) {
+      host.innerHTML = `<div class="an-empty">${esc((d && d.error) || "The forest plot could not be drawn.")}</div>`;
+      return;
+    }
+    const bayes = state.model === "bayes";
+    const crI = bayes ? "95% CrI" : "95% CI";
+    const how = bayes ? "Posterior mean and 95% credible interval (single-level)."
+      : "Multilevel estimate and 95% CI.";
+    const plots = byMod ? (d.plots || []) : [{ ...d, label: "By outcome domain", name: "domains" }];
+    const intro = byMod
+      ? `<p class="an-note">One plot per ticked moderator, each pooled on its own contrasts. ${how}</p>`
+      : `<p class="an-note">${how}${$("#an-panel-moderator")?.hidden === false
+        ? " Tick a moderator in the Moderator tab to see its forest plot here instead." : ""}</p>`;
+    host.innerHTML = intro + plots.map((pl) => forestFigure(pl, crI)).join("");
+    $$("#an-side-plots .an-forest").forEach((fig) => $$("[data-save]", fig).forEach((b) =>
+      b.addEventListener("click", () => saveForest(fig, b.dataset.save))));
+    if (foot) {
+      const saved = byMod ? null : savedForest();
+      if (saved) {
+        const url = `api/analysis/figure/${encodeURIComponent(saved.stem)}`;
+        foot.innerHTML = `<span class="an-note">Saved figure from the last Recompute:</span>` +
+          `<a href="${url}.png" target="_blank" rel="noopener">PNG</a>` +
+          (saved.pdf ? `<a href="${url}.pdf" target="_blank" rel="noopener">PDF</a>` : "");
+      }
+    }
+  }
+
+  // The forest the pipeline saved for exactly this layer and specification, if any.
+  function savedForest() {
+    const figs = (state.overview?.figures || []).filter((f) =>
+      f.ext === ".png" && f.kind === "forest" && f.spec === state.spec);
+    return figs.find((x) => x.layer === state.layer) ||
+      (state.layer === "meta" ? figs.find((x) => x.layer === "both") : null) || null;
   }
 
   const modKindLabel = (kind) => kind === "continuous" ? "continuous"
@@ -1210,6 +1474,7 @@
       syncModChecks();
       renderInteractionSelects(); renderInteractions();
       scheduleModeratorFit();
+      renderEffectsFigure(250);      // the right bar shows one forest plot per ticked moderator
     }));
     renderInteractionSelects(); renderInteractions();
   }
@@ -1443,7 +1708,6 @@
     state.modComponents = null;
     state.modFigures = [];
     renderModResults();
-    renderEffectsFigure();
   }
 
   function scheduleModeratorFit() {
@@ -1509,16 +1773,12 @@
       if (token !== modToken) return;   // superseded by a newer selection
       state.modResult = r;
       renderModResults();
-      // one picture per moderator, under the specification's forest plot
-      state.modFigures = r.figures || [];
-      renderEffectsFigure();
       if (r.ok && state.layer === "sdt") fetchModeratorComponents();
     } catch (e) {
       if (token !== modToken) return;
       state.modResult = { ok: false, error: String(e.message || e) };
       state.modFigures = [];
       renderModResults();
-      renderEffectsFigure();
     } finally {
       if (token === modToken) {
         state.modFitting = false;
@@ -1805,7 +2065,7 @@
     });
     $$("#an-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     if (name === "tables") loadQuality();
-    if (name === "moderator") loadModerators();
+    if (name === "moderator") { loadModerators(); renderEffectsFigure(); }
     if (name === "figures") renderFigureList();
     if (name === "methods") loadMethods();
     if (name === "apa") { renderApaControls(); updateApaModNote(); }
@@ -1864,7 +2124,8 @@
     const filt = (state.filterName && state.filterValue) ? ` · subgroup: ${esc(filterLabel())}` : "";
     host.innerHTML = `For the current selection: <b>${esc(LAYER_LABEL[state.layer] || state.layer)}</b> · ` +
       `<b>${esc(SPEC_LABEL[state.spec] || state.spec)}</b> · ${esc(EXCL_LABEL[state.exclusions].toLowerCase())} · ` +
-      `${state.model === "bayes" ? "Bayesian" : "frequentist"}${filt}.`;
+      `${state.model === "bayes" ? "Bayesian" : "frequentist"}${filt}. The one-click report keeps the ` +
+      "multilevel model as its primary estimate and adds the Bayesian results.";
     const pick = $("#apa-picked");
     if (pick) pick.textContent = `${na} analys${na === 1 ? "is" : "es"} and ${nd} descriptives ticked.`;
   }
@@ -1955,7 +2216,9 @@
     const body = {
       layer: state.layer, spec: state.spec, exclusions: state.exclusions,
       scope: (state.cred ? "restricted" : "unrestricted"),
-      model: state.model,
+      // The one-click report keeps the multilevel model as its primary estimate (and adds the
+      // Bayesian results); only a customised report follows the page's estimation.
+      model: preset ? "freq" : state.model,
       priors: { mu_sd: state.muSd, tau_sd: state.tauSd, tau_prior: state.tauPrior },
       descriptives: preset ? APA_DESC.map((x) => x[0]) : apaChecked("#apa-desc"),
       analyses: preset ? APA_AN_DEFAULT : apaChecked("#apa-an"),
@@ -2026,6 +2289,8 @@
     }));
     $$("#an-model-switch button").forEach((b) => b.addEventListener("click", () => {
       state.model = b.dataset.model;
+      // Bayes is the default; only an explicit change to the other reading is remembered
+      savePref(MODEL_PREF, state.model === "bayes" ? null : state.model);
       selectionChanged();
     }));
     $("#an-mu-prior")?.addEventListener("change", (e) => {
@@ -2053,6 +2318,7 @@
     $("#an-transfer")?.addEventListener("change", (e) => {
       state.transfer = e.target.checked;
       selectionChanged();
+      if (state.transfer) $("#an-transfer-card")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
     // Takes effect with the next Recompute: the saved tables were built under the old setting.
     $("#an-prefer-parts")?.addEventListener("change", (e) => {
@@ -2106,6 +2372,10 @@
       renderInteractions();
       scheduleModeratorFit();
     });
+    try {
+      const m = localStorage.getItem(MODEL_PREF);
+      if (m === "freq" || m === "bayes") state.model = m;
+    } catch { /* default: Bayes */ }
     let saved = "coding";
     try { saved = localStorage.getItem("cs.view") || "coding"; } catch { /* ignore */ }
     if (saved === "harmonizer" || saved === "summary") saved = "coding";   // retired tabs
