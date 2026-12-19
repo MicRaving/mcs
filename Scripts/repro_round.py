@@ -256,11 +256,14 @@ def prompt(key):
         "     (paper wording, the coding's dv_polarity, Scripts/dv_polarity.expected_polarity);",
         "   - veracity only where the DV truly separates true from false stimuli; timepoint right;",
         "   - the condition column and conditions.csv (code, role: intervention|control|",
-        "     active_control|other) match the paper's arms. role `control` ONLY for the arm(s) the",
-        "     coding uses as the control side of its eligible_primary contrasts (group2_label in",
+        "     active_control|other) match the paper's arms. An arm that itself delivers a",
+        "     misinformation intervention is `active_control`, never `control` (even when the paper or",
+        "     the coding calls it 'control group'). role `control` ONLY for a no-intervention arm that",
+        "     the coding uses as the control side of its eligible_primary contrasts (group2_label in",
         "     Extraction/%s.json); any other non-intervention arm (a stimulus-only arm, a second" % key,
-        "     comparison) is `other` - the reanalysis pools every `control` arm together. If the",
-        "     harmonizer writes conditions.csv itself (a CONDITIONS list), fix it there;",
+        "     comparison) is `other` - the reanalysis pools every `control` arm together. Do not change",
+        "     an existing role without both reasons. If the harmonizer writes conditions.csv itself",
+        "     (a CONDITIONS list), fix it there;",
         "   - exclusions.csv reflects the authors' exclusion rules (flag_* verbatim);",
         "   - one row per participant/session; N matches the paper after/before exclusions as stated.",
         "   Fix real errors in harmonizer.py (and the products it writes) inside the working copy.",
@@ -276,7 +279,9 @@ def prompt(key):
         "   (c) the results without the authors' exclusions (or why not possible); (d) how the dataset",
         "   is derived; (e) every failure/discrepancy with its likely cause. No dangling references to",
         "   files that do not exist (e.g. no 'sandbox/...' paths). Verdict yes = the paper's key results",
-        "   reproduce within rounding; partial = some; no = none (say exactly why).",
+        "   reproduce within rounding FROM THE PARTICIPANT DATA; partial = some; no = none (say exactly",
+        "   why). Without participant-level data (0-row table) the verdict is ALWAYS no: re-deriving the",
+        "   paper's printed arithmetic is a consistency check, not a reproduction.",
         "5. Write %s/findings.json:" % kd,
         FINDINGS_SCHEMA.replace("<Key>", key),
         "   - paper_value exactly as printed in the paper (the checker searches Text/%s.txt for it);" % key,
@@ -517,7 +522,14 @@ def check(key, keep=False):
                 findings.get("verdict"), df["report"]["after"]))
     if not keep:
         shutil.rmtree(chk, ignore_errors=True)
+    rows = (info.get("mini") or {}).get("rows")
+    if rows == 0 and df.get("report", {}).get("after") in ("yes", "partial"):
+        problems.append("the harmonized table has 0 participant rows but the report says %r: without "
+                        "participant data nothing is reproduced - the verdict must be 'no' (printed-cell "
+                        "arithmetic is an internal-consistency check, not a reproduction)"
+                        % df["report"]["after"])
     info["risk"] = risk_flags(df, findings)
+    info["routine"] = is_routine(rows, df, findings, problems)
     review = {"key": key, "checked": now(), "ok": not problems, "problems": problems,
               "warnings": warnings, "info": info}
     with open(os.path.join(d, "review.json"), "w", encoding="utf-8") as fh:
@@ -556,6 +568,43 @@ def risk_flags(df, findings):
     return r
 
 
+def is_routine(rows, df, findings, problems):
+    """Safe to apply in bulk after the supervisor's spot check (everything else is reviewed one
+    by one): a passing study whose change cannot move a pooled number - no participant data and
+    verdict 'no' - or with data, no flagged change and no unmatched 'yes'."""
+    if problems:
+        return False
+    after = df.get("report", {}).get("after")
+    risk = [r for r in risk_flags(df, findings) if r != "owner_questions"]
+    if rows == 0:
+        return after == "no"
+    if risk:
+        return False
+    if after == "yes" and findings and any(c.get("match") is False for c in findings.get("cells") or []):
+        return False
+    return after in ("yes", "partial", "no")
+
+
+def fix_nodata_verdict(key):
+    """Set the verdict of a 0-row study to 'no' in the staged report and the findings."""
+    r = os.path.join(proj(key), "Reproduction", key + ".md")
+    t = open(r, encoding="utf-8", newline="").read()
+    m = re.search(r"^\*\*reproduced:\*\*\s*(yes|partial)\s*$", t, re.M)
+    if not m:
+        return False
+    t = t[:m.start()] + "**reproduced:** no" + t[m.end():]
+    t = re.sub(r"^\*\*reason:\*\*", "**reason:** (verdict set to no by the supervisor %s: without "
+               "participant data nothing is reproduced; printed-cell arithmetic is only an "
+               "internal-consistency check)" % datetime.date.today().isoformat(), t, count=1, flags=re.M)
+    open(r, "w", encoding="utf-8", newline="").write(t)
+    f = os.path.join(key_dir(key), "findings.json")
+    if os.path.isfile(f):
+        d = json.load(open(f, encoding="utf-8"))
+        d["verdict"] = "no"
+        json.dump(d, open(f, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    return True
+
+
 def triage():
     """One row per checked study: verdicts, changes, risk flags (``triage.csv``)."""
     rows = []
@@ -571,6 +620,7 @@ def triage():
                      "before": df.get("report", {}).get("before"), "after": df.get("report", {}).get("after"),
                      "changed": len(df.get("changed", [])) + len(df.get("added", [])),
                      "risk": ";".join(i.get("risk") or risk_flags(df, None)),
+                     "routine": i.get("routine"), "rows": (i.get("mini") or {}).get("rows"),
                      "cells": "%s/%s" % (c.get("paper_found"), c.get("n")),
                      "problems": len(rev.get("problems", [])), "first_problem": (rev.get("problems") or [""])[0][:160]})
     out = os.path.join(WORK, "triage.csv")
@@ -621,14 +671,31 @@ def apply(key, yes=False):
                 same = False
             if same and not os.path.exists(real_plain):
                 rels.remove(r)
+    # a plain table whose real counterpart is only the .gz: written compressed over the .gz
+    gz_from_plain = [r for r in rels if r.endswith(".csv") and (r + ".gz") not in rels
+                     and not os.path.exists(os.path.join(ROOT, "Datasets", key, *r.split("/")))
+                     and os.path.isfile(os.path.join(ROOT, "Datasets", key, *(r + ".gz").split("/")))]
+    for r in gz_from_plain:
+        rels.remove(r)
     files = [("Datasets/%s/%s" % (key, r)) for r in rels]
     if df["report"]["changed"]:
         files.append("Reproduction/%s.md" % key)
+    gz_files = [("Datasets/%s/%s" % (key, r)) for r in gz_from_plain]
     if not yes:
-        print("would apply:", *files, sep="\n  ")
-        return files
+        print("would apply:", *(files + ["%s -> compressed over %s.gz" % (g, g) for g in gz_files]),
+              sep="\n  ")
+        return files + [g + ".gz" for g in gz_files]
     arch = os.path.join(ROOT, "archive", "_repro_round_%s" % datetime.date.today().isoformat(), key)
-    for rel in files:
+    for rel in gz_files:
+        dst = os.path.join(ROOT, *(rel + ".gz").split("/"))
+        src = os.path.join(proj(key), *rel.split("/"))
+        a = os.path.join(arch, *(rel + ".gz").split("/"))
+        os.makedirs(os.path.dirname(a), exist_ok=True)
+        shutil.copy2(dst, a)
+        with open(src, "rb") as fi, gzip.open(dst, "wb") as fo:
+            shutil.copyfileobj(fi, fo)
+    files = files + [g + ".gz" for g in gz_files]
+    for rel in [f for f in files if not f.endswith(tuple(g + ".gz" for g in gz_files))]:
         dst = os.path.join(ROOT, *rel.split("/"))
         src = os.path.join(proj(key), *rel.split("/"))
         if os.path.isfile(dst):
@@ -655,6 +722,7 @@ def main(argv=None):
     ap.add_argument("--mark", nargs=2, metavar=("KEY", "STATUS"))
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--triage", action="store_true")
+    ap.add_argument("--fix-nodata-verdict", metavar="KEY")
     a = ap.parse_args(argv)
     if a.worklist:
         rows, out = worklist()
@@ -679,6 +747,8 @@ def main(argv=None):
         print("\n".join(apply(a.apply, a.yes)))
     if a.mark:
         set_status(a.mark[0], a.mark[1])
+    if a.fix_nodata_verdict:
+        print("fixed" if fix_nodata_verdict(a.fix_nodata_verdict) else "nothing to fix")
     if a.triage:
         rows, out = triage()
         print("%d checked studies -> %s" % (len(rows), out))
