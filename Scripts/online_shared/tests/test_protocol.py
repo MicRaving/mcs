@@ -37,7 +37,7 @@ def test_protocol_constants():
     assert TASKS == ("abstract", "fulltext", "coding", "settle", "harmonize", "reproduce", "analysis")
     assert set(TASK_LABELS) == set(TASKS)
     assert TASK_LABELS["analysis"] == "Run analyses"
-    assert ROLES == ("owner", "coder", "viewer", "contributor")
+    assert ROLES == ("owner", "coder", "viewer", "contributor", "author")
     assert "Codings/" in CORE_PREFIXES and "Text/" in CORE_PREFIXES
     assert "Papers/" not in CORE_PREFIXES
 

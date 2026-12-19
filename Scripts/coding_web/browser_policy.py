@@ -53,7 +53,7 @@ OWNER_ONLY = "owner_only"
 DESKTOP_ONLY = "desktop_only"
 
 #: The roles the policy understands (the app's own project roles).
-ROLES = ("owner", "coder", "viewer", "contributor")
+ROLES = ("owner", "coder", "viewer", "contributor", "author")
 
 #: Methods that never change anything (used only for the messages).
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
@@ -159,6 +159,13 @@ CLASSIFICATION: dict[str, str] = {
     "online.api_admin_assignment_runs": ALLOW,
     "online.api_admin_assignments": ALLOW,
     "online.api_admin_audit": ALLOW,
+    "online.api_admin_authors": ALLOW,                # owner-only inside (_owner_denied)
+    "online.api_admin_authors_create": ALLOW,
+    "online.api_admin_authors_fetch": ALLOW,
+    "online.api_admin_authors_invitation": ALLOW,
+    "online.api_admin_authors_papers": ALLOW,
+    "online.api_admin_authors_update": ALLOW,
+    "online.api_admin_authors_withdraw": ALLOW,
     "online.api_admin_invite": ALLOW,
     "online.api_admin_invite_renew": ALLOW,
     "online.api_admin_invite_show": ALLOW,

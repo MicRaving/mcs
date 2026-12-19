@@ -17,6 +17,8 @@
      data (VIEWER_VIEWS: coding, agreement, harmonization, reproduction); the
      Screening tab (the viewer's own screening verdicts) and the Analysis tab
      (a run needs the analysis right) need their task like everybody else;
+   - an author (role "author", a paper's author in a separate workspace) sees
+     AUTHOR_VIEWS only: Home, Coding, Harmonization and Settings;
    - when the tab in use disappears (the admin took a right away, the last
      opened view is stored in localStorage, a link opened it) the app moves to
      the first visible content tab, Home only when there is none.
@@ -46,6 +48,12 @@
   /* views a viewer keeps without any task: read-only shared data */
   const VIEWER_VIEWS = ["coding", "agreement", "coverage", "reproduction"];
 
+  /* an AUTHOR (a paper's author, invited into a separate workspace that holds only
+     their papers) sees the Coding and Harmonization tabs, Settings and Home (the way
+     to leave the project) - whatever tasks the row carries.  Every other tab,
+     Scheme included, is hidden; an unknown view is hidden too. */
+  const AUTHOR_VIEWS = ["home", "coding", "coverage", "settings"];
+
   let last = null;   // the last online status payload
 
   /* Does this status describe a membership we can filter by? */
@@ -57,6 +65,7 @@
 
   function canSee(view, status) {
     if (!gated(status)) return true;
+    if (status.me.role === "author") return AUTHOR_VIEWS.indexOf(view) >= 0;
     const need = TAB_TASKS[view];
     if (!need) return true;                       // Home, Scheme, Settings, unknown views
     const me = status.me;
@@ -123,7 +132,7 @@
     return resolve(view, last, order());
   }
 
-  const api = { TAB_TASKS, VIEWER_VIEWS, canSee, visibleViews, fallbackView, resolve, apply, guard,
+  const api = { TAB_TASKS, VIEWER_VIEWS, AUTHOR_VIEWS, canSee, visibleViews, fallbackView, resolve, apply, guard,
     status: () => last };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

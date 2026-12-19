@@ -112,6 +112,9 @@ MEMBERS_FILE = f"{STUDIO}/members.json"
 SETTINGS_FILE = f"{STUDIO}/settings.json"
 ASSIGNMENTS_FILE = f"{STUDIO}/assignments.json"
 LINK_FILE = f"{STUDIO}/link.json"
+#: The owner's registry of author workspaces (``protocol.classify``: admin, not
+#: blinded; only the owner writes it).  Never holds a password.
+AUTHORS_FILE = "Project/authors.json"
 
 BACKEND = "nextcloud"
 GUARANTEES = "best-effort"
@@ -985,6 +988,9 @@ class NextcloudClient:
             return True
         if me.get("role") in protocol.READONLY_ROLES:
             return False
+        if me.get("role") in protocol.OWNED_ONLY_ROLES:
+            # an author: their own tag files only, whatever the tasks say
+            return fc.kind == "owned" and fc.tag in (me.get("tags") or [])
         if fc.kind == "owned":
             return fc.tag in (me.get("tags") or [])
         if fc.kind == "shared":
@@ -2678,6 +2684,44 @@ class NextcloudClient:
         except NotFoundError:
             pass
         self._invalidate_project()
+
+    # -- author workspaces (owner): the registry ``Project/authors.json`` ------------------
+
+    def authors(self, pid: str) -> list[dict]:
+        """The registered author workspaces (an empty list when there are none)."""
+        self._use(pid)
+        raw = self._read_json(AUTHORS_FILE, None)
+        rows = raw.get("authors") if isinstance(raw, dict) else raw
+        return [dict(r) for r in (rows or []) if isinstance(r, dict)]
+
+    def update_authors(self, pid: str, change) -> list[dict]:
+        """Read-modify-write the registry: ``change(rows)`` returns the new rows.
+
+        Conditional on the ETag read with the rows, so two owner windows cannot
+        overwrite each other; the write is retried on a lost race.
+        """
+        self._use(pid)
+        self._require_admin("manage author workspaces")
+        for _attempt in range(4):
+            try:
+                resp = self.dav.request("GET", AUTHORS_FILE)
+                etag = resp.etag or self._etag_of(AUTHORS_FILE)
+                raw = _parse_json(resp.body, None)
+            except NotFoundError:
+                etag, raw = None, None
+            rows = raw.get("authors") if isinstance(raw, dict) else raw
+            rows = change([dict(r) for r in (rows or []) if isinstance(r, dict)])
+            body = _json_bytes({"version": 1, "authors": rows})
+            try:
+                self.dav.makedirs("Project")
+                if etag:
+                    self.dav.put(AUTHORS_FILE, body, if_match=etag, content_type="application/json")
+                else:
+                    self.dav.put(AUTHORS_FILE, body, if_none_match=True, content_type="application/json")
+                return rows
+            except (PreconditionFailed, ConflictError):
+                continue
+        raise ConflictError("could not write Project/authors.json", 409, "conflict")
 
     def update_settings(self, pid: str, patch: dict) -> dict:
         self._use(pid)

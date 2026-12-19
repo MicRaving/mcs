@@ -27,9 +27,13 @@ def test_settings_has_one_project_entry_and_no_second_button():
 
 def test_the_cards_follow_the_agreed_order():
     js = _text("admin_online.js")
-    assert "generalCard(), collaboratorsCard(), overlapCard(), runCard(), auditCard()" in js
+    # the Authors card (author workspaces, 2026-12-19) exists in Nextcloud projects only
+    order = re.search(r"replaceChildren\(\s*generalCard\(\), collaboratorsCard\(\), "
+                      r"\.\.\.\(data\.kind === \"nextcloud\" \? \[authorsCard\(\)\] : \[\]\),\s*"
+                      r"overlapCard\(\), runCard\(\), auditCard\(\)\)", js)
+    assert order, "card order changed"
     ids = re.findall(r'card\("(\w+)"', js)
-    assert ids == ["general", "collaborators", "overlap", "run", "audit"]
+    assert ids == ["general", "collaborators", "authors", "overlap", "run", "audit"]
     general = js[js.index("function generalCard"):js.index("function limitsBlock")]
     assert "VISIBILITY.map" in general and "publishBlock()" in general
 

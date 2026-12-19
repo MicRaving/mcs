@@ -53,15 +53,26 @@ TASK_LABELS = {
     "analysis": "Run analyses",
 }
 ANALYSIS_TASK = "analysis"
-ROLES = ("owner", "coder", "viewer", "contributor")          # project member roles
+ROLES = ("owner", "coder", "viewer", "contributor", "author")          # project member roles
 #: Roles that never write to the project.  A ``contributor`` is a co-author who
 #: reads everything and, by default, may run the analysis (owner decision
 #: 2026-12-19: "read-only plus analysis"); a ``viewer`` only reads.
 READONLY_ROLES = ("viewer", "contributor")
+#: The author of an included paper (owner decision 2026-12-19): works in a
+#: SEPARATE workspace folder that holds only their papers, sees the Coding and
+#: Harmonization tabs, suggests corrections in their own tag files and never runs
+#: an analysis.  Whatever tasks the row holds, an author writes ONLY the owned
+#: files of their own tags (``can_write`` of every layer), so ``author`` is not
+#: in :data:`READONLY_ROLES` (it does write) but in :data:`OWNED_ONLY_ROLES`.
+AUTHOR_ROLE = "author"
+OWNED_ONLY_ROLES = (AUTHOR_ROLE,)
+#: The tasks an author's row carries (they only decide which tabs show).
+AUTHOR_TASKS = ("coding", "harmonize")
 ROLE_LABELS = {"owner": "Owner", "coder": "Coder", "viewer": "Viewer",
-               "contributor": "Contributor (read-only, runs analyses)"}
+               "contributor": "Contributor (read-only, runs analyses)",
+               "author": "Author (own papers only)"}
 #: The tasks a role starts with when a member gets it (the admin may change them).
-DEFAULT_ROLE_TASKS = {"contributor": (ANALYSIS_TASK,), "viewer": ()}
+DEFAULT_ROLE_TASKS = {"contributor": (ANALYSIS_TASK,), "viewer": (), "author": AUTHOR_TASKS}
 
 KINDS = ("excluded", "owned", "shared", "admin", "derived", "immutable")
 
@@ -145,7 +156,9 @@ class FileClass:
 # --- rule table -----------------------------------------------------------
 
 # Rule 1: never mirrored, never synced.
-_EXCLUDED_DIR = re.compile(r"^(?:temp|archive|\.claude|\.studio|\.git|CodingStudio[^/]*)(?:/|$)")
+#   ``_removed/`` is where an author workspace parks the papers the owner took away
+#   from it (nothing is deleted, nothing is mirrored)
+_EXCLUDED_DIR = re.compile(r"^(?:temp|archive|_removed|\.claude|\.studio|\.git|CodingStudio[^/]*)(?:/|$)")
 _EXCLUDED_ANY = (
     _EXCLUDED_DIR,
     re.compile(r"(?:^|/)__pycache__/"),

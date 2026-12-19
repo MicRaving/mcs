@@ -40,6 +40,9 @@ OWNER_ROLE = "owner"
 #: co-author, 2026-12-19) never writes; a ``viewer`` keeps the rights of its
 #: tags and tasks (3.5) - the app keeps a viewer's edits local anyway.
 READONLY_ROLES = ("contributor",)
+#: an ``author`` (2026-12-19) writes ONLY the owned files of their own tags,
+#: whatever tasks the row holds
+OWNED_ONLY_ROLES = ("author",)
 EXCLUDED = "excluded"
 OWNED = "owned"
 SHARED = "shared"
@@ -257,6 +260,8 @@ def write_denial(
         return "forbidden"
     if str(member.get("role") or "") in READONLY_ROLES:
         return "forbidden"                   # a contributor never writes
+    if str(member.get("role") or "") in OWNED_ONLY_ROLES and kind != OWNED:
+        return "forbidden"                   # an author writes their own files only
 
     if kind == OWNED:
         return None if has_tag(member, getattr(fc, "tag", None)) else "forbidden"

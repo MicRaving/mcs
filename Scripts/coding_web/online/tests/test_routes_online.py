@@ -441,3 +441,25 @@ def test_the_owner_needs_no_task_for_the_analysis_right(client, make_node):
     # the real server lists every task for an owner; the role alone decides here and in the UI
     assert data["me"]["role"] == "owner"
     assert data["analysis_right"]["source"] == "owner"
+
+
+def test_author_routes_are_owner_only_and_need_a_nextcloud_project(client, make_node):
+    """Author workspaces (2026-12-19): a coder is refused, and a studio-server project
+    answers with a clear "needs a Nextcloud project" instead of a half-working feature."""
+    coder = make_node("a")
+    _open(client, coder)
+    for resp in (client.get("/api/online/admin/authors"),
+                 client.get("/api/online/admin/authors/papers"),
+                 client.post("/api/online/admin/authors", json={"name": "X", "keys": ["K1"]}),
+                 client.get("/api/online/admin/authors/x/invitation"),
+                 client.post("/api/online/admin/authors/x/fetch", json={}),
+                 client.post("/api/online/admin/authors/x/update", json={}),
+                 client.delete("/api/online/admin/authors/x")):
+        assert resp.status_code == 403, resp.get_json()
+    routes_online.set_store(None)
+    owner = make_node("own")
+    _open(client, owner)
+    listing = client.get("/api/online/admin/authors").get_json()
+    assert listing["supported"] is False and "Nextcloud project" in listing["reason"]
+    resp = client.post("/api/online/admin/authors", json={"name": "X", "keys": ["K1"]})
+    assert resp.status_code == 400 and "Nextcloud project for now" in resp.get_json()["message"]
