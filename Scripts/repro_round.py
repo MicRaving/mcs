@@ -533,7 +533,22 @@ def apply(key, yes=False):
     df = diff(key)
     if df["not_allowed"] or df["removed"] or df["extraction_changed"]:
         raise SystemExit("%s: the diff touches files the round may not change" % key)
-    files = [("Datasets/%s/%s" % (key, r)) for r in df["changed"] + df["added"]]
+    rels = df["changed"] + df["added"]
+    # the project keeps a harmonized table compressed (Datasets hygiene): a plain twin the
+    # harmonizer wrote is not copied when its .gz has the same content and the real folder
+    # holds only the .gz (two copies would be read twice)
+    import gzip
+    for r in list(rels):
+        if r.endswith(".csv") and (r + ".gz") in rels:
+            real_plain = os.path.join(ROOT, "Datasets", key, *r.split("/"))
+            s_plain = os.path.join(proj(key), "Datasets", key, *r.split("/"))
+            try:
+                same = open(s_plain, "rb").read() == gzip.open(s_plain + ".gz").read()
+            except OSError:
+                same = False
+            if same and not os.path.exists(real_plain):
+                rels.remove(r)
+    files = [("Datasets/%s/%s" % (key, r)) for r in rels]
     if df["report"]["changed"]:
         files.append("Reproduction/%s.md" % key)
     if not yes:
