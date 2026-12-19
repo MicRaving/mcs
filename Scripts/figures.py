@@ -216,12 +216,14 @@ def fig_forest(specs, layer, spec):
 
 
 def fig_four_specs(specs, layer):
-    n = len(SPECS)
+    # only the specifications with data get a panel (an empty one left a blank row)
+    filled = [(spec, data_for(specs, layer, spec)) for spec in SPECS]
+    filled = [(spec, got) for spec, got in filled if len(got[0])] or filled[:1]
+    n = len(filled)
     nrow = (n + 1) // 2
     fig, axes = plt.subplots(nrow, 2, figsize=(12.5, 3.6 * nrow), constrained_layout=True)
     axes = np.atleast_1d(axes).ravel()
-    for ax, spec in zip(axes, SPECS):
-        d, yi, vi = data_for(specs, layer, spec)
+    for ax, (spec, (d, yi, vi)) in zip(axes, filled):
         if not len(d):
             ax.axis("off")
             continue
