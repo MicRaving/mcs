@@ -311,6 +311,53 @@ def test_same_field_becomes_a_conflict_and_can_be_resolved(backend):
         b.close()
 
 
+def test_a_local_analysis_run_replaces_the_server_results_without_conflicts(backend):
+    """2026-12-19: the owner's first local run (0.6.8) made every figure and
+    workbook it rewrote a conflict - the outputs were never downloaded, so each
+    push was a creation of a file the server already had."""
+    os.makedirs(os.path.join(backend.root, "Results", "figures"))
+    with open(os.path.join(backend.root, "Results", "figures", "forest.pdf"), "wb") as fh:
+        fh.write(b"%PDF-1.4 old run\x00\x01")
+    own = backend.client("own")
+    try:
+        assert own.tick()
+        assert not own.exists("Results/figures/forest.pdf")       # derived: not mirrored up front
+        if backend.settle:
+            time.sleep(backend.settle)
+        own.write("Results/figures/forest.pdf", b"%PDF-1.4 new run\x00\x02")
+        assert own.tick()
+        assert own.store.conflicts("open") == []
+        assert own.client.dav.get("Results/figures/forest.pdf") == b"%PDF-1.4 new run\x00\x02"
+        assert own.status()["pending"] == 0
+    finally:
+        own.close()
+
+
+def test_keep_mine_replaces_a_server_file_that_was_never_local(backend):
+    """A conflict whose file had no local version: "keep mine" must push on top
+    of the server version it showed, not re-create the file (endless conflict)."""
+    rel = "Datasets/K1/K1 - harmonized.csv"
+    os.makedirs(os.path.join(backend.root, "Datasets", "K1"))
+    with open(os.path.join(backend.root, *rel.split("/")), "wb") as fh:
+        fh.write(b"pid,dv\n1,2\n")
+    own = backend.client("own")
+    try:
+        assert own.tick()
+        assert not own.exists(rel)                                  # on demand
+        if backend.settle:
+            time.sleep(backend.settle)
+        own.write(rel, b"pid,dv\n1,3\n")
+        own.tick()
+        open_conflicts = own.store.conflicts("open")
+        assert len(open_conflicts) == 1, open_conflicts
+        own.store.resolve_conflict(open_conflicts[0]["id"], "mine")
+        assert own.tick()
+        assert own.store.conflicts("open") == []
+        assert own.client.dav.get(rel) == b"pid,dv\n1,3\n"
+    finally:
+        own.close()
+
+
 # ---------------------------------------------------------------------------
 # 4. lock race: exactly one winner (atomic conditional create)
 # ---------------------------------------------------------------------------

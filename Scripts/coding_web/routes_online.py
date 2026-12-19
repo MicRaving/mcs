@@ -1596,6 +1596,25 @@ def _text(data):
     return str(data)
 
 
+#: the conflict view shows at most this much of a version as text
+CONFLICT_TEXT_MAX = 512 * 1024
+
+
+def _is_binary(data) -> bool:
+    """A PDF, an image, a workbook ...: no line-by-line view or merge makes sense
+    (decoding a multi-MB xlsx into the page hung the app window, 2026-12-19)."""
+    if not data:
+        return False
+    head = data[:8192]
+    if b"\x00" in head:
+        return True
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return exc.start < len(head) - 4          # not just a character cut at the end
+    return False
+
+
 @bp.get("/api/online/conflicts/<cid>")
 @online_route
 def api_conflict_detail(store, cid):
@@ -1621,10 +1640,19 @@ def api_conflict_detail(store, cid):
             theirs = data
         else:
             base = data
-    return jsonify({"id": record.get("id"), "path": record.get("path"),
-                    "kind": record.get("kind"), "reason": record.get("reason"),
-                    "mine_text": _text(mine), "theirs_text": _text(theirs),
-                    "base_text": _text(base)})
+    out = {"id": record.get("id"), "path": record.get("path"),
+           "kind": record.get("kind"), "reason": record.get("reason"),
+           "mine_size": len(mine), "theirs_size": len(theirs)}
+    binary = any(_is_binary(x) for x in (mine, theirs, base))
+    large = max(len(mine), len(theirs), len(base)) > CONFLICT_TEXT_MAX
+    if binary or large:
+        # keep mine / keep theirs only: no text, no merge editor
+        out.update(binary=binary, too_large=large and not binary,
+                   mine_text="", theirs_text="", base_text="")
+    else:
+        out.update(binary=False, too_large=False, mine_text=_text(mine),
+                   theirs_text=_text(theirs), base_text=_text(base))
+    return jsonify(out)
 
 
 @bp.post("/api/online/conflicts/<cid>/resolve")
@@ -1642,7 +1670,32 @@ def api_conflict_resolve(store, cid):
         record = store.resolve_conflict(cid, resolution, merged_bytes)
     except KeyError:
         return _err("not_found", f"no conflict {cid}", 404)
+    except OnlineError as exc:
+        return _err("error", str(exc), 400)
     return jsonify({"ok": True, "conflict": record})
+
+
+@bp.post("/api/online/conflicts/resolve-all")
+@online_route
+def api_conflict_resolve_all(store):
+    """Keep mine (or theirs) for every open conflict at once.
+
+    For a local analysis run whose outputs all collided with the server copies
+    (54 figures and workbooks in the owner's project, 2026-12-19).
+    """
+    payload = request.get_json(force=True, silent=True) or {}
+    resolution = str(payload.get("resolution") or "").strip()
+    if resolution not in ("mine", "theirs"):
+        return _err("bad_request", "resolution must be mine or theirs", 400)
+    done, failed = [], []
+    for rec in store.conflicts("open"):
+        try:
+            store.resolve_conflict(rec["id"], resolution)
+            done.append(rec["id"])
+        except (KeyError, OnlineError, OSError, ValueError) as exc:
+            failed.append({"id": rec.get("id"), "path": rec.get("path"), "error": str(exc)})
+    log(f"conflicts resolved ({resolution}): {len(done)} done, {len(failed)} failed")
+    return jsonify({"ok": not failed, "resolved": len(done), "failed": failed})
 
 
 # ---------------------------------------------------------------------------

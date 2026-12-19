@@ -1302,7 +1302,10 @@ class Syncer:
             else:
                 # a rejection has no server record: queue it as an ordinary push
                 with self.mirror.lock:
-                    base = self.mirror.head_hash(rel)
+                    # "keep mine" is decided against the server version the
+                    # conflict showed: push on top of that one (the restore
+                    # usually made it the head already; this does not rely on it).
+                    base = rec.get("server_hash") or self.mirror.head_hash(rel)
                     if data is None:
                         self.mirror.remove_file(rel)
                         self.outbox.add(rel, base, None, 0, 0)

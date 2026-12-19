@@ -1841,6 +1841,20 @@ class NextcloudClient:
             self._record_write(path, new, cur.etag, len(ours))
             return {"path": path, "status": "accepted", "hash": new, "seq": self._now_seq()}
 
+        if fc.kind == "derived":
+            # an analysis product (Results/, the compiled master workbook) is
+            # recomputed, never edited: the newer run replaces the server copy.
+            # A 3-way merge of a PDF/xlsx cannot succeed, and a local run whose
+            # outputs were never downloaded has no base at all - every figure of
+            # a run became a "conflict" (2026-12-19).
+            try:
+                resp = self.dav.put(path, ours, if_match=cur.etag, content_type=_content_type(path))
+            except PreconditionFailed:
+                return {"path": path, "status": "conflict", "reason": "precondition_failed",
+                        "hash": theirs_hash, "conflict_id": None}
+            self._record_write(path, new, resp.etag or self._etag_of(path), len(ours))
+            return {"path": path, "status": "accepted", "hash": new, "seq": self._now_seq()}
+
         base_bytes = self._version_bytes(base, path) if base else None
         merged = None
         if base_bytes is not None:

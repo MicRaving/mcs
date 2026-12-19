@@ -1549,6 +1549,30 @@
       ));
     });
     box.appendChild(list);
+    if (rows.length > 1) {
+      const all = h("button", { class: "btn", type: "button", text: `Keep mine for all ${rows.length}` });
+      all.onclick = async () => {
+        const cd = window.CS && window.CS.confirmDialog;
+        const text = `Your version of every file in the list (${rows.length}) replaces the server copy. `
+          + "The server versions are not kept by the app.";
+        const ok = cd ? await cd("Keep mine for all conflicts?", text, "Keep mine for all", true) : window.confirm(text);
+        if (ok !== true) return;
+        all.disabled = true;
+        try {
+          const r = await POST("api/online/conflicts/resolve-all", { resolution: "mine" });
+          await POST("api/online/sync", {}).catch(() => {});
+          await refreshStatus();
+          const failed = (r && r.failed) || [];
+          toast(failed.length ? "Some conflicts are still open" : "Conflicts resolved",
+            failed.length ? "err" : "ok",
+            `${(r && r.resolved) || 0} resolved` + (failed.length ? `, ${failed.length} failed: ${failed[0].error}` : ""));
+        } catch (err) {
+          toast("Could not resolve the conflicts", "err", String(err.message || err));
+        }
+        await loadPanelData();
+      };
+      box.appendChild(h("div", { class: "online-actions" }, all));
+    }
   }
 
   function renderPresenceIfOpen() {
@@ -1768,20 +1792,37 @@
     }
     if (pathEl) pathEl.textContent = c.path || "";
     cmp.innerHTML = "";
-    cmp.append(
-      h("div", { class: "online-pane" },
-        h("h5", { text: "Mine" }),
-        h("pre", { class: "online-pre", text: c.mine_text || "(empty)" })),
-      h("div", { class: "online-pane" },
-        h("h5", { text: "Theirs" }),
-        h("pre", { class: "online-pre", text: c.theirs_text || "(empty)" })),
-    );
     const merged = $("#online-merged", d);
     const area = $("#online-merge-text", d);
     const mine = $("#online-keep-mine", d);
     const theirs = $("#online-keep-theirs", d);
     const editBtn = $("#online-edit-merged", d);
     const saveBtn = $("#online-save-merged", d);
+    const kb = (n) => `${Math.max(1, Math.round(Number(n || 0) / 1024)).toLocaleString()} KB`;
+    if (c.binary || c.too_large) {
+      // a PDF, an image, a workbook ... (or a huge text): no text view, no merge
+      cmp.append(h("p", { class: "online-muted",
+        text: (c.binary ? "This file is not text (a PDF, an image, a workbook …), so the two versions cannot be shown side by side or merged. "
+          : "This file is too large to show here. ")
+          + `Yours: ${kb(c.mine_size)} · on the server: ${kb(c.theirs_size)}. `
+          + "Keep yours to replace the server copy, or keep theirs to drop your version." }));
+      if (merged) merged.hidden = true;
+      editBtn.hidden = true;
+      saveBtn.hidden = true;
+    } else {
+      editBtn.hidden = false;
+      saveBtn.hidden = true;
+      if (merged) merged.hidden = true;
+      cmp.append(
+        h("div", { class: "online-pane" },
+          h("h5", { text: "Mine" }),
+          h("pre", { class: "online-pre", text: c.mine_text || "(empty)" })),
+        h("div", { class: "online-pane" },
+          h("h5", { text: "Theirs" }),
+          h("pre", { class: "online-pre", text: c.theirs_text || "(empty)" })),
+      );
+    }
+    [mine, theirs, editBtn, saveBtn].forEach((b) => { if (b) b.disabled = false; });
 
     const resolve = async (resolution, text) => {
       [mine, theirs, editBtn, saveBtn].forEach((b) => { if (b) b.disabled = true; });
@@ -1803,7 +1844,7 @@
         [mine, theirs, editBtn, saveBtn].forEach((b) => { if (b) b.disabled = false; });
       }
     };
-    mine.onclick = () => resolve("mine", c.mine_text || "");
+    mine.onclick = () => resolve("mine", null);
     theirs.onclick = () => resolve("theirs", null);
     editBtn.onclick = () => {
       merged.hidden = false;
