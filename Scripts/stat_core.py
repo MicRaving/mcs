@@ -676,19 +676,84 @@ def _nested_eval(theta, y, v, cl, st, cl_study, derivs=False):
     return out
 
 
-def _nested_reml(y, v, cl, st, cl_study, free):
+def _nested_eval_x(theta, y, X, v, cl, st, cl_study, derivs=False):
+    """REML log-likelihood of the nested model with fixed effects ``X`` (k x p) at ``theta``.
+
+    The meta-regression twin of :func:`_nested_eval` (same covariance, same exact
+    Sherman-Morrison inverse, same constant-free REML log-likelihood
+    ``-0.5 (log|V| + log|X'V^-1X| + e'V^-1 e)``); with ``X`` a column of ones it is the
+    intercept model.  Adds ``beta`` and ``cov`` (``(X'V^-1X)^-1``) to the result.
+    """
+    t_e, t_c, t_s = theta
+    nc, ns = len(cl_study), int(st.max()) + 1
+    d = v + t_e
+    inv_d = 1.0 / d
+    a = np.bincount(cl, weights=inv_d, minlength=nc)
+    qc = 1.0 + t_c * a
+    ac = a / qc
+    b = np.bincount(cl_study, weights=ac, minlength=ns)
+    qs = 1.0 + t_s * b
+
+    def solve(z):
+        zc = np.bincount(cl, weights=z * inv_d, minlength=nc)
+        u = (z - (t_c * zc / qc)[cl]) * inv_d
+        us = np.bincount(cl_study, weights=zc / qc, minlength=ns)
+        return u - inv_d / qc[cl] * (t_s * us / qs)[st]
+
+    p = X.shape[1]
+    Xs = np.column_stack([solve(X[:, j]) for j in range(p)])     # V^-1 X
+    M = X.T @ Xs
+    Minv = np.linalg.inv(M)
+    beta = Minv @ (Xs.T @ y)
+    e = y - X @ beta
+    r = solve(e)                                                   # = P y
+    sign, logdet_m = np.linalg.slogdet(M)
+    logdet = float(np.sum(np.log(d)) + np.sum(np.log(qc)) + np.sum(np.log(qs)))
+    ll = -0.5 * (logdet + float(logdet_m) + float(np.dot(e, r)))
+    out = dict(ll=ll, beta=beta, cov=Minv)
+    if not derivs:
+        return out
+
+    def csum(z):
+        return np.bincount(cl, weights=z, minlength=nc)
+
+    def ssum(z):
+        return np.bincount(st, weights=z, minlength=ns)
+
+    h = inv_d / qc[cl]
+    cs = t_s / qs
+    tr = np.array([
+        np.sum(inv_d - (t_c / qc)[cl] * inv_d ** 2 - cs[st] * h ** 2),
+        np.sum(ac - cs[cl_study] * ac ** 2),
+        np.sum(b / qs)])
+    rr = np.array([np.dot(r, r), np.sum(csum(r) ** 2), np.sum(ssum(r) ** 2)])
+    C = np.column_stack([csum(Xs[:, j]) for j in range(p)])
+    S = np.column_stack([ssum(Xs[:, j]) for j in range(p)])
+    xx = np.array([np.trace(Minv @ (G.T @ G)) for G in (Xs, C, S)])
+    out["grad"] = 0.5 * (rr - tr + xx)
+    work = [r, csum(r)[cl], ssum(r)[st]]
+    pw = [solve(w) - Xs @ (Minv @ (Xs.T @ w)) for w in work]
+    out["ai"] = 0.5 * np.array([[float(np.dot(wk, pl)) for pl in pw] for wk in work])
+    return out
+
+
+def _nested_reml(y, v, cl, st, cl_study, free, ev=None):
     """REML variance components (average-information Newton, kept >= 0).
 
     ``free`` flags the components that are estimated; the rest stay 0.  Returns
-    ``(theta, converged)``.
+    ``(theta, converged)``.  ``ev(theta, derivs)`` replaces the intercept model's
+    likelihood (the meta-regression passes its own); the default path is unchanged.
     """
+    if ev is None:
+        def ev(t, derivs=False):
+            return _nested_eval(t, y, v, cl, st, cl_study, derivs=derivs)
     theta = np.zeros(3)
     if not free.any():
         return theta, True
     start = max(float(np.var(y, ddof=1)) - float(np.median(v)), 0.01)
     theta[free] = start / int(free.sum())
     for _ in range(200):
-        cur = _nested_eval(theta, y, v, cl, st, cl_study, derivs=True)
+        cur = ev(theta, derivs=True)
         grad, ai = cur["grad"], cur["ai"]
         act = free & ((theta > 0) | (grad > 0))
         if not act.any():
@@ -703,7 +768,7 @@ def _nested_reml(y, v, cl, st, cl_study, free):
             for halving in range(50):
                 cand = theta.copy()
                 cand[act] = np.maximum(theta[act] + step * 0.5 ** halving, 0.0)
-                if _nested_eval(cand, y, v, cl, st, cl_study)["ll"] > cur["ll"]:
+                if ev(cand)["ll"] > cur["ll"]:
                     new = cand
                     break
             if new is not None:
@@ -716,17 +781,21 @@ def _nested_reml(y, v, cl, st, cl_study, free):
             break
     else:
         return theta, False
-    return _nested_polish(theta, y, v, cl, st, cl_study, free), True
+    return _nested_polish(theta, y, v, cl, st, cl_study, free, ev=ev), True
 
 
-def _nested_polish(theta, y, v, cl, st, cl_study, free):
+def _nested_polish(theta, y, v, cl, st, cl_study, free, ev=None):
     """Newton steps judged by the score, past the log-likelihood's rounding noise.
 
     Keeps the result independent of row order to well within the 1e-9 parity
     tolerance between the app and the published tables.
     """
+    if ev is None:
+        def ev(t, derivs=False):
+            return _nested_eval(t, y, v, cl, st, cl_study, derivs=derivs)
+
     def score(t):
-        r = _nested_eval(t, y, v, cl, st, cl_study, derivs=True)
+        r = ev(t, derivs=True)
         act = free & ((t > 0) | (r["grad"] > 0))
         return r, act, float(np.max(np.abs(r["grad"][act]))) if act.any() else 0.0
 
@@ -821,6 +890,128 @@ def three_level_re(yi, vi, cluster, study, effect_level=True):
                 tau2_cluster=float(theta[1]), tau2_study=float(theta[2]),
                 tau2_effect=float(theta[0]), i2=i2, estimator="REML",
                 converged=bool(converged))
+
+
+def three_level_meta_reg(yi, X, vi, cluster, study, effect_level=True, terms=None):
+    """Three-level random-effects meta-regression (REML): the moderator model of the headline.
+
+    ``y = X beta + u_study + u_experiment + u_effect + sampling error``, i.e.
+    ``metafor::rma.mv(yi, vi, mods = X, random = ~ 1 | study/cluster/effect)`` with the
+    dependence structure of :func:`three_level_re` (``cluster`` = experiment id and
+    ``study`` = study key of every contrast, experiments keyed by (study, cluster); a level
+    the data cannot separate is fixed at 0 exactly as there).  ``X`` carries its own
+    intercept column.  Inference is model-based, like ``rma.mv``'s default and the REML
+    headline: ``se = sqrt(diag((X'V^-1X)^-1))`` at the REML variances, z tests and normal
+    95% intervals; ``qm`` is the Wald chi-square of every column but the first.
+
+    Returns ``None`` when there are not more contrasts than coefficients or ``X`` is rank
+    deficient.  With ``X`` a column of ones the estimate and the variances are those of
+    ``three_level_re`` (tested to 1e-6).
+    """
+    y = np.asarray(yi, float)
+    Xa = np.asarray(X, float)
+    if Xa.ndim == 1:
+        Xa = Xa[:, None]
+    v = np.asarray(vi, float)
+    g = np.asarray([str(c) for c in cluster])
+    s = np.asarray([str(x) for x in study])
+    m = np.isfinite(y) & np.isfinite(v) & (v > 0) & np.all(np.isfinite(Xa), axis=1)
+    y, Xa, v, g, s = y[m], Xa[m], v[m], g[m], s[m]
+    k, p = Xa.shape
+    if k <= p or np.linalg.matrix_rank(Xa) < p:
+        return None
+    studies = _cluster_seq(s)
+    study_code = {x: i for i, x in enumerate(studies)}
+    st = np.array([study_code[x] for x in s])
+    pairs = {}
+    cl = np.array([pairs.setdefault(key, len(pairs)) for key in zip(s, g)])
+    cl_study = np.array([study_code[key[0]] for key in pairs])
+    free = np.array([
+        effect_level and k > len(pairs),
+        len(pairs) > len(studies),
+        len(studies) > 1])
+
+    def ev(t, derivs=False):
+        return _nested_eval_x(t, y, Xa, v, cl, st, cl_study, derivs=derivs)
+
+    theta, converged = _nested_reml(y, v, cl, st, cl_study, free, ev=ev)
+    fit = ev(theta)
+    beta, cov = fit["beta"], fit["cov"]
+    se = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    names = list(terms) if terms is not None else (
+        ["Intercept"] + [f"x{j}" for j in range(1, p)])
+    out_terms = []
+    for j in range(p):
+        z = float(beta[j] / se[j]) if se[j] > 0 else float("nan")
+        pz = math.erfc(abs(z) / math.sqrt(2.0)) if math.isfinite(z) else float("nan")
+        out_terms.append({"term": names[j], "estimate": float(beta[j]), "se": float(se[j]),
+                          "z": z, "p": pz, "lo": float(beta[j] - 1.96 * se[j]),
+                          "hi": float(beta[j] + 1.96 * se[j])})
+    qm = qm_p = None
+    qm_df = p - 1
+    if p > 1:
+        b = beta[1:]
+        try:
+            qm = float(b @ np.linalg.solve(cov[1:, 1:], b))
+            qm_p = (float(_st.chi2.sf(qm, qm_df)) if bool(_st)
+                    else float("nan"))
+        except np.linalg.LinAlgError:
+            qm = qm_p = None
+    return dict(k=k, p=p, n_studies=len(studies), n_experiments=len(pairs),
+                terms=out_terms, beta=[float(x) for x in beta],
+                se=[float(x) for x in se], cov=cov.tolist(),
+                tau2_effect=float(theta[0]), tau2_cluster=float(theta[1]),
+                tau2_study=float(theta[2]), tau2_total=float(np.sum(theta)),
+                free_levels={"contrast": bool(free[0]), "experiment": bool(free[1]),
+                             "study": bool(free[2])},
+                qm=qm, qm_df=qm_df if p > 1 else None, qm_p=qm_p, ll_reml=float(fit["ll"]),
+                estimator="REML", model="three_level", converged=bool(converged))
+
+
+def three_level_moderator(yi, X, vi, cluster, study, terms=None):
+    """:func:`three_level_meta_reg` plus the fit statistics the moderator tables show.
+
+    ``r2_tau``: proportional reduction of the total three-level tau^2 against the
+    intercept-only :func:`three_level_re` of the same rows (floored at 0), ``r2_tau_study``
+    the same for the between-study tau^2; ``r2`` a GLS R^2 (residual vs intercept-only
+    sum of squares under the moderator model's covariance).  ``tau2_null_*`` are the
+    intercept-only variances.
+    """
+    fit = three_level_meta_reg(yi, X, vi, cluster, study, terms=terms)
+    if fit is None:
+        return None
+    y = np.asarray(yi, float)
+    v = np.asarray(vi, float)
+    null = three_level_re(y, v, cluster, study)
+    tot0 = null["tau2_study"] + null["tau2_cluster"] + null["tau2_effect"]
+    fit["tau2_null_study"] = null["tau2_study"]
+    fit["tau2_null_cluster"] = null["tau2_cluster"]
+    fit["tau2_null_effect"] = null["tau2_effect"]
+    fit["r2_tau"] = (max(0.0, 1.0 - fit["tau2_total"] / tot0) if tot0 > 0 else None)
+    fit["r2_tau_study"] = (max(0.0, 1.0 - fit["tau2_study"] / null["tau2_study"])
+                           if null["tau2_study"] > 0 else None)
+    fit["i2"] = (100.0 * fit["tau2_total"] / (fit["tau2_total"] + typical_variance(v))
+                 if len(v) > 1 else 0.0)
+    return fit
+
+
+def three_level_difference(yi, vi, cluster, study, x):
+    """One-moderator three-level contrast: the slope of a 0/1 (or numeric) ``x``.
+
+    The suite's "Difference (meta-regression)" rows: ``est/se/lo/hi/z/p`` of the slope of
+    :func:`three_level_meta_reg` with ``[1, x]``, plus ``k`` and the variances.  ``None``
+    when the model cannot be fitted.
+    """
+    xx = np.asarray(x, float)
+    fit = three_level_meta_reg(yi, np.column_stack([np.ones(len(xx)), xx]), vi, cluster, study)
+    if fit is None:
+        return None
+    t = fit["terms"][1]
+    return {"k": fit["k"], "est": t["estimate"], "se": t["se"], "lo": t["lo"], "hi": t["hi"],
+            "z": t["z"], "p": t["p"], "n_studies": fit["n_studies"],
+            "n_experiments": fit["n_experiments"], "tau2_study": fit["tau2_study"],
+            "tau2_cluster": fit["tau2_cluster"], "tau2_effect": fit["tau2_effect"],
+            "model": "three_level_reml", "converged": fit["converged"]}
 
 def max_weight_share(yi, vi, cluster, tau2=0.0):
     """Largest cluster share of inverse-variance weight ``1/(vi + tau2)``."""
