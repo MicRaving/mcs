@@ -654,22 +654,29 @@
       ? "Δd′ is the intervention-minus-control difference in discrimination (probit units), from studies with true and false items. It is not comparable with the meta-analysis g."
       : "g is Hedges’ g (SD units) of the coded intervention-versus-control contrasts; higher is more desirable.";
     const items = [];
+    // owner 2026-12-20: in Bayes mode the frequentist-only cards (DL, RVE, DL
+    // heterogeneity, the REML multilevel card) are hidden; frequentist mode shows them
+    const freq = state.model !== "bayes";
     if (state.sens) {
       items.push(kpi("Sensitivity view", esc(SENS_LABEL[state.sens]), "mixes timepoints", "sens",
         "A view that mixes timepoints; it answers none of the three questions on its own."));
+    }
+    if (state.sens && freq) {
       items.push(kpi("Multilevel", esc(estCI(r, "three")),
         `${count(r.k)} contrasts · ${count(r.n_studies)} studies`, "",
         "Contrasts in experiments in studies; the variance of each level is estimated (REML)."));
     }
-    items.push(kpi("Single-level (DL)", esc(estCI(r, "dl")), "", "",
-      `Single-level random effects: every contrast is treated as independent. ${units} ` +
-      "“Studies” are the sources with at least one poolable contrast in this selection."));
-    items.push(kpi("Robust variance (RVE)", esc(estCI(r, "rve")), "", "",
-      "Robust variance estimation, clustered by study (correlation .5 assumed within a study, " +
-      "small-sample corrected CR2 standard errors)."));
-    items.push(kpi("Heterogeneity", num(r.dl_i2) !== null ? `I² ${fmt(r.dl_i2, 0)}%` : "–",
-      num(r.dl_tau2) !== null ? `τ² ${fmt(r.dl_tau2, 3)}` : "", "",
-      "How much the true effects differ between contrasts (single-level model)."));
+    if (freq) {
+      items.push(kpi("Single-level (DL)", esc(estCI(r, "dl")), "", "",
+        `Single-level random effects: every contrast is treated as independent. ${units} ` +
+        "“Studies” are the sources with at least one poolable contrast in this selection."));
+      items.push(kpi("Robust variance (RVE)", esc(estCI(r, "rve")), "", "",
+        "Robust variance estimation, clustered by study (correlation .5 assumed within a study, " +
+        "small-sample corrected CR2 standard errors)."));
+      items.push(kpi("Heterogeneity", num(r.dl_i2) !== null ? `I² ${fmt(r.dl_i2, 0)}%` : "–",
+        num(r.dl_tau2) !== null ? `τ² ${fmt(r.dl_tau2, 3)}` : "", "",
+        "How much the true effects differ between contrasts (single-level model)."));
+    }
     if (state.model === "bayes" && bayes?.pooled) {
       const bp = bayes.pooled;
       items.push(kpi("Bayesian (three-level)", esc(`${fmt(bp.est)} ${ci(bp.lo, bp.hi)}`),
@@ -729,7 +736,11 @@
         cards.push(kpi("Bayesian estimate", "–", "not estimated for this selection"));
       }
     }
-    if (state.layer === "sdt") {
+    // owner 2026-12-20: the frequentist bias tests and SDT component cards have no
+    // Bayesian value; in Bayes mode they are hidden (the tables below keep them)
+    if (state.model === "bayes") {
+      // nothing more: the Bayesian cards above are the whole row
+    } else if (state.layer === "sdt") {
       const comp = {};
       (sdtc.rows || []).forEach((r) => { comp[r.component] = r; });
       [["True score", "True items"], ["Fake score", "False items"],

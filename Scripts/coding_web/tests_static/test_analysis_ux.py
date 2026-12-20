@@ -147,3 +147,25 @@ def test_every_bayesian_surface_says_three_level_and_single_level_is_only_a_labe
         assert card in JS, card
     sens = JS[JS.index("async function showSensitivity"):]
     assert "Single-level sensitivity (every contrast independent; NOT the estimate above)" in sens
+
+
+# ------------------------------------------------------------------ owner 2026-12-20 (B)
+def _fn(name):
+    a = JS.index(f"function {name}(")
+    return JS[a:JS.index("\n  function ", a + 10)]
+
+
+def test_bayes_mode_hides_the_frequentist_only_strip_cards():
+    strip = _fn("renderStrip")
+    assert 'const freq = state.model !== "bayes";' in strip
+    guard = strip.index("if (freq) {")
+    for label in ('"Single-level (DL)"', '"Robust variance (RVE)"', '"Heterogeneity"'):
+        assert strip.index(label) > guard, label
+    assert strip.index('kpi("Multilevel"') > strip.index("if (state.sens && freq)")
+
+
+def test_bayes_mode_hides_the_frequentist_bias_and_sdt_cards():
+    kpis = _fn("renderKpis")
+    gate = kpis.index('if (state.model === "bayes") {\n      // nothing more')
+    for label in ('"Egger’s test"', '"PET-PEESE"', '"Trim-and-fill"', '"True items"'):
+        assert kpis.index(label) > gate, label
