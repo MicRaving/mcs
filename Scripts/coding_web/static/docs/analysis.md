@@ -84,7 +84,7 @@ descriptive.
 | Control | Effect |
 |---|---|
 | **Frequentist / Bayes** | Frequentist is the multilevel REML model (the default). Bayes is a three-level model with the same dependence structure (contrasts in experiments in studies): a posterior mean and credible interval, one standard deviation per level, and Bayes factors; the priors are shown and can be changed. The old single-level Bayesian model (every contrast independent) survives only as a labelled line in the prior-sensitivity panel |
-| **Credibility only** | restricts the pool to studies judged credible on the pre-specified criteria |
+| **Credibility outcomes only** | restricts the pool to outcomes in the credibility domain (how accurate or credible participants judge the items); a study without a credibility outcome contributes its sharing-intention outcome instead. It is an outcome filter, not a study-quality filter |
 | **Apply author exclusions** | applies the studies' own attention checks (recommended on) |
 | **Include fully-within studies** | single-arm, no-control studies are excluded by default; this opts them in |
 | **Subgroup** | restricts the pool to a subgroup, e.g. lateral-reading studies |
