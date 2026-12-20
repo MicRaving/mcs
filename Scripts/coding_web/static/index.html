@@ -1074,6 +1074,16 @@
           <span class="st-nav-sub">Version of the app</span>
         </button>
       </div>
+      <!-- Leaving the project from Settings (owner 2026-12-20): every role sees Settings,
+           an author does not see Home.  The button opens Home's own project menu here. -->
+      <div class="st-switch" id="st-switch">
+        <button class="btn" id="st-switch-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Open another project">Switch project</button>
+        <div class="st-switch-host" id="st-switch-host"></div>
+        <div class="st-leave" id="st-leave" hidden>
+          <button class="btn ghost danger" id="st-close-online" type="button" title="Close the online project on this computer">Close online project</button>
+          <button class="btn ghost danger" id="st-logout" type="button" title="Close the project and remove the stored password of this connection">Log out</button>
+        </div>
+      </div>
     </aside>
 
     <section class="st-body">

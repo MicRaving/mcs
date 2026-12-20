@@ -425,11 +425,39 @@
     return !!v && !v.hidden;
   }
 
-  function showSwitch(on) {
+  /* The project menu opens under Home's "Switch project" or under the same button in
+     Settings (owner 2026-12-20: an author does not see Home, but must be able to leave
+     the project).  It is ONE menu with ONE set of handlers: it is moved to the place
+     it is opened from.  The new-project form lives on Home, so Settings offers the
+     folder dialog and the online projects only. */
+  function showSwitch(on, where = "home") {
     const menu = $("#home-switch-menu");
     if (!menu) return;
+    if (on) {
+      const host = where === "settings" ? $("#st-switch-host") : $("#home-switch");
+      if (host && menu.parentElement !== host) host.appendChild(menu);
+      menu.dataset.where = where;
+      const fresh = $("#home-new-toggle");
+      if (fresh) fresh.hidden = where === "settings";
+      if (where === "settings") loadProjects();      // Home may never have started
+    }
     menu.hidden = !on;
-    $("#home-switch-btn").setAttribute("aria-expanded", String(on));
+    const at = on ? menu.dataset.where : "";
+    $("#home-switch-btn")?.setAttribute("aria-expanded", String(at === "home"));
+    $("#st-switch-btn")?.setAttribute("aria-expanded", String(at === "settings"));
+  }
+
+  function menuOpenIn(where) {
+    const menu = $("#home-switch-menu");
+    return !!menu && !menu.hidden && menu.dataset.where === where;
+  }
+
+  /* "Close online project" / "Log out" in Settings: only for an online project */
+  function renderLeave() {
+    const box = $("#st-leave");
+    if (!box) return;
+    const on = !!(window.CSOnline && window.CSOnline.active && window.CSOnline.active());
+    box.hidden = !on;
   }
 
   /* ------------------------------------------------------------ instructions */
@@ -721,13 +749,21 @@
   /* ------------------------------------------------------------ wiring */
 
   function wireEvents() {
-    $("#home-switch-btn")?.addEventListener("click", () => showSwitch($("#home-switch-menu").hidden));
+    $("#home-switch-btn")?.addEventListener("click", () => showSwitch(!menuOpenIn("home"), "home"));
+    $("#st-switch-btn")?.addEventListener("click", () => showSwitch(!menuOpenIn("settings"), "settings"));
     document.addEventListener("mousedown", (e) => {
-      if (!e.target.closest?.("#home-switch")) showSwitch(false);
+      if (!e.target.closest?.("#home-switch, #st-switch")) showSwitch(false);
     });
     $("#home-switch")?.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { showSwitch(false); $("#home-switch-btn").focus(); }
     });
+    $("#st-switch")?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { showSwitch(false); $("#st-switch-btn").focus(); }
+    });
+    $("#st-close-online")?.addEventListener("click", () => window.CSOnline?.closeOnlineProject?.());
+    $("#st-logout")?.addEventListener("click", () => window.CSOnline?.logout?.());
+    document.addEventListener("cs:online-status", renderLeave);
+    renderLeave();
     $("#home-help-btn")?.addEventListener("click", () => { loadDocs(); $("#home-help").showModal(); });
     $("#home-help-close")?.addEventListener("click", () => $("#home-help").close());
     $("#home-next-btn")?.addEventListener("click", continueCoding);

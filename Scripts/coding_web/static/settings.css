@@ -36,6 +36,12 @@ body.view-settings #master-field { display: none !important; }
   letter-spacing: -.02em;
 }
 .st-nav-list { display: flex; flex-direction: column; gap: 2px; }
+/* "Switch project" in Settings: Home's own project menu, shown in the flow of the
+   sidebar (the sidebar scrolls, so an absolutely placed menu would be cut off) */
+.st-switch { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.st-switch .home-menu { position: static; width: auto; box-shadow: none; }
+.st-leave { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-leave[hidden] { display: none !important; }
 .st-nav-item {
   display: flex; flex-direction: column; gap: 1px; width: 100%;
   padding: 8px 10px; text-align: left; font: inherit; color: inherit;

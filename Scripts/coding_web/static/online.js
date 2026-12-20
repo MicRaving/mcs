@@ -1991,6 +1991,9 @@
     offlineNotice,
     openSyncPanel,
     openConnectDialog,
+    // Settings' "Close online project" / "Log out" (owner 2026-12-20: an author has no Home)
+    closeOnlineProject,
+    logout,
     fillRecent,
     reopenSaved,
     conflicts: () => S.conflicts.slice(),
