@@ -96,7 +96,9 @@ def _bayes_response():
                    f"\u03c4 ~ {tau_prior}({tau_sd}) at each of the three levels")
     # the three-level Savage-Dickey factors are computed in the log domain: keep their exact
     # log10 even where the raw value overflows / underflows
-    for _key in ("bf10", "bf01_tau0", "bf01_study"):
+    # the headline heterogeneity factor is bf01_study (between-study, owner 2026-12-20);
+    # the all-levels and per-level factors are secondary detail
+    for _key in ("bf10", "bf01_study", "bf01_tau0", "bf01_experiment", "bf01_contrast"):
         _pres = bf_presentation(pooled.get(_key), _prior_note)
         _lg = pooled.get("log10_" + _key)
         if isinstance(_lg, float) and math.isfinite(_lg):

@@ -322,7 +322,9 @@ organisational authors are expected non-"canonical" matches).
    trapezoid weights; the nested Sherman-Morrison closed forms make a grid point O(k)).  A level
    the data cannot separate is left out like in `three_level_re` (its SD is `None`).  `tau` is the
    posterior mean of the TOTAL SD; `bf10` is Savage-Dickey on the mean, `bf01_tau0` is "all SDs 0",
-   `bf01_study` / `bf01_experiment` / `bf01_contrast` one level at a time.  Every Bayesian number of
+   `bf01_study` / `bf01_experiment` / `bf01_contrast` one level at a time.  The HEADLINE heterogeneity Bayes factor is
+   `bf01_study` (between-study; owner decision 2026-12-20) in the Analysis tab, the APA text and
+   `pb_bayes_pooled.csv`; `bf01_tau0` and the other levels are secondary detail.  Every Bayesian number of
    the Analysis tab (pooled card, domain / age / intervention groups, forests, moderator models,
    PET / Egger, APA text, `pb_bayes_pooled.csv`) comes from it; the single-level `bayes_pool` is only
    the labelled `single_level` line of the prior-sensitivity panel.

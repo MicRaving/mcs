@@ -706,11 +706,14 @@
             "Between-study 95% CrI shown below."),
           bfCard("BF₁₀ (effect)", bfPresent(bp.bf10_present, bp.bf10), bp.bf10,
             "Evidence for a non-zero pooled effect.", "an effect", "no effect"),
-          bfCard("BF₀₁ (τ = 0)", bfPresent(bp.bf01_tau0_present, bp.bf01_tau0), bp.bf01_tau0,
-            "No heterogeneity at all: all three standard deviations 0. Above 1 the data favour a model without random effects.",
-            "no heterogeneity", "heterogeneity"),
+          // headline heterogeneity factor: between studies (owner 2026-12-20);
+          // the all-levels factor is secondary detail, in the tooltip
           bfCard("BF₀₁ (τ study = 0)", bfPresent(bp.bf01_study_present, bp.bf01_study), bp.bf01_study,
-            "No true differences between studies, the other levels estimated. Above 1 the data favour equal study effects.",
+            "Heterogeneity Bayes factor: no true differences between studies, the other levels estimated. " +
+            "Above 1 the data favour equal study effects." +
+            ` Detail: BF₀₁ with all three standard deviations 0 = ${bfPresent(bp.bf01_tau0_present, bp.bf01_tau0).display}` +
+            `; experiments = ${bfPresent(bp.bf01_experiment_present, bp.bf01_experiment).display}` +
+            `; contrasts = ${bfPresent(bp.bf01_contrast_present, bp.bf01_contrast).display}.`,
             "no between-study heterogeneity", "between-study heterogeneity"));
         const bb = bayes.bias;
         if (bb) {
@@ -830,7 +833,8 @@
       <td>N(0, ${esc(r.mu_sd)}²)</td><td class="num">${esc(bfFmt(r.bf10))}</td>
       <td class="num">${esc(fmt(r.est))}</td><td class="num">${esc(fmt(r.lo))}, ${esc(fmt(r.hi))}</td></tr>`).join("");
     const tauRows = (d.sensitivity.tau || []).map((r) => `<tr>
-      <td>${esc(r.tau_prior)}(${esc(r.tau_sd)})</td><td class="num">${esc(bfFmt(r.bf01_tau0))}</td>
+      <td>${esc(r.tau_prior)}(${esc(r.tau_sd)})</td><td class="num">${esc(bfFmt(r.bf01_study))}</td>
+      <td class="num">${esc(bfFmt(r.bf01_tau0))}</td>
       <td class="num">${esc(fmt(r.tau, 3))}</td><td class="num">${esc(bfFmt(r.bf10))}</td></tr>`).join("");
     host.innerHTML =
       `<p class="an-note">Prior sensitivity (three-level model) — the posterior mean/CrI are stable, but Bayes factors move ` +
@@ -840,7 +844,7 @@
         `Its interval is too narrow and its Bayes factors too large because the contrasts of one study are not independent.</p>` : "") +
       `<div class="an-sens-grid">` +
       `<div><h4>Effect prior (μ)</h4><table class="an-table"><thead><tr><th>Prior</th><th>BF₁₀</th><th>Mean</th><th>95% CrI</th></tr></thead><tbody>${muRows}</tbody></table></div>` +
-      `<div><h4>Heterogeneity prior (τ)</h4><table class="an-table"><thead><tr><th>Prior</th><th>BF₀₁(τ=0)</th><th>τ</th><th>BF₁₀</th></tr></thead><tbody>${tauRows}</tbody></table></div>` +
+      `<div><h4>Heterogeneity prior (τ)</h4><table class="an-table"><thead><tr><th>Prior</th><th>BF₀₁(τ study=0)</th><th>BF₀₁(all τ=0)</th><th>τ</th><th>BF₁₀</th></tr></thead><tbody>${tauRows}</tbody></table></div>` +
       `</div>`;
   }
 
@@ -927,7 +931,7 @@
     const bDomCols = ["dv_domain", "k", "n_studies", "est", "lo", "hi", "tau", "p_gt0"];
     const post = { labels: { est: "Posterior mean", lo: "95% CrI low", hi: "95% CrI high",
                              tau: "τ", p_gt0: "P(effect > 0)", bf10: "BF₁₀",
-                             bf01_tau0: "BF₀₁ (τ = 0)" } };
+                             bf01_study: "BF₀₁ (τ study = 0)", bf01_tau0: "BF₀₁ (all τ = 0)" } };
     const fnote = filtered
       ? `<p class="an-note">Subgroup: <b>${esc(filterLabel())}</b>. The estimates are restricted to it; the ` +
         `publication-bias, data-availability and exclusion tables cover all studies.</p>`
@@ -942,8 +946,9 @@
       blocks = ok && ok.pooled ? [
         pooled,
         summaryBlock("Bayesian random-effects model (posterior mean, 95% credible interval)",
-          ["k", "n_studies", "est", "lo", "hi", "tau", "bf10", "bf01_tau0", "p_gt0"],
+          ["k", "n_studies", "est", "lo", "hi", "tau", "bf10", "bf01_study", "bf01_tau0", "p_gt0"],
           [{ ...ok.pooled, bf10: bfPresent(ok.pooled.bf10_present, ok.pooled.bf10).display,
+             bf01_study: bfPresent(ok.pooled.bf01_study_present, ok.pooled.bf01_study).display,
              bf01_tau0: bfPresent(ok.pooled.bf01_tau0_present, ok.pooled.bf01_tau0).display }], post),
         summaryBlock("Effects by age (Bayes)", bSubCols, ok.age, post),
         summaryBlock("Effects by intervention type (Bayes)", bSubCols, ok.intervention, post),

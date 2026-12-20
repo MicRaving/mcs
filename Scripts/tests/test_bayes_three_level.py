@@ -424,3 +424,14 @@ def test_the_pipeline_bayes_product_is_the_same_three_level_model(monkeypatch):
     assert row["tau_study"] == pytest.approx(direct["tau_study"], abs=1e-12)
     assert row["bf01_study"] == pytest.approx(direct["bf01_study"], rel=1e-9)
     assert math.isfinite(row["bayes_pet_intercept"]) and math.isfinite(row["bayes_egger_slope"])
+
+
+def test_the_study_only_bf_mode_matches_the_full_between_study_factor():
+    # owner 2026-12-20: the headline heterogeneity BF is bf01_study; the prior-sensitivity
+    # table asks for it alone (bf="study") and must get the same number as bf=True
+    y, v, cl, st = _sim(11, n_studies=12)
+    full = SC.bayes_three_level(y, v, cl, st, bf=True)
+    only = SC.bayes_three_level(y, v, cl, st, bf="study")
+    assert only["bf01_study"] == pytest.approx(full["bf01_study"], rel=1e-9)
+    assert only["bf01_tau0"] == pytest.approx(full["bf01_tau0"], rel=1e-9)
+    assert only["bf01_experiment"] is None and only["bf01_contrast"] is None

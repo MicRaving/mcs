@@ -2070,9 +2070,11 @@ def _bayes_sensitivity(rows, grid_n=161):
                        "lo": r["lo"], "hi": r["hi"]})
     tau = []
     for kind, sd in BAYES_TAU_PRESETS:
-        r = _bayes_pool_rows(rows, mu_sd=BAYES_MU_SD, tau_sd=sd, tau_prior=kind, bf="total")
+        # owner 2026-12-20: the headline heterogeneity factor is the between-study one
+        r = _bayes_pool_rows(rows, mu_sd=BAYES_MU_SD, tau_sd=sd, tau_prior=kind, bf="study")
         if r:
-            tau.append({"tau_prior": kind, "tau_sd": sd, "bf01_tau0": r["bf01_tau0"],
+            tau.append({"tau_prior": kind, "tau_sd": sd, "bf01_study": r.get("bf01_study"),
+                        "bf01_tau0": r["bf01_tau0"],
                         "tau": r["tau"], "tau_lo": r["tau_lo"], "tau_hi": r["tau_hi"],
                         "bf10": r["bf10"]})
     # the old single-level model (every contrast independent), kept as a labelled

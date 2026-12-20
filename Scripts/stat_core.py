@@ -2295,7 +2295,9 @@ def _bayes3_fit(y, X, v, cluster, study, mu_sd, tau_sd, tau_prior, grid_n, bf):
            "grid_dims": d, "grid_points": int(len(lp))}
     if bf and d:
         out.update(_b3_heterogeneity_bf(D, free_idx, g["log_z"], s2, tau_sd, tau_prior,
-                                        grid_n, per_level=(bf != "total")))
+                                        grid_n,
+                                        per_level=(False if bf == "total"
+                                                   else ("study",) if bf == "study" else True)))
     elif bf:
         out.update({"bf01_tau0": None, "bf01_study": None, "bf01_experiment": None,
                     "bf01_contrast": None})
@@ -2319,7 +2321,15 @@ def _b3_heterogeneity_bf(D, free_idx, log_z_full, s2, tau_sd, tau_prior, grid_n,
     out = {"bf01_tau0": math.exp(log_bf_all) if -700 < log_bf_all < 690 else (1e300 if log_bf_all >= 690 else 0.0),
            "log10_bf01_tau0": log_bf_all / log(10.0),
            "bf01_study": None, "bf01_experiment": None, "bf01_contrast": None}
-    for idx in (free_idx if per_level else []):
+    if per_level is True:
+        wanted = list(free_idx)
+    elif per_level:
+        # a subset of the levels by name (the prior-sensitivity table needs only the
+        # between-study factor, the headline heterogeneity Bayes factor)
+        wanted = [i for i in free_idx if BAYES3_LEVELS[i] in set(per_level)]
+    else:
+        wanted = []
+    for idx in wanted:
         rest = [i for i in free_idx if i != idx]
         gs = _b3_grid(D, rest, s2, tau_sd, tau_prior, fine_n=grid_n, want_beta=False)
         lb = gs["log_z"] - log_z_full - log(prior0)
@@ -2331,7 +2341,7 @@ def _b3_heterogeneity_bf(D, free_idx, log_z_full, s2, tau_sd, tau_prior, grid_n,
 def _bayes3_cached(y, X, v, cluster, study, mu_sd, tau_sd, tau_prior, grid_n, bf):
     import copy
     kw = {"mu_sd": mu_sd, "tau_sd": tau_sd, "tau_prior": tau_prior, "grid_n": grid_n,
-          "bf": ("total" if bf == "total" else bool(bf))}
+          "bf": (bf if bf in ("total", "study") else bool(bf))}
     bf = kw["bf"]
     key = _b3_key(y, X, v, cluster, study, kw)
     hit = _B3_CACHE.get(key)

@@ -1449,8 +1449,10 @@ def _apa_context(payload):
               "A level the data cannot separate (for example no study with two experiments) "
               "was left out of the model, as in the multilevel REML model. Bayes factors were "
               "obtained with the Savage–Dickey density ratio (Wagenmakers et al., 2010): "
-              "BF₁₀ for the pooled effect and BF₀₁ for no heterogeneity at all (all three "
-              "standard deviations 0).")
+              "BF₁₀ for the pooled effect and, as the heterogeneity test, BF₀₁ for no "
+              "between-study heterogeneity (the between-study standard deviation 0, the "
+              "other levels estimated); BF₀₁ for no heterogeneity at all (all three "
+              "standard deviations 0) is reported as detail.")
     if want_freq:
         refs.update(("cheung", "konst", "rve", "tipton", "dl", "higgins"))
         freq_text.append(
@@ -1620,7 +1622,8 @@ def _apa_context(payload):
             bayes_tables.append({
                 "title": "Bayesian Three-Level Random-Effects Estimate",
                 "columns": ["k", "Studies", "Estimate", "95% CrI", "τ (total)", "τ study",
-                            "τ experiment", "τ contrast", "BF₁₀ (effect)", "BF₀₁ (τ = 0)"],
+                            "τ experiment", "τ contrast", "BF₁₀ (effect)",
+                            "BF₀₁ (τ study = 0)", "BF₀₁ (τ = 0)"],
                 "rows": [{"k": _n(len(rows)), "Studies": _n(len(_pool_studies)),
                           "Estimate": _ap_num(bp["est"]), "95% CrI": _ap_ci(bp["lo"], bp["hi"]),
                           "τ (total)": _ap_num(bp["tau"], 3),
@@ -1628,17 +1631,24 @@ def _apa_context(payload):
                           "τ experiment": _ap_num(bp.get("tau_experiment"), 3),
                           "τ contrast": _ap_num(bp.get("tau_contrast"), 3),
                           "BF₁₀ (effect)": _bf_text(bp.get("bf10")),
+                          "BF₀₁ (τ study = 0)": _bf_text(bp.get("bf01_study")),
                           "BF₀₁ (τ = 0)": _bf_text(bp.get("bf01_tau0"))}],
                 "note": f"Priors: μ ~ N(0, {mu_sd:g}²); τ ~ {tau_prior}({tau_sd:g}) at each of "
                         "the three levels. CrI = credible interval. Contrasts are nested in "
                         "experiments in studies; τ (total) is the posterior mean of "
                         "√(τ²study + τ²experiment + τ²contrast); a dash marks a level the data "
-                        "cannot separate. BF₀₁ (τ = 0) tests all standard deviations = 0."})
+                        "cannot separate. BF₀₁ (τ study = 0) tests no between-study "
+                        "heterogeneity with the other levels estimated (the heterogeneity "
+                        "Bayes factor reported in the text); BF₀₁ (τ = 0) tests all standard "
+                        "deviations = 0."})
+            _bf_study = bp.get("bf01_study")
             bayes_paras.append(
                 ("The posterior mean of " + ("Δd′" if layer == "sdt" else
                                              "the pooled standardised effect")
                  + f" was {_ap_num(bp['est'])}, 95% CrI {_ap_ci(bp['lo'], bp['hi'])}, with "
-                   f"total τ = {_ap_num(bp['tau'], 3)} (Bayesian three-level model; {size_txt})."))
+                   f"total τ = {_ap_num(bp['tau'], 3)} (Bayesian three-level model; {size_txt})."
+                 + (f" The Bayes factor for no between-study heterogeneity was BF₀₁ = "
+                    f"{_bf_text(_bf_study)}." if _bf_study is not None else "")))
     if want_freq:
         if "pooled_freq" in analyses:
             two, cl = freq["two"], freq["cluster"]

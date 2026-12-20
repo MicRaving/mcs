@@ -537,8 +537,9 @@ def bayes_rows(specs):
     ``tau_experiment`` / ``tau_contrast`` the three levels.  The tau grid is truncated at
     ``BAYES_TAU_MAX`` (disclosed in the ``tau_max`` column).
 
-    Also reports the heterogeneity Bayes factor (``bf01_tau0``: evidence for
-    tau = 0) and a Bayes-appropriate small-study-effect analysis: a Bayesian
+    Also reports the heterogeneity Bayes factors: the headline ``bf01_study``
+    (evidence for no between-study heterogeneity, the other levels estimated) and,
+    as detail, ``bf01_tau0`` (all SDs 0) and the per-level factors; and a Bayes-appropriate small-study-effect analysis: a Bayesian
     meta-regression of the effect on its standard error, whose intercept is the
     Bayesian PET estimate and whose slope is the Bayesian Egger asymmetry slope
     (with the posterior probability that the slope is positive).
@@ -587,7 +588,10 @@ def bayes_rows(specs):
                     "est": r["est"], "se": r["se"], "lo": r["lo"], "hi": r["hi"],
                     "p": r["p"], "tau": r["tau"], "tau2": r["tau2"],
                     "tau_lo": r["tau_lo"], "tau_hi": r["tau_hi"],
-                    "bf10": r["bf10"], "bf01_tau0": r.get("bf01_tau0"),
+                    # headline heterogeneity BF = between-study (owner 2026-12-20);
+                    # bf01_tau0 / bf01_experiment / bf01_contrast are secondary detail
+                    "bf10": r["bf10"], "bf01_study": r.get("bf01_study"),
+                    "bf01_tau0": r.get("bf01_tau0"),
                     "n_studies": r.get("n_studies"), "n_experiments": r.get("n_experiments"),
                     "tau_study": r.get("tau_study"), "tau_study_lo": r.get("tau_study_lo"),
                     "tau_study_hi": r.get("tau_study_hi"),
@@ -597,7 +601,6 @@ def bayes_rows(specs):
                     "tau_contrast": r.get("tau_contrast"),
                     "tau_contrast_lo": r.get("tau_contrast_lo"),
                     "tau_contrast_hi": r.get("tau_contrast_hi"),
-                    "bf01_study": r.get("bf01_study"),
                     "bf01_experiment": r.get("bf01_experiment"),
                     "bf01_contrast": r.get("bf01_contrast"), "model": r.get("model"),
                     "prior_mu_sd": r["prior_mu_sd"],
