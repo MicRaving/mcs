@@ -501,6 +501,16 @@ NO_INTERVENTION_EXCLUSIONS = {
         reason=("Exp2c is a moderation-preference measurement task; no intervention is "
                 "delivered. Exp1 is retained."),
         kept="Jalbert2026_Exp1"),
+    # Owner decision Q-OWN-1220-6 (2026-12-20): only the observational Study 1 leaves the
+    # analysis; Study 2 (the inoculation RCT) is kept, so no Fulltext_Exclusion_Criterion
+    # is set (that would drop the whole paper).
+    ("Gong et al. (2026)", "Gong2026_Exp1"): dict(
+        criterion="No misinformation intervention (C1)",
+        reason=("Study 1 is an observational / LLM-annotation analysis of 221,253 tweets: "
+                "no intervention and no intervention-vs-control contrast (decision "
+                "Q-OWN-1220-6, 2026-12-20). The emotion-inoculation RCT is Study 2, which "
+                "is retained."),
+        kept="Gong2026_Exp2"),
 }
 
     # --- excluded because the coding marks the study as excluded
