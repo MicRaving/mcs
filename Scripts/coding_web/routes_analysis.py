@@ -8,7 +8,7 @@ import math
 import os
 import re
 from analysis_lib import ANALYSIS_RUN_KINDS, ANALYSIS_TABLES, DERIVED_SPECS, SDT_AUXILIARY_SPECS, SUBGROUP_COLUMNS, SUSCEPTIBILITY, _APA_SPEC, _CONTRAST_NAMES, _analysis_files, _analysis_run, _apply_study_filter, _bayes_domain, _bayes_cluster_study, _bayes_for, _bayes_groups, _bayes_pool_rows, _bayes_rows, _bayes_sensitivity, _build_info, _csv_rowcount, _derived_pooled_row, _export_pptx, _export_xlsx, _figure_index, _figures_dir, _figure_path, _filter_args, _headline_rows, _human_mod_label, _include_fully_within, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _participant_cov_names, _participant_rows_for, _pool_rows, _prewarm_analysis, _read_table, _robustness_combined, _spec_options, _spec_rows_for, _study_moderators, _tables_stale_flag, _transfer_table, bf_presentation, spec_estimand, start_background_run
-from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_three_level_meta, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster
+from statslib import BAYES_MU_SD_PRESETS, BAYES_TAU_MAX, BAYES_TAU_PRESETS, _bayes_three_level_meta, _chi2_sf, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, three_level_moderator
 from analysis_forest import cached as forest_cached, domain_forest, moderator_forests
 from studio_lib import _norm, _values
 from studio_state import FROZEN, S, analysis_right
@@ -498,57 +498,46 @@ def api_analysis_moderate():
                         "layer": layer, "spec": spec, "exclusions": exclusions,
                         "scope": scope, "moderators": moderators, "interactions": interactions,
                         "outcome": outcome})
-    # Frequentist two-stage fit: study-level meta-regression with the
-    # between-study variance in the weights and CR1 SEs clustered by study.
-    w2 = [1.0 / (vi + comp["tau2_between"]) for vi in st_v]
-    fit = _wls_cluster(st_y, st_X, w2, st_ids)
+    # Frequentist three-level fit (owner decision 2026-12-20): REML meta-regression on the
+    # contrasts themselves, contrasts in experiments in studies - the dependence structure
+    # of the multilevel headline (``three_level_re``).  Model-based SEs, z tests and normal
+    # intervals, as rma.mv and the headline; QM is the Wald chi-square of the moderators.
+    _cl, _st = _bayes_cluster_study(kept)
+    try:
+        fit = three_level_moderator(y, X, v, _cl, _st, terms=terms)
+    except Exception:  # noqa: BLE001 - a singular design must not 500 the panel
+        fit = None
     if fit is None:
         return jsonify({"ok": False, "error": "design matrix is singular; drop a moderator",
                         "figures": mod_figures}), 200
-    beta, se = fit["beta"], fit["se"]
-    # Cluster-robust inference uses a t(G-1) reference (G = number of clusters),
-    # not the normal (D2/H4): few-cluster models are not anti-conservative.  There
-    # is no normal-approximation fallback — if scipy is unavailable the app fails
-    # loud instead of silently reporting a narrower interval.
-    gdf = max(1, int(fit.get("n_studies") or 1) - 1)
-    tcrit = _t_ppf(0.975, gdf)
     coefs = []
     for a, term in enumerate(terms):
-        tval = beta[a] / se[a] if se[a] > 0 else float("nan")
-        sf = _t_sf(abs(tval), gdf) if math.isfinite(tval) else None
-        pval = (2.0 * sf if sf is not None else float("nan"))
-        lo = beta[a] - tcrit * se[a] if tcrit is not None else float("nan")
-        hi = beta[a] + tcrit * se[a] if tcrit is not None else float("nan")
+        t = fit["terms"][a]
         coefs.append({"term": term, "k": k_by_term.get(term),
-                      "estimate": beta[a], "se": se[a],
-                      "lo": lo, "hi": hi,
-                      "z": tval, "p": pval, "df": gdf,
+                      "estimate": t["estimate"], "se": t["se"],
+                      "lo": t["lo"], "hi": t["hi"], "z": t["z"], "p": t["p"],
                       "kind": "intercept" if a == 0 else ("interaction" if " × " in term else "moderator")})
-    # QM: Wald test on the non-intercept terms using the cluster-robust
-    # covariance (matching the reported robust SEs, not the model-based one).
-    qm = qm_df = qm_p = None
-    if len(terms) > 1:
-        sub = list(range(1, len(terms)))
-        V = [[fit["cov"][a][b] for b in sub] for a in sub]
-        Vi = _mat_inv(V)
-        if Vi is not None:
-            b = [beta[a] for a in sub]
-            qm = sum(b[i] * Vi[i][j] * b[j] for i in range(len(b)) for j in range(len(b)))
-            qm_df = len(b)
-            qm_p = _chi2_sf(qm, qm_df)
-    sw = sum(w2)
-    ybar = sum(wi * yi for wi, yi in zip(w2, st_y)) / sw
-    rss = sum(wi * e * e for wi, e in zip(w2, fit["resid"]))
-    tss = sum(wi * (yi - ybar) ** 2 for wi, yi in zip(w2, st_y))
-    r2 = 1.0 - rss / tss if tss > 0 else float("nan")
-    return jsonify({"ok": True, "model": "freq", "two_level": True,
-                    "k": len(kept), "n_studies": comp["n_studies"], "dropped": dropped,
-                    "tau2": comp["tau2_between"] + comp["tau2_within"],
-                    "tau_between": math.sqrt(max(comp["tau2_between"], 0.0)),
-                    "tau_within": math.sqrt(max(comp["tau2_within"], 0.0)),
-                    "tau2_between": comp["tau2_between"], "tau2_within": comp["tau2_within"],
-                    "i2_between": comp["i2_between"], "i2_within": comp["i2_within"],
-                    "r2": r2, "r2_tau": r2_tau, "qm": qm, "qm_df": qm_df, "qm_p": qm_p,
+    # GLS R² of the moderators under the fitted covariance (descriptive)
+    r2 = fit.get("r2")
+    _sq = lambda x: math.sqrt(max(float(x), 0.0))
+    return jsonify({"ok": True, "model": "freq", "two_level": False, "three_level": True,
+                    "k": len(kept), "n_studies": fit["n_studies"],
+                    "n_experiments": fit["n_experiments"], "dropped": dropped,
+                    "tau2": fit["tau2_total"],
+                    "tau2_study": fit["tau2_study"], "tau2_experiment": fit["tau2_cluster"],
+                    "tau2_contrast": fit["tau2_effect"],
+                    "tau_study": _sq(fit["tau2_study"]) if fit["free_levels"]["study"] else None,
+                    "tau_experiment": (_sq(fit["tau2_cluster"])
+                                       if fit["free_levels"]["experiment"] else None),
+                    "tau_contrast": (_sq(fit["tau2_effect"])
+                                     if fit["free_levels"]["contrast"] else None),
+                    # the between-study SD keeps its old name for the shared cards
+                    "tau_between": _sq(fit["tau2_study"]),
+                    "tau2_between": fit["tau2_study"],
+                    "i2": fit["i2"], "r2": r2, "r2_tau": fit["r2_tau"],
+                    "r2_tau_study": fit["r2_tau_study"],
+                    "qm": fit["qm"], "qm_df": fit["qm_df"], "qm_p": fit["qm_p"],
+                    "converged": fit["converged"],
                     "terms": coefs, "dropped_terms": dropped_terms,
                     "levels": level_effects, "figures": mod_figures,
                     "substitutions": substitutions,

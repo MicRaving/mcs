@@ -241,6 +241,25 @@ def sdt_component_rows(specs, layer, spec, exclusions):
     return rows
 
 
+def _three_level_diff_row(sub, x):
+    """The "Difference (meta-regression)" columns of a moderator table (owner decision
+    2026-12-20): the slope of a three-level REML meta-regression on the contrasts
+    (contrasts in experiments in studies; ``cluster_id`` and ``study_key`` exactly as the
+    multilevel headline takes them), model-based SE, z test, normal 95% CI.  ``None`` when
+    the model cannot be fitted."""
+    cluster = (sub["cluster_id"].astype(str).to_numpy() if "cluster_id" in sub.columns
+               else sub["study_key"].astype(str).to_numpy())
+    res = SC._sc.three_level_difference(sub["effect"].to_numpy(float), sub["var"].to_numpy(float),
+                                        cluster, sub["study_key"].astype(str).to_numpy(),
+                                        np.asarray(x, float))
+    if res is None:
+        return None
+    return {"k": res["k"], "est": res["est"], "se": res["se"], "lo": res["lo"], "hi": res["hi"],
+            "z": res["z"], "p": res["p"], "n_experiments": res["n_experiments"],
+            "tau2_study": res["tau2_study"], "tau2_experiment": res["tau2_cluster"],
+            "tau2_contrast": res["tau2_effect"], "model": res["model"]}
+
+
 def moderator_rows(specs, layer, spec, exclusions):
     d = select(specs, layer, spec, exclusions)
     rows = []
@@ -257,26 +276,12 @@ def moderator_rows(specs, layer, spec, exclusions):
                      "k": r["k"], "n_studies": g["study_key"].nunique(),
                      "est": r["est"], "se": r["se"], "lo": r["lo"], "hi": r["hi"]})
     if len(levels) > 1:
-        # D2: ONE inference convention -- t(G-1) with an exchangeable working
-        # correlation (clustered by cluster_id), model-based t(k-2) kept as a
-        # sensitivity column.
-        groups = (d["cluster_id"].astype(str).to_numpy() if "cluster_id" in d.columns
-                  else d["study_key"].astype(str).to_numpy())
-        res = SC.wls(d["effect"].to_numpy(float), mod.to_numpy(float),
-                     1 / d["var"].to_numpy(float), groups=groups, rho=0.0)
-        lo = res.get("b_lo", res["b"] - 1.96 * res["se_b"])
-        hi = res.get("b_hi", res["b"] + 1.96 * res["se_b"])
-        rows.append({"layer": layer, "spec": spec, "exclusions": exclusions,
-                     "moderator": "Primary data availability", "level": np.nan,
-                     "level_label": "Difference (meta-regression)", "k": res["k"],
-                     "n_studies": d["study_key"].nunique(),
-                     "est": res["b"], "se": res["se_b"], "lo": lo,
-                     "hi": hi, "t": res["t_b"], "p": res["p_b"],
-                     "df": res.get("df_crve", res.get("df")),
-                     "n_clusters": res.get("n_clusters"),
-                     "se_model": res.get("se_b_model"),
-                     "t_model": res.get("t_b_model"),
-                     "p_model": res.get("p_b_model")})
+        res = _three_level_diff_row(d, mod.to_numpy(float))
+        if res is not None:
+            rows.append({"layer": layer, "spec": spec, "exclusions": exclusions,
+                         "moderator": "Primary data availability", "level": np.nan,
+                         "level_label": "Difference (meta-regression)",
+                         "n_studies": d["study_key"].nunique(), **res})
     return rows
 
 
@@ -306,19 +311,12 @@ def randomisation_rows(specs, layer, spec, exclusions):
     sub = d[non | ran]
     if non.any() and ran.any():
         x = non[non | ran].astype(float).to_numpy()
-        groups = (sub["cluster_id"].astype(str).to_numpy() if "cluster_id" in sub.columns
-                  else sub["study_key"].astype(str).to_numpy())
-        res = SC.wls(sub["effect"].to_numpy(float), x, 1 / sub["var"].to_numpy(float),
-                     groups=groups, rho=0.0)
-        rows.append({"layer": layer, "spec": spec, "exclusions": exclusions, "moderator": name,
-                     "level": np.nan, "level_label": "Difference: non-randomised minus randomised "
-                                                    "(meta-regression)",
-                     "k": res["k"], "n_studies": sub["study_key"].nunique(), "est": res["b"],
-                     "se": res["se_b"], "lo": res.get("b_lo", res["b"] - 1.96 * res["se_b"]),
-                     "hi": res.get("b_hi", res["b"] + 1.96 * res["se_b"]), "t": res["t_b"],
-                     "p": res["p_b"], "df": res.get("df_crve", res.get("df")),
-                     "n_clusters": res.get("n_clusters"), "se_model": res.get("se_b_model"),
-                     "t_model": res.get("t_b_model"), "p_model": res.get("p_b_model")})
+        res = _three_level_diff_row(sub, x)
+        if res is not None:
+            rows.append({"layer": layer, "spec": spec, "exclusions": exclusions, "moderator": name,
+                         "level": np.nan, "level_label": "Difference: non-randomised minus randomised "
+                                                        "(meta-regression)",
+                         "n_studies": sub["study_key"].nunique(), **res})
     return rows
 
 
@@ -352,17 +350,12 @@ def paradigm_rows(specs, layer, spec, exclusions):
             x = (lev[lev.isin((ref, other))] == other).astype(float).to_numpy()
             if x.sum() < 1 or x.sum() == len(x):
                 continue
-            groups = (sub["cluster_id"].astype(str).to_numpy() if "cluster_id" in sub.columns
-                      else sub["study_key"].astype(str).to_numpy())
-            res = SC.wls(sub["effect"].to_numpy(float), x, 1 / sub["var"].to_numpy(float), groups=groups, rho=0.0)
+            res = _three_level_diff_row(sub, x)
+            if res is None:
+                continue
             rows.append({"layer": layer, "spec": spec, "exclusions": exclusions, "moderator": name,
                          "level": np.nan, "level_label": f"Difference: {other} minus {ref} (meta-regression)",
-                         "k": res["k"], "n_studies": sub["study_key"].nunique(), "est": res["b"],
-                         "se": res["se_b"], "lo": res.get("b_lo", res["b"] - 1.96 * res["se_b"]),
-                         "hi": res.get("b_hi", res["b"] + 1.96 * res["se_b"]), "t": res["t_b"],
-                         "p": res["p_b"], "df": res.get("df_crve", res.get("df")),
-                         "n_clusters": res.get("n_clusters"), "se_model": res.get("se_b_model"),
-                         "t_model": res.get("t_b_model"), "p_model": res.get("p_b_model")})
+                         "n_studies": sub["study_key"].nunique(), **res})
     return rows
 
 

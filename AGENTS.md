@@ -324,7 +324,13 @@ organisational authors are expected non-"canonical" matches).
    posterior mean of the TOTAL SD; `bf10` is Savage-Dickey on the mean, `bf01_tau0` is "all SDs 0",
    `bf01_study` / `bf01_experiment` / `bf01_contrast` one level at a time.  The HEADLINE heterogeneity Bayes factor is
    `bf01_study` (between-study; owner decision 2026-12-20) in the Analysis tab, the APA text and
-   `pb_bayes_pooled.csv`; `bf01_tau0` and the other levels are secondary detail.  Every Bayesian number of
+   `pb_bayes_pooled.csv`; `bf01_tau0` and the other levels are secondary detail.
+   **Frequentist moderator models** (owner decision 2026-12-20) are three-level too:
+   `stat_core.three_level_meta_reg` (REML, = `metafor::rma.mv(yi, vi, mods = X, random = ~ 1 |
+   study/cluster/effect)`, the `three_level_re` structure; model-based SEs, z tests, Q_M), used by
+   `/api/analysis/moderate`, the APA moderator tables and every suite "Difference
+   (meta-regression)" row (`pb_moderator.csv`, `AM.moderator_contrast`); with an intercept only it
+   is `three_level_re` (tested to 1e-6, `Scripts/tests/test_three_level_meta_reg.py`).  Every Bayesian number of
    the Analysis tab (pooled card, domain / age / intervention groups, forests, moderator models,
    PET / Egger, APA text, `pb_bayes_pooled.csv`) comes from it; the single-level `bayes_pool` is only
    the labelled `single_level` line of the prior-sensitivity panel.

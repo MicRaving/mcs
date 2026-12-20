@@ -710,7 +710,7 @@ def _nested_eval_x(theta, y, X, v, cl, st, cl_study, derivs=False):
     sign, logdet_m = np.linalg.slogdet(M)
     logdet = float(np.sum(np.log(d)) + np.sum(np.log(qc)) + np.sum(np.log(qs)))
     ll = -0.5 * (logdet + float(logdet_m) + float(np.dot(e, r)))
-    out = dict(ll=ll, beta=beta, cov=Minv)
+    out = dict(ll=ll, beta=beta, cov=Minv, q=float(np.dot(e, r)))
     if not derivs:
         return out
 
@@ -957,7 +957,11 @@ def three_level_meta_reg(yi, X, vi, cluster, study, effect_level=True, terms=Non
                     else float("nan"))
         except np.linalg.LinAlgError:
             qm = qm_p = None
-    return dict(k=k, p=p, n_studies=len(studies), n_experiments=len(pairs),
+    # GLS R^2: the moderators' share of the generalised residual sum of squares of the
+    # intercept-only model, both under the fitted covariance (descriptive)
+    q0 = _nested_eval_x(theta, y, np.ones((k, 1)), v, cl, st, cl_study)["q"]
+    r2 = (1.0 - fit["q"] / q0) if (p > 1 and q0 > 0) else None
+    return dict(k=k, p=p, r2=r2, n_studies=len(studies), n_experiments=len(pairs),
                 terms=out_terms, beta=[float(x) for x in beta],
                 se=[float(x) for x in se], cov=cov.tolist(),
                 tau2_effect=float(theta[0]), tau2_cluster=float(theta[1]),

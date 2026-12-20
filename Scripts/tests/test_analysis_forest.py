@@ -432,3 +432,34 @@ def test_the_transfer_table_says_when_it_was_computed(project):
                                                    "dl_k": 3}])
     body = c.get("/api/analysis/transfer").get_json()
     assert body["built"] is True and body["built_at"]
+
+
+# ---------------------------------------------------------------- owner 2026-12-20 (C)
+def test_the_frequentist_moderator_model_is_three_level(client, monkeypatch):
+    import stat_core as SCX
+
+    def mods(row):
+        n = int(str(row["study_key"]).split()[-1])
+        return {"Age_Group": ["young"] if n < 6 else ["old"]}
+
+    monkeypatch.setattr(routes_analysis, "_mods_for_row", mods)
+    monkeypatch.setattr(routes_analysis, "_moderator_catalog",
+                        lambda: {"kinds": {"Age_Group": "categorical"},
+                                 "moderators": [{"name": "Age_Group", "label": "Age"}]})
+    monkeypatch.setattr(routes_analysis, "_participant_cov_names", lambda: set())
+    res = client.post("/api/analysis/moderate", json={
+        "layer": "meta", "spec": "post_all", "exclusions": "on", "moderators": ["Age_Group"],
+        "model": "freq"})
+    d = res.get_json()
+    assert d["ok"] and d["model"] == "freq" and d["three_level"] and not d["two_level"]
+    rows = AL._spec_rows_for("meta", "post_all", "on")
+    ref_level = d["terms"][1]["term"].split("= ")[-1].strip()
+    x = [1.0 if mods(r)["Age_Group"][0] == ref_level else 0.0 for r in rows]
+    cl = [r.get("cluster_id") or r["study_key"] for r in rows]
+    st = [r["study_key"] for r in rows]
+    ref = SCX.three_level_meta_reg([r["effect"] for r in rows], [[1.0, a] for a in x],
+                                   [r["var"] for r in rows], cl, st)
+    assert d["terms"][1]["estimate"] == pytest.approx(ref["beta"][1], abs=1e-9)
+    assert d["terms"][1]["se"] == pytest.approx(ref["se"][1], abs=1e-9)
+    assert d["tau2_study"] == pytest.approx(ref["tau2_study"], abs=1e-9)
+    assert d["qm"] == pytest.approx(ref["qm"], rel=1e-9) and d["qm_df"] == 1

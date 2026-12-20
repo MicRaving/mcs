@@ -1647,7 +1647,8 @@
         kpi("R² explained",
           (r.r2 !== null && r.r2 !== undefined && isFinite(r.r2)) ? Number(r.r2).toFixed(2) : "–",
           bayes ? "posterior fit" : ""),
-        kpi("R² among τ", r2tau === null ? "–" : r2tau, "between-study variance"),
+        kpi("R² among τ", r2tau === null ? "–" : r2tau,
+          (!bayes && r.three_level) ? "total τ² (three levels)" : "between-study variance"),
         ...(bayes ? [
           kpi("τ study", num(r.tau_study) !== null ? Number(r.tau_study).toFixed(3) : "–",
             num(r.tau_study) !== null ? `95% CrI ${ci(r.tau_study_lo, r.tau_study_hi, 3)}` : "not separable"),
@@ -1655,6 +1656,14 @@
             num(r.tau_experiment) !== null ? `95% CrI ${ci(r.tau_experiment_lo, r.tau_experiment_hi, 3)}` : "not separable"),
           kpi("τ contrast", num(r.tau_contrast) !== null ? Number(r.tau_contrast).toFixed(3) : "–",
             num(r.tau_contrast) !== null ? `95% CrI ${ci(r.tau_contrast_lo, r.tau_contrast_hi, 3)}` : "not separable"),
+        ] : r.three_level ? [
+          // owner 2026-12-20: the frequentist moderator model is three-level (REML)
+          kpi("τ study", num(r.tau_study) !== null ? Number(r.tau_study).toFixed(3) : "–",
+            num(r.tau_study) !== null ? "REML" : "not separable"),
+          kpi("τ experiment", num(r.tau_experiment) !== null ? Number(r.tau_experiment).toFixed(3) : "–",
+            num(r.tau_experiment) !== null ? "REML" : "not separable"),
+          kpi("τ contrast", num(r.tau_contrast) !== null ? Number(r.tau_contrast).toFixed(3) : "–",
+            num(r.tau_contrast) !== null ? "REML" : "not separable"),
         ] : [
           kpi("τ between", (tauB !== null && tauB !== undefined) ? Number(tauB).toFixed(3) : "–",
             (i2B !== null && i2B !== undefined) ? `I² ${fmt(i2B, 0)}%` : ""),
@@ -1671,9 +1680,11 @@
     const heading = modHeading(bayes);
     const note = (bayes
       ? `<p class="an-note">Bayesian three-level random-effects meta-regression fitted on the contrasts: contrasts are nested in experiments in studies (weak Normal prior on the coefficients, the chosen prior on each of the three τ levels). BF₁₀ is the Savage–Dickey Bayes factor for the coefficient.</p>`
-      : `<p class="an-note">Two-level random-effects meta-regression: stage 1 combines the effects within each study, stage 2 regresses the study estimates on the moderators (between-study τ in the weights, CR1 SEs); within-study τ is reported in the indicator strip above.</p>`) +
+      : r.three_level
+        ? `<p class="an-note">Three-level random-effects meta-regression (REML) fitted on the contrasts: contrasts are nested in experiments in studies, the dependence structure of the multilevel estimate. Model-based standard errors, z tests and 95% confidence intervals; Q_M is the Wald test of the moderators.</p>`
+        : `<p class="an-note">Two-level random-effects meta-regression: stage 1 combines the effects within each study, stage 2 regresses the study estimates on the moderators (between-study τ in the weights, CR1 SEs); within-study τ is reported in the indicator strip above.</p>`) +
       (r2tau !== null
-        ? `<p class="an-note">R² among τ = ${esc(r2tau)} — the proportional reduction in between-study variance relative to an intercept-only model.</p>`
+        ? `<p class="an-note">R² among τ = ${esc(r2tau)} — the proportional reduction in ${(!bayes && r.three_level) ? "the total three-level variance" : "between-study variance"} relative to an intercept-only model.</p>`
         : "");
     const lv = r.levels || {};
     const levelBlocks = Object.keys(lv).map((name) => {

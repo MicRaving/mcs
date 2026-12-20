@@ -1943,24 +1943,29 @@ def write_meta_spec_table(out=None, coded=None):
 
 
 # ------------------------------------------------------------------ moderator
-def moderator_contrast(yi, vi, study, x):
-    import statsmodels.api as sm
+def moderator_contrast(yi, vi, study, x, cluster=None):
+    """Slope of a one-moderator meta-regression (owner decision 2026-12-20: three-level).
+
+    Three-level REML meta-regression on the contrasts - contrasts in experiments
+    (``cluster``, the study when omitted) in studies, the dependence structure of the
+    multilevel headline (``three_level_re``) - with model-based SE, z test and normal 95% CI
+    (``stat_core.three_level_difference``)."""
     yi, vi, study, x = map(np.asarray, (yi, vi, study, x))
-    m = np.isfinite(yi) & np.isfinite(vi) & (vi > 0) & np.isfinite(x)
-    yi, vi, study, x = yi[m], vi[m], study[m], x[m]
+    cluster = study if cluster is None else np.asarray(cluster)
+    m = np.isfinite(yi.astype(float)) & np.isfinite(vi.astype(float)) & (vi.astype(float) > 0) \
+        & np.isfinite(x.astype(float))
+    yi, vi, study, x, cluster = yi[m], vi[m], study[m], x[m], cluster[m]
     if len(yi) < 4 or len(set(x)) < 2:
         return None
-    r = dl_random(yi, vi)
-    w = 1 / (vi + r["tau2"])
-    X = sm.add_constant(x.astype(float))
-    try:
-        fit = sm.WLS(yi, X, weights=w).fit(cov_type="cluster",
-                                           cov_kwds={"groups": study})
-    except Exception:
-        fit = sm.WLS(yi, X, weights=w).fit()
-    b, se, p = fit.params[1], fit.bse[1], fit.pvalues[1]
-    return dict(coef=b, se=se, lo=b - 1.96 * se, hi=b + 1.96 * se, p=p,
-                k=int(len(yi)), n_studies=int(len(set(study))))
+    r = SC._sc.three_level_difference(yi.astype(float), vi.astype(float),
+                                  [str(c) for c in cluster], [str(s) for s in study],
+                                  x.astype(float))
+    if r is None:
+        return None
+    return dict(coef=r["est"], se=r["se"], lo=r["lo"], hi=r["hi"], p=r["p"], z=r["z"],
+                k=int(r["k"]), n_studies=int(r["n_studies"]), model=r["model"],
+                tau2_study=r["tau2_study"], tau2_experiment=r["tau2_cluster"],
+                tau2_contrast=r["tau2_effect"])
 
 
 def subgroup(yi, vi, study, cluster, mask):
@@ -2335,7 +2340,8 @@ def main():
             tab2 = tab.copy()
             tab2["moderator"] = tab2["data_available"].astype(int)
             if tab2["moderator"].nunique() > 1:
-                mod = moderator_contrast(tab2[ycol], tab2[vcol], tab2["study_key"], tab2["moderator"])
+                mod = moderator_contrast(tab2[ycol], tab2[vcol], tab2["study_key"], tab2["moderator"],
+                                         tab2.get("cluster_id"))
                 sa = subgroup(tab2[ycol], tab2[vcol], tab2["study_key"], tab2["cluster_id"],
                               tab2["moderator"].to_numpy() == 1)
                 sp = subgroup(tab2[ycol], tab2[vcol], tab2["study_key"], tab2["cluster_id"],
