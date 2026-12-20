@@ -113,11 +113,14 @@ class TestRules:
                                                      "abstract", "fulltext", "coding", "harmonize"]):
             status = _status("author", tasks)
             assert {v for v in ORDER if self.can(v, status)} == {
-                "home", "coding", "coverage", "settings"}
-            for hidden in ("screening", "agreement", "reproduction", "analysis", "scheme"):
+                "coding", "coverage", "settings"}
+            # owner 2026-12-20: an author does not see the Home tab
+            for hidden in ("home", "screening", "agreement", "reproduction", "analysis", "scheme"):
                 assert not self.can(hidden, status)
         status = _status("author", ["coding", "harmonize"])
         assert _eval("R.resolve('analysis', ctx.status, ctx.order)", status=status, order=ORDER) == "coding"
+        # a stored or linked Home view sends an author to the Coding tab
+        assert _eval("R.resolve('home', ctx.status, ctx.order)", status=status, order=ORDER) == "coding"
         assert _eval("R.canSee('something_new', ctx.status)", status=status) is False
 
     def test_a_hidden_view_falls_back_to_the_first_visible_content_tab(self):

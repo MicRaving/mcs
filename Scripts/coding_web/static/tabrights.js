@@ -18,7 +18,8 @@
      Screening tab (the viewer's own screening verdicts) and the Analysis tab
      (a run needs the analysis right) need their task like everybody else;
    - an author (role "author", a paper's author in a separate workspace) sees
-     AUTHOR_VIEWS only: Home, Coding, Harmonization and Settings;
+     AUTHOR_VIEWS only: Coding, Harmonization and Settings (no Home, owner
+     decision 2026-12-20);
    - when the tab in use disappears (the admin took a right away, the last
      opened view is stored in localStorage, a link opened it) the app moves to
      the first visible content tab, Home only when there is none.
@@ -49,10 +50,10 @@
   const VIEWER_VIEWS = ["coding", "agreement", "coverage", "reproduction"];
 
   /* an AUTHOR (a paper's author, invited into a separate workspace that holds only
-     their papers) sees the Coding and Harmonization tabs, Settings and Home (the way
-     to leave the project) - whatever tasks the row carries.  Every other tab,
+     their papers) sees the Coding and Harmonization tabs and Settings - whatever
+     tasks the row carries.  Every other tab, Home (owner decision 2026-12-20) and
      Scheme included, is hidden; an unknown view is hidden too. */
-  const AUTHOR_VIEWS = ["home", "coding", "coverage", "settings"];
+  const AUTHOR_VIEWS = ["coding", "coverage", "settings"];
 
   let last = null;   // the last online status payload
 
