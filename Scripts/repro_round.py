@@ -327,6 +327,41 @@ def _norm_text(t):
             .replace(" ", " "))
 
 
+# A study whose report of record is not its paper text (owner decision): the documents are
+# read from the REAL project folder Datasets/<Key>/ at check time, so an agent cannot add one.
+REPORT_OF_RECORD = {
+    # Q-OWN-1220-F26 (2026-12-20): the deposit is the study's data; the deposited results
+    # workbook is the report, the slide deck an earlier interim analysis.
+    "Fendt (2026)": ["Fendt (2026) - combined_results_processed.xlsx"],
+}
+
+
+def report_of_record_text(key):
+    """Text of the owner-named report documents of `key` (xlsx cells: as stored and rounded
+    to 2 and 3 decimals), appended to the paper text the paper values are searched in."""
+    out = []
+    for name in REPORT_OF_RECORD.get(key, []):
+        p = os.path.join(ROOT, "Datasets", key, name)
+        if not os.path.isfile(p):
+            continue
+        if p.lower().endswith((".xlsx", ".xlsm")):
+            import openpyxl
+            wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+            for ws in wb.worksheets:
+                ws.reset_dimensions()  # a stored dimension of A1 would hide every other cell
+                for row in ws.iter_rows(values_only=True):
+                    for v in row:
+                        if isinstance(v, bool) or v is None:
+                            continue
+                        if isinstance(v, (int, float)):
+                            out += [str(v), "%.2f" % v, "%.3f" % v]
+                        else:
+                            out.append(str(v))
+        else:
+            out.append(open(p, encoding="utf-8", errors="replace").read())
+    return "\n".join(out)
+
+
 def paper_value_found(value, text):
     v = _norm_text(str(value)).strip()
     if not v:
@@ -510,6 +545,7 @@ def check(key, keep=False):
     if findings is not None:
         text_p = os.path.join(ROOT, "Text", key + ".txt")
         text = _norm_text(open(text_p, encoding="utf-8", errors="replace").read()) if os.path.isfile(text_p) else ""
+        text += "\n" + _norm_text(report_of_record_text(key))
         cells = findings.get("cells") or []
         pv = [c for c in cells if paper_value_found(c.get("paper_value"), text)]
         rv = [c for c in cells if c.get("reproduced_value") not in (None, "")
