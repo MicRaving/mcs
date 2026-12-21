@@ -122,7 +122,9 @@ def is_uncontrolled_within(dv):
     """
     if str(dv.get("contrast_type")).strip() not in ("4", "4.0"):
         return False
-    return any(_PRE_SIDE.search(str(dv.get(k) or "")) for k in ("group1_label", "group2_label"))
+    # the pretest side is named by a label OR by a coded ``pre`` / ``change`` timepoint, exactly as
+    # in :func:`is_pre_post_contrast` (a label-only test let timepoint-coded rows into the pools)
+    return is_pre_post_contrast(dv)
 
 
 # ---------------------------------------------------------------------------

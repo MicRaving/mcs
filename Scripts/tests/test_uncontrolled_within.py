@@ -24,6 +24,16 @@ def test_which_rows_have_no_control(g1, g2, uncontrolled):
     assert not CT.is_uncontrolled_within({**dv, "contrast_type": 1})
 
 
+def test_a_pretest_named_only_by_the_timepoint_is_uncontrolled():
+    """Moravec et al. (2020) training rows: labels "X (after training)" / "X (before training)" do
+    not match the label patterns, the coded timepoint_2 = pre does - the row follows the switch."""
+    dv = {"contrast_type": 4, "group1_label": "Flagged (after training)",
+          "group2_label": "Flagged (before training)", "timepoint_1": "post", "timepoint_2": "pre"}
+    assert CT.is_uncontrolled_within(dv) is True
+    assert CT.is_uncontrolled_within({**dv, "timepoint_2": None}) is False
+    assert CT.is_uncontrolled_within({**dv, "contrast_type": 1}) is False
+
+
 @pytest.mark.parametrize("switch, expected", [("", [2]), ("1", [1, 2])])
 def test_the_switch_covers_single_rows(tmp_path, monkeypatch, switch, expected):
     extraction = tmp_path / "Extraction"
