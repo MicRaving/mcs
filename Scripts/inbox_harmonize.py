@@ -264,7 +264,10 @@ def _content_hash(path):
 
 def _run(cmd, cwd, timeout, env_extra=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
-    env["PYTHONPYCACHEPREFIX"] = os.path.join(cwd if os.path.isdir(cwd) else ".", "__pyc__")
+    # never inside the dataset folder (cwd is Datasets/<Key>/ for the harmonizer run):
+    # the bytecode cache goes to <project>/temp/pycache, as AGENTS.md prescribes
+    env["PYTHONPYCACHEPREFIX"] = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "temp", "pycache")
     env.update(env_extra or {})
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
