@@ -281,7 +281,8 @@ def _read_csv(path):
 
 def structural_checks(folder, key, problems, warnings, info):
     """The harmonizer contract that the audits do not cover."""
-    import numpy as np
+    import numpy as np  # noqa: F401  (kept for callers that patch it)
+    import pandas as pd
     P = product_paths(os.path.dirname(os.path.dirname(folder)), key)
     harm = _read_csv(P["harmonized"])
     info["rows"], info["cols"] = int(harm.shape[0]), int(harm.shape[1])
@@ -298,7 +299,9 @@ def structural_checks(folder, key, problems, warnings, info):
     else:
         for c in dv + cov:
             col = harm[c]
-            if not np.issubdtype(col.dtype, np.number) or col.notna().sum() == 0:
+            # pandas >= 3 reads text columns as StringDtype, which np.issubdtype cannot interpret
+            if not pd.api.types.is_numeric_dtype(col.dtype) or pd.api.types.is_bool_dtype(col.dtype) \
+                    or col.notna().sum() == 0:
                 continue
             tw = c + "_01"
             if tw not in harm.columns:
