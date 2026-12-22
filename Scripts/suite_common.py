@@ -102,6 +102,9 @@ SPEC_COLS = [
     # Response bias, the SDT criterion c = -0.5 * [z(hit) + z(false alarm)]
     # (hit = true_score, false alarm = 1 - fake_score on the oriented scale).
     "criterion_score", "criterion_var",
+    # Additional participant-data measures of the same contrast (Q-OWN-1222-I1):
+    # the plain difference on the 0-1 scale and d'.  ``effect`` is Hedges' g.
+    "md_raw", "md_raw_var", "dprime", "dprime_var",
 ]
 
 # ---------------------------------------------------------------------------
@@ -1917,7 +1920,8 @@ SDT_ARM_CONTRAST_SOURCE = "sdt_participant_delta_arm_contrast"
 SDT_LEVEL_SOURCE = "sdt_participant_mean"
 
 _SDT_COMP_COLS = ("true_score", "true_var", "fake_score", "fake_var",
-                  "criterion_score", "criterion_var")
+                  "criterion_score", "criterion_var",
+                  "md_raw", "md_raw_var", "dprime", "dprime_var")
 
 
 def _analysis_module(name):
@@ -1941,7 +1945,7 @@ def _reanalysis_sdt_frames(no_excl):
     reanalysis' own run.
 
     Returns ``(disc, did, level, res)`` where ``disc`` is the per
-    (study x artifact x domain x timepoint) intervention-vs-control Δd′ frame with
+    (study x artifact x domain x timepoint) intervention-vs-control frame (Hedges' g) with
     a ``bucket`` column, ``did`` is ``reanalysis.build_did(disc)`` and ``level`` is
     the arm-pooled discrimination level (auxiliary).
     """
@@ -2164,18 +2168,18 @@ def _sdt_spec_rows(disc, did, level, excl, comps):
             rows.append(_sdt_effect_row(
                 r, "post_all", excl, comps, metric="d_sdt",
                 source=SDT_ARM_CONTRAST_SOURCE,
-                note="intervention-vs-control delta d'"))
+                note="intervention-vs-control Hedges' g of discrimination"))
         elif bucket == "followup":
             rows.append(_sdt_effect_row(
                 r, "persistence_all", excl, comps, metric="d_sdt",
                 source=SDT_ARM_CONTRAST_SOURCE,
-                note="intervention-vs-control delta d' (follow-up)"))
+                note="intervention-vs-control Hedges' g of discrimination (follow-up)"))
     for _, r in did.iterrows():
         rows.append(_sdt_effect_row(
             r, "did_all", excl, comps, metric="d_sdt_did",
             source=SDT_ARM_CONTRAST_SOURCE, is_did=True,
-            did_basis="did_IG_minus_CG_delta_d",
-            note="pretest-corrected intervention-vs-control delta d'"))
+            did_basis="did_IG_minus_CG_delta_g",
+            note="pretest-corrected intervention-vs-control Hedges' g of discrimination"))
     for _, r in level.iterrows():
         bucket = str(r.get("bucket") or "")
         if bucket == "post":
@@ -2198,8 +2202,10 @@ def build_sdt_specs(datasets_limit=None, out=None):
     participant-level melt; they are generated **from ``reanalysis.collect_datasets``
     itself**, the one code path that produces ``Results/reanalysis.xlsx``:
 
-    * ``post_all`` / ``persistence_all`` = the intervention-vs-control Δd′ cell
-      (``d'_treatment - d'_control``) at the immediate posttest / follow-up;
+    * ``post_all`` / ``persistence_all`` = the intervention-vs-control cell at the
+      immediate posttest / follow-up: Hedges' g of the difference between belief in
+      true and in false items (Q-OWN-1222-I1), with ``md_raw`` (0-1 scale) and
+      ``dprime`` as additional measures;
     * ``did_all`` = ``reanalysis.build_did(disc)`` (pretest-corrected change in the
       arm contrast, independent pre/post samples);
     * ``discrimination_level_*`` = the auxiliary arm-pooled level.
@@ -2481,6 +2487,9 @@ def _specs_stale(path, layer="meta"):
     try:
         if layer == "meta" and not _specs_has_cols(path, ("r_used", "one_sided", "randomisation",
                                                       "quality_concern", "paradigm")):
+            return True
+        # Q-OWN-1222-I1: an arm-contrast table without ``md_raw`` still holds d' as the effect.
+        if layer == "sdt" and not _specs_has_cols(path, ("md_raw", "dprime")):
             return True
         return os.path.getmtime(path) < _newest_spec_input_mtime(layer)
     except OSError:

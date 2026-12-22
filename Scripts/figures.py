@@ -446,7 +446,7 @@ def fig_intervention_types(specs, layer, spec="post_all"):
 
 
 def fig_sdt_components(specs, layer, spec):
-    """SDT layer: true score, fake score and response bias (replaces PET-PEESE)."""
+    """SDT layer: the additional measures and components (replaces PET-PEESE)."""
     if layer != "sdt":
         return None
     rows = PB.sdt_component_rows(specs, layer, spec, "on")
@@ -457,13 +457,13 @@ def fig_sdt_components(specs, layer, spec):
         return None
     d = PB.select(specs, layer, spec, "on")
     overall = SC.dl_random(d["effect"], d["var"]) if len(d) else None
-    title, sub = ("True score, fake score and response bias (criterion c)", "")
+    title, sub = ("Additional measures of the re-analysis", "")
     if overall and np.isfinite(overall["est"]) and np.isfinite(overall["lo"]):
         t2, sub = FS.title_line(layer, spec, overall["k"], overall["est"], overall["lo"],
-                                overall["hi"], estimator="discrimination (DL)")
-        title = f"{t2}: true score, fake score, response bias"
+                                overall["hi"], estimator="Hedges' g (DL)")
+        title = f"{t2}: additional measures"
     fig = FS.forest_figure(items, None, title, sub,
-                           "Mean endorsement (0–1) · response bias (criterion c)")
+                           "Difference and scores: 0–1 scale · d′ and c: z units")
     return save(fig, f"sdtcomponents_{layer}_{spec}")
 
 

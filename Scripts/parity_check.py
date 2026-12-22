@@ -260,7 +260,7 @@ def _check_sdt_headlines():
                 sev="workbook")
             add(f"sdt/{spec} three_est vs reanalysis.xlsx",
                 res.get("three_est"), row.get("three_est"), tol=1e-6, sev="workbook")
-        # SDT Δd' pooled directly from the Discrimination sheet
+        # SDT headline (Hedges' g) pooled directly from the Discrimination sheet
         if disc is not None and len(disc):
             bucket = {"post_all": "post", "persistence_all": "followup", "did_all": "did"}[spec]
             sub = disc[disc["bucket"].astype(str) == bucket]
@@ -270,7 +270,7 @@ def _check_sdt_headlines():
                 dep = SC.pool_dependence(sub["d"], sub["vi"], sub["cluster_id"], sub["study_key"])
                 add(f"sdt/{spec} k vs Discrimination sheet", res.get("dl_k"), dep.get("dl_k"),
                     sev="workbook")
-                add(f"sdt/{spec} Δd' vs Discrimination sheet",
+                add(f"sdt/{spec} g vs Discrimination sheet",
                     res.get("three_est"), dep.get("three_est"), tol=1e-6, sev="workbook")
 
 

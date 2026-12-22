@@ -14,6 +14,7 @@ import study_exclusions as SE
 from agreement_lib import _agreement_index, reliability_rows
 from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_metric, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
 from contract import DEFAULT_PREPOST_R
+from stat_core import SDT_DEFAULT_ITEMS as _SDT_ITEMS
 from statslib import _bayes_three_level, _bayes_three_level_meta, _dl_pool, _mat_inv, _resolve_bayes_priors, _study_level, _t_ppf, _t_sf, _two_level_components, _wls_cluster, typical_variance, _chi2_sf, dl_random as _dl_full, three_level_moderator
 from studio_lib import _norm, _values, load_extraction
 from studio_state import S, paper_keys
@@ -748,6 +749,19 @@ def _apa_freq_models(rows, layer):
         "estimand": "intervention-vs-control" if layer == "sdt" else "reported effect",
     }
 
+def _sdt_additional(rows):
+    """[(name, pooled)] of the additional measures of the re-analysis (Q-OWN-1222-I1)."""
+    out = []
+    for name, est, var in (("difference on the 0–1 scale", "md_raw", "md_raw_var"),
+                           ("d′", "dprime", "dprime_var"),
+                           ("response bias c", "criterion_score", "criterion_var")):
+        sel = [{**r, "effect": r[est], "var": r[var]} for r in rows
+               if r.get(est) is not None and r.get(var)]
+        if sel:
+            out.append((name, _pool_rows(sel, "sdt")))
+    return out
+
+
 def _apa_fit_design(y, v, groups, X, terms, model, priors, k_by_term=None, clusters=None):
     """Meta-regression for a prepared design matrix: three-level, frequentist (REML) or Bayesian.
 
@@ -1425,7 +1439,7 @@ def _apa_context(payload):
                "text in the screening list. Excluded studies are not pooled.")
 
     if layer == "sdt":
-        refs.add("hautus")
+        refs.update(("hautus", "hedges"))
         extraction = (
             "The effects of this analysis were computed from the participant data of studies "
             "with public datasets, not from reported statistics. Outcomes were rescaled to "
@@ -1516,16 +1530,21 @@ def _apa_context(payload):
                "sampling variance (Higgins & Thompson, 2002; Cheung, 2014; Assink & Wibbelink, "
                "2016).")
     if layer == "sdt":
-        method("Signal-detection estimand",
-               "The outcome is discrimination, d′ = z(HR) − z(FAR), where HR is the hit "
-               "rate for true items and FAR the false-alarm rate for false items. d′ was "
-               "computed per participant, with the log-linear correction of Hautus (1995), and "
-               "averaged within arm; where participants were not identified it was computed from "
-               "the arm's rates with a delta-method variance. The pooled effect is Δd′, "
-               "the d′ of the intervention arm minus that of the no-misinformation-intervention "
-               "control arm. Studies without such a control arm do not enter it. Because "
-               "Δd′ is computed from the data of studies with public datasets, tests for "
-               "publication bias were not applied to it; the components are reported instead.")
+        method("Discrimination estimand",
+               "The outcome is discrimination: each participant's belief in true items minus "
+               "their belief in false items, on the 0–1 scale. The pooled effect is Hedges' g "
+               "of this difference between the intervention arm and the "
+               "no-misinformation-intervention control arm (Hedges, 1981). It has the same unit "
+               "as the effects of the meta-analysis of reported statistics, but it rests on "
+               "fewer studies. Where participants were not identified, true and false items were "
+               "treated as independent samples. Studies without such a control arm do not enter. "
+               "Three additional measures were computed from the same contrasts: the difference "
+               "between arms on the 0–1 scale, d′ = z(HR) − z(FAR), and the response bias "
+               "c = −0.5[z(HR) + z(FAR)]. HR is the hit rate for true items and FAR the "
+               "false-alarm rate for false items. Both rates received the log-linear correction "
+               f"of Hautus (1995). Where the number of items was unknown, {_SDT_ITEMS} items were "
+               "assumed. Because these effects come from the data of studies with public "
+               "datasets, tests for publication bias were not applied to them.")
 
     if moderator_names:
         method("Moderator analyses",
@@ -1666,7 +1685,8 @@ def _apa_context(payload):
                         "deviations = 0."})
             _bf_study = bp.get("bf01_study")
             bayes_paras.append(
-                ("The posterior mean of " + ("Δd′" if layer == "sdt" else
+                ("The posterior mean of " + ("the pooled effect on discrimination (Hedges' g)"
+                                             if layer == "sdt" else
                                              "the pooled standardised effect")
                  + f" was {_ap_num(bp['est'])}, 95% CrI {_ap_ci(bp['lo'], bp['hi'])}, with "
                    f"total τ = {_ap_num(bp['tau'], 3)} (Bayesian three-level model; {size_txt})."
@@ -1718,7 +1738,7 @@ def _apa_context(payload):
                 "rows": table, "note": note})
             if math.isfinite(float(dep.get("three_est", math.nan))):
                 lead = (f"The pooled intervention effect on discrimination was "
-                        f"Δd′ = {_ap_num(dep['three_est'])}" if layer == "sdt" else
+                        f"g = {_ap_num(dep['three_est'])}" if layer == "sdt" else
                         f"The pooled standardised effect was {_ap_num(dep['three_est'])}")
                 synth_paras.append(
                     f"{lead}, SE = {_ap_num(dep.get('three_se'), 3)}, 95% CI "
@@ -1728,6 +1748,14 @@ def _apa_context(payload):
                     f"{_ap_num(dep.get('rve_est'))}, 95% CI "
                     f"{_ap_ci(dep.get('rve_lo'), dep.get('rve_hi'))}, and the DerSimonian–Laird "
                     f"estimate {_ap_num(dl['est'])}, 95% CI {_ap_ci(dl['lo'], dl['hi'])}.")
+                extra = _sdt_additional(rows) if layer == "sdt" else []
+                if extra:
+                    synth_paras.append(
+                        "Additional measures of the same contrasts (multilevel model, "
+                        "intervention minus control): " + "; ".join(
+                            f"{name} {_ap_num(p['three_est'])}, 95% CI "
+                            f"{_ap_ci(p['three_lo'], p['three_hi'])}" for name, p in extra)
+                        + ". A positive c means more conservative responding.")
         if "heterogeneity" in analyses:
             var = freq["variance"]
             q = _dl_full([r["effect"] for r in rows], [r["var"] for r in rows])["q"]
@@ -2060,22 +2088,26 @@ def _apa_context(payload):
 
     if "bias" in analyses and layer == "sdt" and use_stored:
         # For the SDT layer the meta publication-bias battery is not meaningful;
-        # report the decomposition into true score, fake score and response bias
-        # (discrimination is already the pooled effect in the synthesis table).
+        # report the additional measures and the components instead
+        # (Hedges' g is already the pooled effect in the synthesis table).
         comps = stored("pb_sdt_components.csv")
         if comps:
             t = [dict({"Component": c.get("component"), "k": _n(c.get("k")),
                        "Studies": _n(c.get("n_studies"))}, **est_ci(c)) for c in comps]
-            para = ("Table values are intervention-minus-control differences. The true score is "
+            para = ("These measures are additional to the pooled Hedges' g. "
+                    "Table values are intervention-minus-control differences. The difference on "
+                    "the 0–1 scale is the change in belief in true minus belief in false items. "
+                    "d′ is the signal-detection measure of the same ability. The true score is "
                     "the mean outcome on true items and the fake score the mean outcome on false "
                     "items, both on a 0–1 scale on which higher is correct (for false items: "
                     "more rejection). The response bias is criterion c = −0.5[z(HR) + "
                     "z(FAR)]; a positive difference means more conservative responding.")
             results.append({
-                "heading": "Signal-detection components", "paragraphs": [para],
-                "tables": [{"title": "True Score, Fake Score and Response Bias",
+                "heading": "Additional measures and components", "paragraphs": [para],
+                "tables": [{"title": "Additional Measures: 0–1 Difference, d′, Response Bias and "
+                                     "Component Scores",
                             "columns": ["Component", "k", "Studies", "Estimate", "95% CI"],
-                            "rows": t, "note": dl_note}]})
+                            "rows": t, "note": "Multilevel (REML) estimates."}]})
     elif "bias" in analyses and layer != "sdt" and use_stored:
         bias_rows = stored("pb_publication_bias.csv")
         if bias_rows:

@@ -217,7 +217,7 @@ def api_analysis_pooled():
         # C1: label every synthesis row with its estimand so the front end never
         # presents the arm-pooled discrimination level as the intervention effect.
         # W6-AN: the label is now LAYER-SPECIFIC — meta = reported standardised
-        # effect (Hedges g), sdt = discrimination difference d' = z(HR) - z(FAR).
+        # effect (Hedges g), sdt = Hedges g of discrimination from participant data.
         "spec_label": _APA_SPEC.get(spec, spec),
         "estimand": spec_estimand(layer, spec),
         "auxiliary": spec in SDT_AUXILIARY_SPECS,
@@ -235,7 +235,7 @@ def api_analysis_moderate():
     moderators = [m for m in (payload.get("moderators") or []) if m in kind_of]
     interactions = [(a, b) for a, b in (payload.get("interactions") or [])
                     if a in moderators and b in moderators and a != b]
-    # SDT layer: the re-analysis can target the discrimination index (default)
+    # SDT layer: the re-analysis can target Hedges' g of discrimination (default)
     # or one of its decomposition components.
     outcome = (payload.get("outcome") or "effect").strip()
     ycol, vcol = {

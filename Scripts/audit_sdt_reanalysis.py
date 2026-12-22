@@ -1,12 +1,12 @@
-"""W6-SDT: independent audit of the SDT discrimination (d') re-analysis pipeline.
+"""W6-SDT: independent audit of the participant-data (SDT) re-analysis pipeline.
 
 Verifies, end to end and from the raw harmonized files:
 
 1. **Hand reproduction** -- for every ``Discrimination`` row (intervention effect)
    and ``Discrimination_level`` row, the melt + orientation reversal + arm split +
-   per-participant d' is recomputed from ``<Key> - harmonized.csv`` +
+   Hedges' g, 0-1 difference, d' and response bias c are recomputed from ``<Key> - harmonized.csv`` +
    ``<Key> - harmonized_variables.csv`` (without calling
-   ``reanalysis.collect_datasets``) and compared with the sheet.
+   ``reanalysis.collect_datasets`` or the shared estimators) and compared with the sheet.
 2. **Polarity/veracity handling** -- per cell, the true- and false-veracity DVs
    that feed it and their ``dv_polarity``/``veracity``; counts of
    (a) cells whose false side contains a blank-polarity DV (correct-rejection
@@ -66,50 +66,79 @@ def _probit(p, n=None):
     return norm.ppf(np.clip(a, EPS, 1 - EPS))
 
 
-def _dprime(hr, cr, n=None, n_fa=None):
-    return _probit(hr, n=n) - _probit(1.0 - cr, n=n if n_fa is None else n_fa)
+ITEMS_ASSUMED = 10        # owner decision Q-OWN-1222-I1, stated here independently
 
 
-def cell_dprime(g):
-    """Replicate reanalysis._cell_dprime; also report which branch produced vi."""
+def _n_items(rows):
+    """Items behind the mean of these columns of one participant."""
+    stated = [float(x) for x in rows["n_items"]] if "n_items" in rows.columns else []
+    if stated and all(np.isfinite(x) and x > 0 for x in stated):
+        return sum(stated)
+    return max(len(rows), ITEMS_ASSUMED)
+
+
+def cell_stats(g):
+    """Recompute reanalysis._cell_dprime from its definition, without its code.
+
+    Returns (mean, SD, n, variance of the mean) of the true-minus-false difference and
+    (mean, variance of the mean) of d' and of c, plus the branch behind them.
+    """
     ver = g["veracity"].astype(str).str.strip().str.lower()
-    t = g.loc[ver == "true", "value_0_1"]
-    fa = g.loc[ver == "false", "value_0_1"]
-    if not (len(t) and len(fa)):
+    g = g[g["value_0_1"].notna()]
+    t, f = g[ver.reindex(g.index) == "true"], g[ver.reindex(g.index) == "false"]
+    if not (len(t) and len(f)):
         return None
-    dd = var = None
-    n_pid = 0
+    out = dict(n_true=len(t), n_false=len(f))
+    people = {}
     if "pid" in g.columns:
-        tv = g.loc[ver == "true", ["pid", "value_0_1"]].dropna()
-        fv = g.loc[ver == "false", ["pid", "value_0_1"]].dropna()
-        if len(tv) and len(fv):
-            tm = tv.groupby("pid")["value_0_1"].mean()
-            fm = fv.groupby("pid")["value_0_1"].mean()
-            nt = tv.groupby("pid").size()
-            nf = fv.groupby("pid").size()
-            common = tm.index.intersection(fm.index)
-            if len(common) >= 2:
-                dps = np.array([_dprime(tm[p], fm[p], n=int(nt.get(p, 1)),
-                                        n_fa=int(nf.get(p, 1))) for p in common], float)
-                dps = dps[np.isfinite(dps)]
-                if len(dps) >= 2:
-                    dd = float(np.mean(dps))
-                    var = float(np.var(dps, ddof=1) / len(dps))
-                    n_pid = len(dps)
-    branch = "participant" if dd is not None else "aggregate"
-    if dd is None:
-        hr, cr = float(t.mean()), float(fa.mean())
-        dd = _dprime(hr, cr, n=len(t), n_fa=len(fa))
-        zhr, zfar = float(_probit(hr)), float(_probit(1.0 - cr))
-        phi = lambda z: math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
-        v_hr = float(t.var(ddof=1)) / max(len(t), 1)
-        v_cr = float(fa.var(ddof=1)) / max(len(fa), 1)
-        var = v_hr / (phi(zhr) ** 2) + v_cr / (phi(zfar) ** 2)
-        n_pid = int(min(len(t), len(fa)))
-    if np.isfinite(dd) and np.isfinite(var) and var > 0:
-        return dict(d=dd, vi=var, n_true=len(t), n_false=len(fa), n_pid=n_pid,
-                    branch=branch)
-    return None
+        for side, rows in (("t", t), ("f", f)):
+            for pid, r in rows[rows["pid"].notna()].groupby("pid"):
+                people.setdefault(pid, {})[side] = (
+                    sum(r["value_0_1"]) / len(r), _n_items(r))
+    people = [p for p in people.values() if len(p) == 2]
+    if len(people) >= 2:
+        zh = _probit([p["t"][0] for p in people], [p["t"][1] for p in people])
+        zf = _probit([1.0 - p["f"][0] for p in people], [p["f"][1] for p in people])
+        diff = np.array([p["t"][0] - (1.0 - p["f"][0]) for p in people])
+        n = len(people)
+        out.update(branch="participant", n_pid=n, diff=np.average(diff),
+                   sd=pd.Series(diff).std(), n_eff=n, diff_v=pd.Series(diff).var() / n,
+                   dp=np.average(zh - zf), dp_v=pd.Series(zh - zf).var() / n,
+                   c=np.average(-(zh + zf) / 2), c_v=pd.Series(-(zh + zf) / 2).var() / n)
+    else:
+        a, b = t["value_0_1"], f["value_0_1"]
+
+        def items(rows):
+            k = rows["n_items"] if "n_items" in rows.columns else pd.Series(np.nan, rows.index)
+            return float(k.where(k > 0).fillna(ITEMS_ASSUMED).sum())
+
+        def z_and_var(mean, var, n):
+            # numerical slope of the corrected z instead of the closed form
+            h = 1e-6
+            z = float(_probit(mean, n))
+            return z, var * (float(_probit(mean + h, n) - _probit(mean - h, n)) / (2 * h)) ** 2
+
+        va, vb = a.var() / len(a), b.var() / len(b)
+        zh, vh = z_and_var(a.mean(), va, items(t))
+        zf, vf = z_and_var(1.0 - b.mean(), vb, items(f))
+        sd = math.sqrt(a.var() + b.var()) if np.isfinite(va + vb) else np.nan
+        out.update(branch="aggregate", n_pid=min(len(a), len(b)), diff=a.mean() - (1.0 - b.mean()),
+                   sd=sd, n_eff=(sd ** 2 / (va + vb) if va + vb > 0 else np.nan), diff_v=va + vb,
+                   dp=zh - zf, dp_v=vh + vf, c=-(zh + zf) / 2, c_v=(vh + vf) / 4)
+    return out if np.isfinite(out["diff_v"]) else None
+
+
+def arm_contrast(a, b):
+    """Hedges' g (own formula) and the plain differences of two cells; None at SD 0."""
+    if not (a["sd"] > 1e-10 and b["sd"] > 1e-10):
+        return None
+    n1, n2 = a["n_eff"], b["n_eff"]
+    pooled = math.sqrt(((n1 - 1) * a["sd"] ** 2 + (n2 - 1) * b["sd"] ** 2) / (n1 + n2 - 2))
+    d = (a["diff"] - b["diff"]) / pooled * (1 - 3 / (4 * (n1 + n2) - 9))
+    return dict(hand_d=d, hand_vi=1 / n1 + 1 / n2 + d * d / (2 * (n1 + n2)),
+                hand_md_raw=a["diff"] - b["diff"], hand_md_raw_var=a["diff_v"] + b["diff_v"],
+                hand_dprime=a["dp"] - b["dp"], hand_dprime_var=a["dp_v"] + b["dp_v"],
+                hand_criterion_score=a["c"] - b["c"], hand_criterion_var=a["c_v"] + b["c_v"])
 
 
 def _blank(pol):
@@ -159,6 +188,8 @@ def build_cells(study_key, folder):
         return [], []
     if "condition" not in d.columns and "condition_raw" in d.columns:
         d = d.rename(columns={"condition_raw": "condition"})
+    if "study_key" not in d.columns:
+        d["study_key"] = study_key
     dvcols = [c for c in d.columns if str(c).startswith("dv_") and str(c).endswith("_01")]
     dvcols = [c for c in dvcols
               if not (DR.is_non_outcome(meta.get(str(c)[:-3], ("", "", "", ""))[0])
@@ -180,6 +211,7 @@ def build_cells(study_key, folder):
     long["veracity"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[1])
     long["timepoint"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[2])
     long["polarity"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[3])
+    long["n_items"] = long["dv"].map(lambda v: float(meta[v][4]) if v in meta else np.nan)
     # same defensive difference-score drop as reanalysis.collect_datasets
     if RA._DROP_MISLABELED_DIFF:
         _ver_tf = long["veracity"].astype(str).str.strip().str.lower().isin(["true", "false"])
@@ -219,19 +251,21 @@ def build_cells(study_key, folder):
     for (key, art, dom, tp), g in long.groupby(
             ["study_key", "artifact", "dv_domain", "timepoint"], dropna=False):
         info = _cell_dv_info(g)
-        lvl = cell_dprime(g)
-        if lvl is not None:
+        lvl = cell_stats(g)
+        if lvl is not None and lvl["sd"] > 1e-10:
             level_cells.append(dict(study_key=key, artifact=art, dv_domain=dom,
-                                    timepoint=tp, hand_d=lvl["d"], hand_vi=lvl["vi"],
+                                    timepoint=tp, hand_d=lvl["diff"], hand_vi=lvl["diff_v"],
+                                    hand_dprime=lvl["dp"], hand_dprime_var=lvl["dp_v"],
                                     branch=lvl["branch"], **info))
         gi = g[g["_role"] == "intervention"]
         gc = g[g["_role"].isin(SC.COND_CONTROL_ROLES)]
-        ri = cell_dprime(gi)
-        rc = cell_dprime(gc)
-        if ri is None or rc is None:
+        ri = cell_stats(gi)
+        rc = cell_stats(gc)
+        eff = arm_contrast(ri, rc) if ri and rc else None
+        if eff is None:
             continue
         effect_cells.append(dict(study_key=key, artifact=art, dv_domain=dom, timepoint=tp,
-                                 hand_d=ri["d"] - rc["d"], hand_vi=ri["vi"] + rc["vi"],
+                                 **eff,
                                  hand_n_treat=ri["n_pid"], hand_n_control=rc["n_pid"],
                                  branch=("participant" if ri["branch"] == rc["branch"] == "participant"
                                          else "aggregate"),
@@ -261,7 +295,14 @@ def compare(hand, sheet, kind):
     both = merged[merged["_merge"] == "both"].copy()
     both["d_diff"] = (both["hand_d"] - both["d"]).abs()
     both["vi_rel"] = (both["hand_vi"] - both["vi"]).abs() / both["vi"].replace(0, np.nan)
-    mism = both[(both["d_diff"] > 1e-6) | (both["vi_rel"] > 1e-6)]
+    bad = (both["d_diff"] > 1e-6) | (both["vi_rel"] > 1e-6)
+    for c in ("md_raw", "md_raw_var", "dprime", "dprime_var", "criterion_score", "criterion_var"):
+        if "hand_" + c in both.columns and c in both.columns:
+            off = (both["hand_" + c] - both[c]).abs() > 1e-6 * (1 + both[c].abs())
+            if off.any():
+                print(f"    {c}: {int(off.sum())} cell(s) differ")
+            bad |= off
+    mism = both[bad]
     print(f"  {kind}: hand={len(h)} sheet={len(s)} matched={len(both)} "
           f"only_hand={int((merged['_merge'] == 'left_only').sum())} "
           f"only_sheet={int((merged['_merge'] == 'right_only').sum())} "

@@ -74,7 +74,7 @@ ANALYSIS_TABLES = [
     ("spec_inventory", "pb_spec_inventory.csv", "Spec inventory"),
     ("specs_excluded", "meta_did_excluded.csv", "Excluded (quality guard)"),
     ("condition_audit", "sdt_condition_audit.csv", "SDT condition audit"),
-    ("sdt_components", "pb_sdt_components.csv", "SDT components"),
+    ("sdt_components", "pb_sdt_components.csv", "Additional measures of the re-analysis"),
 ]
 
 ANALYSIS_RUN_KINDS = {
@@ -90,7 +90,8 @@ ANALYSIS_RUN_KINDS = {
             "build_sdt_participant.py"],
     # The SDT multiverse suite (also writes ``temp/sdt_specs.csv``).  Kept as its
     # own kind: its canonical ``effect`` is the standardised linear twin
-    # (HR − FAR)/SD, a DIFFERENT estimand from the intervention Δd′ the app's
+    # (HR − FAR)/SD without the small-sample correction and with a participant-matched
+    # DiD, a different estimator from the Hedges' g the app's
     # pools/reports use (suite_common.build_sdt_specs, matching reanalysis.xlsx),
     # so running it deliberately switches the app's SDT spec.  See the W2-app note.
     "multiverse": ["analysis_multiverse_sdt.py"],
@@ -1306,7 +1307,7 @@ def _sdt_spec_path():
 
     Delegates to ``suite_common.sdt_spec_path`` when the pipeline modules are
     importable, so the app and ``publication_bias``/``parity_check`` read the SAME
-    file (W2-parity).  Preference: the **intervention Δd′** arm contrast
+    file (W2-parity).  Preference: the **Hedges' g** arm contrast
     (``suite_common.build_sdt_specs``, ``source``
     ``sdt_participant_delta_arm_contrast``, matching ``Results/reanalysis.xlsx``)
     over the multiverse suite's standardised linear twin (``analysis_multiverse_sdt``'s
@@ -1330,11 +1331,11 @@ def _sdt_spec_path():
         except OSError:
             return False
 
-    def is_delta_dprime(p):
+    def is_arm_contrast(p):
         return _sdt_spec_source(p) == "sdt_participant_delta_arm_contrast"
 
-    if (has_comp(canon) and not is_delta_dprime(canon)
-            and has_comp(fallback) and is_delta_dprime(fallback)):
+    if (has_comp(canon) and not is_arm_contrast(canon)
+            and has_comp(fallback) and is_arm_contrast(fallback)):
         return fallback
     if not has_comp(canon) and has_comp(fallback):
         return fallback
@@ -1539,6 +1540,8 @@ def _spec_rows():
             "true_score": _num("true_score"), "true_var": _num("true_var"),
             "fake_score": _num("fake_score"), "fake_var": _num("fake_var"),
             "criterion_score": _num("criterion_score"), "criterion_var": _num("criterion_var"),
+            "md_raw": _num("md_raw"), "md_raw_var": _num("md_raw_var"),
+            "dprime": _num("dprime"), "dprime_var": _num("dprime_var"),
             "effect": eff, "var": var})
     _MOD_CACHE.update(specs=frames, specs_at=now, specs_key=src_key)
     return frames
@@ -2320,7 +2323,7 @@ def _robustness_combined(layer, spec, exclusions):
 
     For the SDT layer the meta-layer publication-bias battery is not meaningful
     (the effect is a within-person discrimination index), so it is replaced by the
-    decomposition into true score, fake score and response bias (criterion c).
+    additional measures (0-1 difference, d', response bias c, true and fake score).
     """
     temp = os.path.join(S.ROOT, "temp")
     _, ex = _sel_rows(os.path.join(temp, "pb_exclusions_onoff.csv"), layer, spec, exclusions)
@@ -2338,7 +2341,7 @@ def _robustness_combined(layer, spec, exclusions):
     if layer == "sdt":
         _, sd = _sel_rows(os.path.join(temp, "pb_sdt_components.csv"), layer, spec, exclusions)
         for r in sd:
-            add("SDT components", str(r.get("component")), r.get("k"), r.get("est"),
+            add("Additional measures", str(r.get("component")), r.get("k"), r.get("est"),
                 _fmt_ci(r.get("lo"), r.get("hi")), "", "")
     else:
         _, pb = _sel_rows(os.path.join(temp, "pb_publication_bias.csv"), layer, spec, exclusions)
@@ -3053,8 +3056,9 @@ def _tables_stale_flag():
     return False
 
 _APA_LAYER = {"meta": "meta-analysis of reported effects",
-              # C1: the SDT layer's headline is the intervention-vs-control Δd′.
-              "sdt": "signal-detection re-analysis (intervention effect on discrimination, Δd′)"}
+              # The SDT layer's headline is Hedges' g (Q-OWN-1222-I1).
+              "sdt": "re-analysis of participant data (intervention effect on discrimination, "
+                     "Hedges' g)"}
 
 _APA_SPEC = {
     "post_all": "immediate posttest (all outcomes)",
@@ -3080,7 +3084,7 @@ _APA_SPEC = {
 }
 
 #: The estimand of each SDT spec (audit C1): ``post_*``/``persistence_*`` are the
-#: INTERVENTION-vs-CONTROL effect on discrimination (d'_treat - d'_control),
+#: INTERVENTION-vs-CONTROL effect on discrimination (Hedges' g),
 #: matching ``Results/reanalysis.xlsx`` sheet ``Discrimination``.
 SDT_EFFECT_SPECS = {"post_all", "post_cred", "persistence_all", "persistence_cred",
                     "did_all", "did_cred"}
@@ -3093,10 +3097,10 @@ SDT_AUXILIARY_SPECS = {"discrimination_level_all", "discrimination_level_cred",
 _APA_METRIC = {"g": "Hedges' g", "d": "Cohen's d",
                "z": "Fisher z", "beta": "Regression coefficient", "yi": "Reported effect",
                "reported": "Reported effect",
-               # C1: d′ = z(HR) − z(FAR); post/persistence are the
-               # intervention-vs-control Δd′; the level is auxiliary.
-               "d_sdt": "Discrimination (d′ = z(HR) − z(FAR))",
-               "d_sdt_did": "Change in discrimination (Δd′)",
+               # The codes keep their old names.  The value is Hedges' g of the difference
+               # between belief in true and in false items; the level is auxiliary.
+               "d_sdt": "Discrimination (Hedges' g)",
+               "d_sdt_did": "Change in discrimination (Hedges' g)",
                "d_sdt_level": "Arm-pooled discrimination level (auxiliary)"}
 
 def _apa_domain(v):
@@ -3121,13 +3125,14 @@ def _apa_spec(v):
 #: same ``SPEC_EFFECT_DEFINITION`` string ("... (SDT) / ... (meta) ...") was
 #: returned for both layers, which is ambiguous.  The meta layer pools the
 #: REPORTED standardised intervention effect on the coded DVs; the SDT layer
-#: pools the re-analysis discrimination difference d' = z(HR) - z(FAR)
-#: (stat_core.dprime), intervention minus control.
+#: pools Hedges' g of the participants' difference between belief in true and in
+#: false items (stat_core.sdt_arm_contrast), intervention minus control.
 _LAYER_ESTIMAND = {
     "meta": ("meta-analysis of reported effects: standardised intervention-vs-control "
              "effect (Hedges g on the coded outcome DVs; higher = more desirable)"),
-    "sdt": ("re-analysis (signal detection): intervention-vs-control difference in "
-            "discrimination d\u2032 = z(HR) \u2212 z(FAR) (higher = more desirable)"),
+    "sdt": ("re-analysis of participant data: standardised intervention-vs-control effect "
+            "on discrimination (Hedges g of the difference between belief in true and in "
+            "false items; higher = more desirable)"),
 }
 
 
@@ -3142,7 +3147,8 @@ def spec_estimand(layer, spec):
     spc = str(spec or "").strip()
     if lay == "sdt" and spc in SDT_AUXILIARY_SPECS:
         base = ("AUXILIARY arm-pooled discrimination level (NOT an intervention "
-                "effect): d\u2032 = z(HR) \u2212 z(FAR)")
+                "effect): mean difference between belief in true and in false items, "
+                "0\u20131 scale")
         return base
     base = _LAYER_ESTIMAND.get(
         lay, "standardised intervention-vs-control effect (higher = more desirable)")

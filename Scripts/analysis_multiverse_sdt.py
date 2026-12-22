@@ -34,9 +34,9 @@ with `d` the arm mean of `d_i`, the change scores computed on participants match
 and the effect standardised by the pooled SD of the analysis sample
 (`sd_pool` of the participant-level `d_i` for post, of the participant-level change `Delta`
 for did).  Every contrast carries its inputs (`d_ig`, `d_cg`, `sd_pool`, raw effect, `vi`,
-`r_used`, n by arm).  `reanalysis.py`'s pooled all-arm discrimination is NOT used as the
-effect (it is a discrimination level, not a treatment effect); the two are deliberately
-different and the distinction is documented in the note.
+`r_used`, n by arm).  `reanalysis.py` pools the same participant difference as Hedges' g
+(Q-OWN-1222-I1).  The two differ in the small-sample correction, in the variance formula
+and in the DiD (here the change is matched by participant).
 
 Arms are read from the harmonized `condition`/`condition_raw` labels with an explicit,
 documented classifier.  A study x artifact without an identifiable control (single-arm
@@ -334,6 +334,7 @@ def build_study(folder, exclusions_on, with_components=False):
         long["veracity"] = [str(x[1]).strip().lower() for x in m]
         long["timepoint"] = ["" if (x[2] is None or str(x[2]) == "nan") else str(x[2]) for x in m]
         long["polarity"] = [str(x[3]).strip().lower() for x in m]
+        long["n_items"] = [x[4] if len(x) > 4 else np.nan for x in m]
         # Confidence / certainty / metacognition: separate strand, never the SDT pool.
         _meta_mask = long["domain"].map(lambda d: SC.is_metacognition(d))
         if _meta_mask.any():
@@ -355,6 +356,12 @@ def build_study(folder, exclusions_on, with_components=False):
                 continue
         piv = (long.groupby(["domain", "timepoint", "arm", "pid", "veracity"])["value_0_1"]
                .mean().unstack("veracity"))
+        if with_components:
+            for v, s in long.groupby("veracity"):
+                grp = s.groupby(["domain", "timepoint", "arm", "pid"])
+                known = grp["n_items"].sum().where(grp["n_items"].count() == grp.size())
+                items = SC._sc.sdt_items(grp.size().to_numpy(float), known.to_numpy(float))
+                piv["_n_" + v] = pd.Series(items, index=known.index).reindex(piv.index)
         piv = piv.dropna(subset=[c for c in ("true", "false") if c in piv.columns])
         if not {"true", "false"}.issubset(piv.columns) or not len(piv):
             skips.append(dict(study_key=key, artifact=art, reason="no participant with both veracities"))
@@ -377,8 +384,10 @@ def build_study(folder, exclusions_on, with_components=False):
         if with_components:
             piv["true_score"] = piv["true"]
             piv["fake_score"] = piv["false"]
-            piv["criterion"] = -0.5 * (SC._probit(piv["true"].to_numpy(float))
-                                       + SC._probit(1.0 - piv["false"].to_numpy(float)))
+            # same extreme-value correction as reanalysis._cell_dprime (Q-OWN-1222-I1)
+            piv["criterion"] = -0.5 * (
+                SC._probit(piv["true"].to_numpy(float), n=piv["_n_true"].to_numpy(float))
+                + SC._probit(1.0 - piv["false"].to_numpy(float), n=piv["_n_false"].to_numpy(float)))
         if dropped_arm:
             skips.append(dict(study_key=key, artifact=art,
                               reason=f"{dropped_arm} rows with unassignable condition dropped"))
@@ -866,7 +875,7 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
                                    constrained_layout=True)
             est = r["est"].iloc[0]
             forest(ax, r, "group", title=f"{FS.spec_label(spec)} · {FS.EXCLUSIONS_LABEL[ex].lower()}\n"
-                   f"{int(r['k'].iloc[0]):,} contrasts · pooled Δd′ {est:.2f}")
+                   f"{int(r['k'].iloc[0]):,} contrasts · pooled standardised difference {est:.2f}")
             _save(fig, f"forest_sdt_{spec}_excl{ex}")
     # 2) side-by-side all specs (posttest, persistence, DiD)
     n_specs = len(ALL_SPECS)
@@ -877,7 +886,7 @@ def make_figures(specs_df, results_df, pub_df, loo_df, contrasts):
                        & (results_df["method"] == "two_level")]
         if len(r):
             forest(ax, r, "group", title=f"{FS.spec_label(spec)}\n{int(r['k'].iloc[0]):,} contrasts · "
-                   f"pooled Δd′ {r['est'].iloc[0]:.2f}")
+                   f"pooled standardised difference {r['est'].iloc[0]:.2f}")
         else:
             ax.axis("off")
     for ax in axes.ravel()[n_specs:]:
@@ -979,9 +988,10 @@ def write_note(contrasts, results, pub_df, skips, fallback_notes):
               "  enters the variance; the value is recorded per contrast as `r_used`).",
               "",
               "Effects are standardised by the pooled SD of the analysis sample (`sd_pool` of the",
-              "participant-level `d_i` for post, of the participant-level change for did). This is",
-              "deliberately different from `reanalysis.py`'s pooled all-arm discrimination, which is",
-              "a discrimination level rather than a treatment effect.", "",
+              "participant-level `d_i` for post, of the participant-level change for did).",
+              "`reanalysis.py` pools the same participant difference as Hedges' g. The two differ in",
+              "the small-sample correction, the variance formula and the DiD (here the change is",
+              "matched by participant).", "",
               "The 2026-09-17 decision was arm-based (Definition A); the earlier `PUBBIAS-GRAPHICS`",
               "section's SDT rows used a pooled-over-arms `post` and should be regenerated from",
               "`temp/sdt_specs.csv`, which this script now writes in the shared `suite_common`",

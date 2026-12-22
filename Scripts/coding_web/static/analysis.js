@@ -53,7 +53,7 @@
   const KIND_LABEL = {
     forest: "Forest (overall + domains)", funnel: "Funnel (with Egger line)",
     loo: "Leave-one-out", moderator: "Data-availability moderator", petpeese: "PET-PEESE",
-    sdtcomponents: "SDT components (true / fake / response bias)",
+    sdtcomponents: "Additional measures (0–1 difference, d′, c, true / false items)",
     domain: "Susceptibility domains", forest_four_specs: "Four specifications",
     intervention_types: "By intervention type", exclusions: "Exclusions sensitivity",
   };
@@ -152,8 +152,8 @@
   const METRIC_LABEL = {
     g: "Standardized mean difference", d: "Standardized mean difference",
     z: "Fisher z", beta: "Regression coefficient", yi: "Reported effect",
-    reported: "Reported effect", "d_sdt": "Discrimination (d')",
-    "d_sdt_did": "Change in discrimination",
+    reported: "Reported effect", "d_sdt": "Discrimination (Hedges’ g)",
+    "d_sdt_did": "Change in discrimination (Hedges’ g)",
   };
   const LEVEL_LABEL = {
     data_available: "Primary data available", paper_only: "Paper only",
@@ -608,8 +608,6 @@
              capped, note: capped ? "raw Bayes factor is numerically extreme" : "" };
   }
 
-  const unitName = () => state.layer === "sdt" ? "Δd′" : "g";
-
   function headRow(spec) {
     return (state.head || []).find((r) => r.spec === spec) || null;
   }
@@ -628,7 +626,7 @@
       else if (!r || !r.k || num(r.three_est) === null) {
         body = `<span class="an-q-val">–</span><span class="an-q-ci">${status === "error" ? "Could not load" : "Not computed for this selection"}</span>`;
       } else {
-        body = `<span class="an-q-val">${fmt(r.three_est)} <small>${unitName()}</small></span>` +
+        body = `<span class="an-q-val">${fmt(r.three_est)} <small>g</small></span>` +
           `<span class="an-q-ci">${ci(r.three_lo, r.three_hi)} · multilevel</span>` +
           `<span class="an-q-n">${count(r.k)} contrasts · ${count(r.n_studies)} studies</span>`;
       }
@@ -651,7 +649,7 @@
     const r = headRow(state.spec);
     if (!r || !r.k) { host.innerHTML = ""; return; }
     const units = state.layer === "sdt"
-      ? "Δd′ is the intervention-minus-control difference in discrimination (probit units), from studies with true and false items. It is not comparable with the meta-analysis g."
+      ? "g is Hedges’ g (SD units) of the difference between belief in true and in false items, intervention versus control, from participant data. It has the same unit as the meta-analysis g but rests on fewer studies."
       : "g is Hedges’ g (SD units) of the coded intervention-versus-control contrasts; higher is more desirable.";
     const items = [];
     // owner 2026-12-20: in Bayes mode the frequentist-only cards (DL, RVE, DL
@@ -743,10 +741,15 @@
     } else if (state.layer === "sdt") {
       const comp = {};
       (sdtc.rows || []).forEach((r) => { comp[r.component] = r; });
-      [["True score", "True items"], ["Fake score", "False items"],
-       ["Response bias (criterion c)", "Response bias (c)"]].forEach(([key, label]) => {
+      const all = filtered ? " · all studies" : "";
+      [["Difference, 0–1 scale", "Difference (0–1 scale)", "Belief in true minus belief in false items on the 0–1 scale."],
+       ["d′", "d′", "Signal-detection measure of the same ability, z(hit rate) − z(false-alarm rate)."],
+       ["Response bias (criterion c)", "Response bias (c)", "Positive = more conservative: fewer items of either kind are believed."],
+       ["True score", "True items", "Mean score on true items, 0–1 scale."],
+       ["Fake score", "False items", "Mean score on false items, 0–1 scale; higher = more rejection."]].forEach(([key, label, tip]) => {
         const c = comp[key];
-        cards.push(c ? kpi(label, fmt(c.est), `95% CI ${ci(c.lo, c.hi)}`)
+        cards.push(c ? kpi(label, fmt(c.est), `additional · 95% CI ${ci(c.lo, c.hi)}${all}`, "",
+          `Additional measure, not the headline. ${tip} Intervention minus control, multilevel model.`)
           : kpi(label, "–", "not computed"));
       });
     } else if (pbr) {
@@ -948,7 +951,7 @@
         `publication-bias, data-availability and exclusion tables cover all studies.</p>`
       : "";
     const biasBlock = state.layer === "sdt"
-      ? summaryBlock("SDT components — true items · false items · response bias",
+      ? summaryBlock("Additional measures (multilevel): 0–1 difference · d′ · response bias c · true items · false items",
                      compCols, (sdtc.rows || []))
       : summaryBlock("Publication-bias tests",
                      pbCols.filter((c) => c in ((pb.rows || [])[0] || {})), pb.rows || []);
@@ -1044,7 +1047,7 @@
     const note = (t) => (t ? `<p class="an-note">${t}</p>` : "");
     blocks.push(summaryBlock(
       state.layer === "sdt"
-        ? "Robustness & bias — SDT components (true score · fake score · response bias)"
+        ? "Robustness & bias — additional measures (0–1 difference · d′ · response bias c · true and false items)"
         : "Robustness & bias — publication bias, exclusions, effect-size metric",
       rob.columns, rob.rows) ||
       `<div class="an-empty">No robustness rows for this selection.</div>`);
@@ -1319,7 +1322,7 @@
     ticks.forEach((t) => out.push(`<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${ay}" y2="${ay + 4}" stroke="#333"/>` +
       `<text x="${x(t).toFixed(1)}" y="${ay + 15}" text-anchor="middle" font-size="9.5" fill="#333">${esc(tickText(t, step))}</text>`));
     out.push(`<text x="${F.plotX + F.plotW / 2}" y="${ay + 31}" text-anchor="middle" font-size="9.5" fill="#444">` +
-      `${esc(`Effect (${state.layer === "sdt" ? "Δd′" : "Hedges’ g"}, ${crI}); higher = more desirable`)}</text>`);
+      `${esc(`Effect (Hedges’ g, ${crI}); higher = more desirable`)}</text>`);
     out.push(`<text x="${F.valX}" y="${ay + 15}" font-size="9" fill="#666">estimate [${esc(crI)}]</text>`);
     out.push("</svg>");
     return out.join("");

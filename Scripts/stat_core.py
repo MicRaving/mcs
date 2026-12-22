@@ -139,6 +139,25 @@ def dprime(hits, false_alarms, n=None):
 _probit = probit
 _dprime = dprime
 
+# Items behind a rate when the sidecar does not say (owner decision Q-OWN-1222-I1).
+# Most harmonized DVs are already a mean over items, so the number of columns is
+# only a lower bound of the number of items.
+SDT_DEFAULT_ITEMS = 10
+
+
+def sdt_items(n_columns, n_items=None):
+    """Number of items ``n`` behind a rate, for the extreme-value correction.
+
+    ``n_items`` is the explicit number (sidecar column ``n_items``, summed over the
+    columns averaged into the rate).  Where it is missing, ``n`` is the number of
+    columns, but at least ``SDT_DEFAULT_ITEMS``.  d' and c both use this ``n``.
+    """
+    n = np.maximum(np.asarray(n_columns, float), SDT_DEFAULT_ITEMS)
+    if n_items is None:
+        return n
+    k = np.asarray(n_items, float)
+    return np.where(np.isfinite(k) & (k > 0), k, n)
+
 
 # ---------------------------------------------------------------------------
 # one-level pooling
@@ -1579,6 +1598,32 @@ def hedges_g(m1, s1, n1, m2, s2, n2):
     g = (m1 - m2) / sp * (1 - 3 / (4 * (n1 + n2) - 9))
     v = (n1 + n2) / (n1 * n2) + g * g / (2 * (n1 + n2))
     return g, v
+
+
+# (estimate, variance) columns of one participant-data contrast.  ``d`` / ``vi`` is the
+# headline (Hedges' g); the others are additional results.
+SDT_MEASURES = (("md_raw", "md_raw_var"), ("dprime", "dprime_var"),
+                ("criterion_score", "criterion_var"),
+                ("true_score", "true_var"), ("fake_score", "fake_var"))
+
+
+def sdt_arm_contrast(ig, cg):
+    """Intervention minus control from two cells of ``reanalysis._cell_dprime``.
+
+    ``d`` / ``vi``: Hedges' g of the participants' true-minus-false difference
+    (owner decision Q-OWN-1222-I1).  ``md_raw``: the same difference on the 0-1
+    scale.  ``dprime``, ``criterion_score``, ``true_score``, ``fake_score``: plain
+    differences.  Each of these has the sum of the two variances of the mean.
+    ``d`` is NaN when an arm has no spread (SD 0).
+    """
+    g, v = hedges_g(ig["diff"], ig["diff_sd"], ig["diff_n"],
+                    cg["diff"], cg["diff_sd"], cg["diff_n"])
+    out = {"d": g, "vi": v}
+    for score, var in SDT_MEASURES:
+        a, b = ("diff", "diff_var") if score == "md_raw" else (score, var)
+        out[score] = float(ig[a]) - float(cg[a])
+        out[var] = float(ig[b]) + float(cg[b])
+    return out
 
 
 def meta_did(dv, r=CT.DEFAULT_PREPOST_R):

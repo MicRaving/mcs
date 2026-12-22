@@ -54,15 +54,23 @@ the three you are looking at, and the app never merges them into one number.
 
 ## The discrimination re-analysis
 
-The second layer pools **signal-detection** measures when a study's outcome is
-"correctly told apart from not" rather than a rating.
-From each study's data it computes:
+The second layer uses the participant data of studies with true and false items.
+For each participant it takes the belief in true items minus the belief in false
+items, on a 0–1 scale. Then it compares the arms:
 
-* the **hit rate** (calling true items true) and the **false-alarm rate**
-  (calling false items true);
-* **d′** = z(HR) − z(FAR), the standardised ability to tell true from false;
-* the difference in d′ between arms: the intervention's effect on *discernment*,
-  as opposed to its effect on what people say they would share.
+* **g** (the headline): Hedges' g of this difference, intervention versus control.
+  It has the same unit as the Meta-Analysis layer, but fewer studies have the
+  data for it;
+* **the 0–1 difference** (additional): the same comparison without
+  standardising. 0.05 means five points on a 100-point scale;
+* **d′** = z(HR) − z(FAR) (additional): the signal-detection measure of the same
+  ability. HR is the hit rate (calling true items true). FAR is the false-alarm
+  rate (calling false items true);
+* **response bias c** (additional): a positive value means that people believe
+  fewer items of either kind.
+
+d′ and c need a small correction when a rate is 0 or 1. The correction depends on
+the number of items. Where this number is not known, 10 items are assumed.
 
 This is the sharper test whenever an arm could plausibly change *willingness*
 rather than *ability*: "did less of the bad thing" is ambiguous — it can mean
@@ -88,7 +96,7 @@ descriptive.
 | **Apply author exclusions** | applies the studies' own attention checks (recommended on) |
 | **Include fully-within studies** | single-arm, no-control studies are excluded by default; this opts them in |
 | **Subgroup** | restricts the pool to a subgroup, e.g. lateral-reading studies |
-| **Layer** | Meta-Analysis (coded effects) or Re-Analysis (data-derived d′) |
+| **Layer** | Meta-Analysis (coded effects) or Re-Analysis (Hedges' g of discrimination from participant data) |
 
 ## Reading the output
 

@@ -25,7 +25,7 @@
     ["all", "With a dataset", "Studies whose public dataset is acquired and harmonized.",
       (s) => s.has_dataset],
     ["blocks_sdt", "Not in signal detection",
-      "Cannot enter the signal detection (d′) pool yet: arm roles, a true/false pair or a 0–1 copy of an outcome is missing.",
+      "Cannot enter the signal detection (discrimination) pool yet: arm roles, a true/false pair or a 0–1 copy of an outcome is missing.",
       (s) => s.has_dataset && s.blocks_sdt === 1],
     ["blocks_did", "Not in pre-post",
       "Cannot enter the pre-post pool yet: the participant ID, the group column or a 0–1 copy of an outcome is missing.",
@@ -116,7 +116,7 @@
       ? `<span class="cv-head-main"><b>${esc(f.datasets)}</b> datasets</span>` +
         (state.data.warning ? `<span class="cv-warning" role="status">${esc(state.data.warning)}</span>` : "")
       : `<span class="cv-head-main"><b>${esc(f.any ?? "–")}</b> of ${esc(f.datasets ?? "–")} datasets can enter a pool</span>` +
-      `<span title="The intervention-vs-control effect on discrimination (d′), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal detection</span>` +
+      `<span title="The intervention-vs-control effect on discrimination (Hedges’ g), pooled across studies."><b class="ok">${esc(f.sdt ?? "–")}</b> signal detection</span>` +
       `<span title="The pretest-to-posttest effect, pooled across studies that measured twice."><b class="ok">${esc(f.did ?? "–")}</b> pre-post</span>` +
       `<span title="The data has author checks, but no rule says which rows to drop."><b class="open">${esc(f.exclusions_on ?? "–")}</b> without drop rules</span>` +
       `<span class="cv-grow"></span>` +
@@ -283,7 +283,7 @@
       th("study", "Study", "cv-study", "Sort by study name") +
       th("open", "Open", "cv-num", "Sort by the number of open questions") +
       th("progress", "Slots answered", "cv-prog", "Sort by how many of the ten essential slots are answered") +
-      `<span class="cv-flags" title="The signal detection pool (d′), the pre-post pool, and the authors' drop rules">Pools</span>` +
+      `<span class="cv-flags" title="The signal detection pool (discrimination), the pre-post pool, and the authors' drop rules">Pools</span>` +
       `<span class="cv-open"></span></div>`;
     host.innerHTML = head + rows.map((s) => {
       const key = esc(s.study_key);

@@ -190,6 +190,29 @@ def test_the_sdt_table_of_the_open_project_is_read(project):
         _spec_rows("post_all"))
 
 
+def test_the_reanalysis_report_leads_with_g_and_adds_the_other_measures(project):
+    """Q-OWN-1222-I1: Hedges' g is the headline; 0-1 difference, d' and c are additional."""
+    rows = [dict(r, layer="sdt", source="sdt_participant_delta_arm_contrast",
+                 md_raw=r["effect"] / 5, md_raw_var=0.0005, dprime=r["effect"] * 2,
+                 dprime_var=0.04, criterion_score=0.1, criterion_var=0.01)
+            for r in _spec_rows("post_all")]
+    _write(project / "temp" / "sdt_specs_pb.csv", rows)
+    AL._invalidate_analysis_caches()
+    ctx = _context(layer="sdt", analyses=["pooled_freq"])
+    paras = _section(ctx, "Synthesis of effects")["paragraphs"]
+
+    def est(value, var):
+        d = SC.pool_dependence([r[value] for r in rows], [r[var] for r in rows],
+                               [r["cluster_id"] for r in rows], [r["study_key"] for r in rows])
+        return f"{d['three_est']:.2f}, 95% CI"
+    assert any("effect on discrimination was g = " in p for p in paras)
+    extra = [p for p in paras if p.startswith("Additional measures")][0]
+    assert f"0–1 scale {est('md_raw', 'md_raw_var')}" in extra
+    assert f"d′ {est('dprime', 'dprime_var')}" in extra and "response bias c 0.10" in extra
+    text = " ".join(_section(ctx, "Discrimination estimand")["paragraphs"])
+    assert "Hedges' g" in text and "10 items were assumed" in text
+    assert "Hautus" in " ".join(ctx["references"])
+
 
 def test_pooled_rows_name_the_estimators_and_carry_their_numbers(project):
     rows = _spec_rows("post_all")

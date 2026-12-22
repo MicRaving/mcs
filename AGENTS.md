@@ -187,10 +187,21 @@ organisational authors are expected non-"canonical" matches).
    intervention arm and the no-misinformation-intervention control arm (roles from the study's
    `<Key> - conditions.csv` when present, else the flagged heuristic in
    `Scripts/suite_common.classify_condition`), and pools the **intervention-vs-control effect on
-   discrimination** (`d′_treatment − d′_control`, `d′ = z(HR) − z(FAR)`) with a random-effects
-   (DerSimonian–Laird) model into `reanalysis.xlsx`. The arm-pooled discrimination **level** is
-   kept as the auxiliary `Discrimination_level` sheet. Studies/cells without a control arm are
-   excluded from the intervention effect and counted in `RunAudit`.
+   discrimination** into `reanalysis.xlsx` (multilevel model, with DL and RVE beside it).
+   **The mean difference leads** (owner decision Q-OWN-1222-I1, 2026-12-22): per participant
+   `diff = true + false − 1` (belief in true minus belief in false items, 0–1 scale). The headline
+   `d` / `vi` is Hedges' g of `diff` between the arms (`stat_core.sdt_arm_contrast`), the unit of
+   the meta-analysis layer. **Additional measures** of the same cells: the plain difference on the
+   0–1 scale (`md_raw`, sheet `MetaResults_raw01`), d′ = z(HR) − z(FAR) (`dprime`,
+   `MetaResults_dprime`) and the response bias c (`criterion_score`, `MetaResults_c`). d′ and c
+   share ONE correction for rates of 0 and 1 (`stat_core.sdt_items`): n is the optional sidecar
+   column `n_items` (items averaged into a DV column), summed over the participant's columns.
+   Without it n is the number of columns, but at least 10 (`SDT_DEFAULT_ITEMS`). Without
+   participants, true and false values are two independent samples (variances add up). The DiD is
+   `g_post − g_pre` with summed variances. The arm-pooled **level** (mean `diff`, 0–1 scale, d′ in
+   its own column) is the auxiliary `Discrimination_level` sheet. Cells without a control arm, and
+   cells with an arm without spread (SD 0, no g), leave every pool and are counted in `RunAudit`.
+   The metric codes `d_sdt` / `d_sdt_did` in the spec tables keep their names but hold g.
 6. **Meta-analysis** — `metaanalysis.py` flattens `Extraction/*.json`, derives one effect per
    contrast, and runs a random-effects model on `eligible_primary == 1` contrasts, overall and
    per DV domain.  **One route order** for the workbook and the suite (`stat_core.meta_effect`):
@@ -718,6 +729,10 @@ Rules of engagement:
 - `veracity` (true/false) is decoded from uniform DV names; for studies whose DV names do not
   encode stimulus veracity it is blank and no SDT discrimination can be computed. Fill these from
   the coding JSON (`discernment_defined_as` / `score_types`) on a future pass.
+- No harmonizer writes the sidecar column `n_items` yet, so d′ and c assume 10 items (or the number
+  of columns when it is larger). The headline (g) and the 0–1 difference do not depend on it.
+- The participant-level moderators of the re-analysis (`build_sdt_participant.py`) are on the 0–1
+  scale, not in SD units. Compare their levels with each other, not with the pooled g.
 - `Reproduction/` has a report for every dataset-backed study (337); some `not reproducible`
   verdicts are genuine data gaps (e.g. `Cheng et al. (2026)` — raw fNIRS only, no behavioural data).
 - `Datasets/` exists only for studies with public data (the rest are listed in `state.json`).

@@ -24,7 +24,8 @@ g). `g` is what usually gets pooled.
 
 **d′ (d-prime)** — a signal-detection measure of how well someone tells true from
 false items: `d′ = z(hit rate) − z(false-alarm rate)`. Higher is better
-discernment. It separates *accuracy* from *response bias*.
+discernment. It separates *accuracy* from *response bias*. The re-analysis reports
+it in addition to its headline, Hedges' g.
 
 **DerSimonian–Laird** — the standard random-effects estimator. It estimates the
 average effect and the between-study variance (τ²).

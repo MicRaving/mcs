@@ -17,15 +17,20 @@ Steps
     (+ `combined_harmonized_variables.csv`); skip with `--no-combine`.
 3. Per study, melt `dv_*_01` to long (no covariates), split participants by the harmonized
    `condition` column into the treatment arm and the no-misinformation-intervention control
-   arm, and compute per artifact/domain/timepoint/arm an SDT discrimination index
-   d' = z(hit rate) - z(false-alarm rate), paired within participant (per-participant d'_i,
-   then var(d'_i)/n) when participants are identified.  Domains are resolved via
-   Scripts/domain_restriction.py (blank / off-vocabulary labels).
-4. Pool the INTERVENTION-vs-CONTROL difference in d' (`d'_treatment - d'_control`) with a
-   random-effects (DerSimonian-Laird) model and write `reanalysis.xlsx`
-   (sheets: Discrimination = intervention effect, Discrimination_level = arm-pooled level
-   auxiliary, MetaResults, MetaResults_restricted, Domain_Counts, RunAudit).  Cells without a
-   control arm are excluded from the intervention effect (counted in RunAudit).
+   arm, and compute per artifact/domain/timepoint/arm how well participants discriminate:
+   the participant's belief in true minus belief in false items on the 0-1 scale
+   (`diff_i = true_i + false_i - 1`, both oriented higher = correct).  Domains are resolved
+   via Scripts/domain_restriction.py (blank / off-vocabulary labels).
+4. Pool the INTERVENTION-vs-CONTROL difference of `diff_i` and write `reanalysis.xlsx`.
+   Headline (owner decision Q-OWN-1222-I1): Hedges' g (`d` / `vi`), the unit of the
+   meta-analysis layer.  In addition, on the same cells: the plain difference on the 0-1
+   scale (`md_raw`), d' = z(HR) - z(FAR) (`dprime`) and the response bias c
+   (`criterion_score`).  d' and c share one correction for extreme values
+   (`stat_core.sdt_items`: the sidecar's `n_items`, else 10 items).
+   Sheets: Discrimination = intervention effect, Discrimination_level = arm-pooled level
+   (auxiliary), MetaResults, MetaResults_restricted, Domain_Counts (all Hedges' g),
+   MetaResults_raw01 / _dprime / _c (additional measures), RunAudit.  Cells without a control
+   arm or with an arm without spread (SD 0) are left out (counted in RunAudit).
 
 TIMEPOINT SEPARATION (2026-09-17, see Scripts/TIMEPOINT_SEPARATION_NOTE.md)
 ---------------------------------------------------------------------------
@@ -83,6 +88,7 @@ sys.path.insert(0, SCRIPTS)
 import domain_restriction as DR  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402  (dependence-aware pooling: 3-level + RVE)
+import stat_core as SCORE  # noqa: E402  (participant-data contrast, items per rate)
 import contract as CT  # noqa: E402  (canonical timepoint terms)
 import analysis_log as AL  # noqa: E402  (durable drop log, Results/analysis_log.jsonl)
 import csvio as CSVIO  # noqa: E402  (plain or gzip-compressed dataset products)
@@ -119,18 +125,6 @@ def _map_unique(s, fn):
     """
     table = {v: fn(v) for v in pd.unique(s)}
     return s.map(table.__getitem__)
-
-
-def dprime(hr, cr, n=None, n_fa=None):
-    """SDT discrimination ``d' = z(HR) - z(FAR)`` from a hit rate and a
-    correct-rejection (true-negative) rate, where ``FAR = 1 - cr``.
-
-    D4: pass ``n`` (the number of trials/items behind the hit rate) and, when it
-    differs, ``n_fa`` (trials behind the false-alarm rate) to enable the Hautus
-    (1995) log-linear correction.
-    """
-    return (SC._probit(hr, n=n)
-            - SC._probit(1.0 - cr, n=n if n_fa is None else n_fa))
 
 
 def run_harmonizers():
@@ -211,7 +205,9 @@ def meta_for(folder):
         uv = str(r["uniform_variable"])
         out[uv] = (DR.resolve_sidecar_domain(r.get("dv_domain"), uv),
                    str(r.get("veracity", "")), str(r.get("timepoint", "")),
-                   str(r.get("dv_polarity", "")))
+                   str(r.get("dv_polarity", "")),
+                   # optional: items averaged into this column (stat_core.sdt_items)
+                   pd.to_numeric(r.get("n_items"), errors="coerce"))
     return out
 
 
@@ -306,20 +302,19 @@ def time_bucket(tp):
 
 
 def build_did(disc):
-    """Pre->post difference in the per-cell discrimination level.
+    """Pre->post difference of the intervention effect, for every measure.
 
     Pairs each `post` cell with the `pre` cell of the same study x artifact x domain and
-    returns delta = d_post - d_pre.  No participant-level pairing is available at this
+    returns delta = d_post - d_pre.  Hedges' g is standardised at each timepoint with that
+    timepoint's own SD.  No participant-level pairing is available at this
     aggregated (per-cell) level, so pre and post are treated as independent samples, which
     gives the conservative (larger) sampling variance.  Baselines enter ONLY here.
     """
     keys = ["study_key", "artifact", "dv_domain"]
     if not len(disc):
         return disc.iloc[0:0]
-    _comp_score = [c for c in ("true_score", "fake_score", "criterion_score")
-                   if c in disc.columns]
-    _comp_var = [c for c in ("true_var", "fake_var", "criterion_var")
-                 if c in disc.columns]
+    _comp_score = [c for c, _ in SCORE.SDT_MEASURES if c in disc.columns]
+    _comp_var = [c for _, c in SCORE.SDT_MEASURES if c in disc.columns]
     _comp = _comp_score + _comp_var
     pre = disc[disc["bucket"] == "pre"][keys + ["d", "vi"] + _comp].drop_duplicates(keys, keep="first")
     pre = pre.rename(columns={"d": "d_pre", "vi": "vi_pre",
@@ -465,98 +460,91 @@ def run_polarity_check(tag):
     return rc
 
 
-def _component_stats(tv, fv):
-    """Arm-level SDT components: mean true score, fake score and response bias c.
+def _mean_var(x):
+    """Mean of ``x`` and the variance of that mean (NaN below two values)."""
+    return float(np.mean(x)), (float(np.var(x, ddof=1) / len(x)) if len(x) > 1 else np.nan)
 
-    ``tv`` are the (oriented, higher = correct) hit-rate values, ``fv`` the
-    correct-rejection values (FAR = 1 - fv).  Returns the mean and the
-    variance-of-the-mean of each, so an arm contrast can be formed as a difference
-    with a summed variance.  ``criterion c = -0.5 [z(HR) + z(FAR)]`` (positive =
-    conservative), computed per unit then averaged, matching the participant-level
-    SDT suite.
+
+def _items(rows, by=None):
+    """Items behind the mean of ``rows`` (``stat_core.sdt_items``).
+
+    One row is one DV column of one participant.  Per participant (``by="pid"``) the
+    explicit ``n_items`` count only when every column states them.  Without
+    participants each value brings its own items (``SDT_DEFAULT_ITEMS`` if unknown).
     """
-    out = {"true_score": np.nan, "true_var": np.nan,
-           "fake_score": np.nan, "fake_var": np.nan,
-           "criterion_score": np.nan, "criterion_var": np.nan}
-    tv = np.asarray(tv, float); fv = np.asarray(fv, float)
-    tv = tv[np.isfinite(tv)]; fv = fv[np.isfinite(fv)]
-    if len(tv):
-        out["true_score"] = float(tv.mean())
-        out["true_var"] = float(tv.var(ddof=1) / len(tv)) if len(tv) > 1 else np.nan
-    if len(fv):
-        out["fake_score"] = float(fv.mean())
-        out["fake_var"] = float(fv.var(ddof=1) / len(fv)) if len(fv) > 1 else np.nan
-    n = min(len(tv), len(fv))
-    if n:
-        # element-wise over the paired units (same clip + ndtri per element as
-        # the former per-unit scalar loop, so bit-identical)
-        cs = np.asarray(-0.5 * (SC._probit(tv[:n]) + SC._probit(1.0 - fv[:n])), float)
-        cs = cs[np.isfinite(cs)]
-        if len(cs):
-            out["criterion_score"] = float(cs.mean())
-            out["criterion_var"] = float(cs.var(ddof=1) / len(cs)) if len(cs) > 1 else np.nan
-    return out
+    known = (pd.to_numeric(rows["n_items"], errors="coerce") if "n_items" in rows.columns
+             else pd.Series(np.nan, index=rows.index))
+    known = known.where(known > 0)
+    if by is None:
+        return float(SCORE.sdt_items(np.ones(len(rows)), known.to_numpy(float)).sum())
+    g = known.groupby(rows[by])
+    size = g.size()
+    total = g.sum().where(g.count() == size)
+    return pd.Series(SCORE.sdt_items(size.to_numpy(float), total.to_numpy(float)),
+                     index=size.index)
 
 
 def _cell_dprime(g):
-    """Per-cell discrimination d' and its variance, or None.
+    """Discrimination of one cell (arm or whole sample), or None.
 
-    Uses per-participant d'_i = z(HR_i) - z(FAR_i) (paired; var(d'_i)/n_pid) when
-    participants are identified, else the aggregate d' with a delta-method
-    variance.  Returns dict(d, vi, n_true, n_false, n_pid) plus the arm-level SDT
-    components (true score, fake score, response bias c and their variances).
+    The leading measure is the participant's difference between belief in true and in
+    false items on the 0-1 scale, ``diff_i = true_i + false_i - 1`` (both are oriented
+    higher = correct).  Returned are its mean ``diff``, ``diff_sd``, ``diff_n`` and
+    ``diff_var`` (variance of the mean).  In addition: ``dprime`` = z(HR) - z(FAR) and
+    the response bias ``criterion_score`` = -0.5 [z(HR) + z(FAR)] (positive =
+    conservative), both from the SAME corrected rates (``stat_core.sdt_items``), and
+    the mean true and false score.  Every value has its variance of the mean.
 
-    D4: the Hautus (1995) log-linear correction is enabled by passing the number
-    of trials/items behind each rate (the count of true/false DV values averaged
-    into the rate), so 0/1 rates are not mapped to a fixed z.
+    Participants with both veracities are paired.  Without them the true and the false
+    values are two independent samples: the variances add up, ``diff_n`` is the n that
+    gives this variance (``diff_sd ** 2 / diff_var``), and d' and c come from the mean
+    rates with a delta-method variance.
     """
     ver = g["veracity"].astype(str).str.strip().str.lower()
-    t = g.loc[ver == "true", "value_0_1"]
-    fa = g.loc[ver == "false", "value_0_1"]
-    if not (len(t) and len(fa)):
+    cols = [c for c in ("pid", "value_0_1", "n_items") if c in g.columns]
+    t = g.loc[ver == "true", cols].dropna(subset=["value_0_1"])
+    f = g.loc[ver == "false", cols].dropna(subset=["value_0_1"])
+    if not (len(t) and len(f)):
         return None
-    dd = var = None
-    n_pid = 0
-    comp = _component_stats(t.to_numpy(float), fa.to_numpy(float))
-    if "pid" in g.columns:
-        tv = g.loc[ver == "true", ["pid", "value_0_1"]].dropna()
-        fv = g.loc[ver == "false", ["pid", "value_0_1"]].dropna()
-        if len(tv) and len(fv):
-            tm = tv.groupby("pid")["value_0_1"].mean()
-            fm = fv.groupby("pid")["value_0_1"].mean()
-            nt = tv.groupby("pid").size()
-            nf = fv.groupby("pid").size()
-            common = tm.index.intersection(fm.index)
-            if len(common) >= 2:
-                # vectorised over participants (element-wise identical to the
-                # former per-pid loop; nt/nf come from the same frames as tm/fm)
-                dps = np.asarray(dprime(tm.loc[common].to_numpy(float),
-                                        fm.loc[common].to_numpy(float),
-                                        n=nt.loc[common].to_numpy(float),
-                                        n_fa=nf.loc[common].to_numpy(float)), float)
-                dps = dps[np.isfinite(dps)]
-                if len(dps) >= 2:
-                    dd = float(np.mean(dps))
-                    var = float(np.var(dps, ddof=1) / len(dps))
-                    n_pid = len(dps)
-                # Paired participant-level components (more precise than the
-                # aggregate when participants are identified).
-                comp = _component_stats(tm.loc[common].to_numpy(float),
-                                        fm.loc[common].to_numpy(float))
-    if dd is None:
-        hr, cr = float(t.mean()), float(fa.mean())
-        dd = dprime(hr, cr, n=len(t), n_fa=len(fa))
-        zhr, zfar = _probit(hr), _probit(1.0 - cr)
-        phi = lambda z: math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
-        v_hr = float(t.var(ddof=1)) / max(len(t), 1)
-        v_cr = float(fa.var(ddof=1)) / max(len(fa), 1)
-        var = v_hr / (phi(zhr) ** 2) + v_cr / (phi(zfar) ** 2)
-        n_pid = int(min(len(t), len(fa)))
-    if np.isfinite(dd) and np.isfinite(var) and var > 0:
-        out = dict(d=dd, vi=var, n_true=len(t), n_false=len(fa), n_pid=n_pid)
-        out.update(comp)
-        return out
-    return None
+    out = dict(n_true=len(t), n_false=len(f))
+    common = []
+    if "pid" in cols:
+        tp, fp = t.dropna(subset=["pid"]), f.dropna(subset=["pid"])
+        tm = tp.groupby("pid")["value_0_1"].mean()
+        fm = fp.groupby("pid")["value_0_1"].mean()
+        common = tm.index.intersection(fm.index)
+    if len(common) >= 2:
+        tv, fv = tm.loc[common].to_numpy(float), fm.loc[common].to_numpy(float)
+        zh = SC._probit(tv, n=_items(tp, "pid").loc[common].to_numpy(float))
+        zf = SC._probit(1.0 - fv, n=_items(fp, "pid").loc[common].to_numpy(float))
+        diff = tv + fv - 1.0
+        out["n_pid"] = out["diff_n"] = len(common)
+        out["diff"], out["diff_var"] = _mean_var(diff)
+        out["diff_sd"] = float(np.std(diff, ddof=1))
+        out["dprime"], out["dprime_var"] = _mean_var(zh - zf)
+        out["criterion_score"], out["criterion_var"] = _mean_var(-0.5 * (zh + zf))
+    else:
+        tv, fv = t["value_0_1"].to_numpy(float), f["value_0_1"].to_numpy(float)
+        out["n_pid"] = int(min(len(tv), len(fv)))
+        (mt, vt), (mf, vf) = _mean_var(tv), _mean_var(fv)
+        out["diff"], out["diff_var"] = mt + mf - 1.0, vt + vf
+        out["diff_sd"] = math.sqrt(vt * len(tv) + vf * len(fv))
+        out["diff_n"] = (out["diff_sd"] ** 2 / out["diff_var"] if out["diff_var"] > 0
+                         else out["n_pid"])
+        nt, nf = _items(t), _items(f)
+        zh, zf = _probit(mt, n=nt), _probit(1.0 - mf, n=nf)
+        # d z / d rate = n / (n + 1) / phi(z), from the corrected rate
+        slope = lambda z, n: n / (n + 1.0) * math.sqrt(2.0 * math.pi) * math.exp(0.5 * z * z)
+        out["dprime"], out["criterion_score"] = zh - zf, -0.5 * (zh + zf)
+        out["dprime_var"] = vt * slope(zh, nt) ** 2 + vf * slope(zf, nf) ** 2
+        out["criterion_var"] = out["dprime_var"] / 4.0
+    if not np.isfinite(out["diff_var"]):
+        return None                       # one value only: no variance
+    if out["diff_var"] < 1e-20:           # rounding noise of identical values
+        out["diff_sd"] = out["diff_var"] = 0.0
+    out["true_score"], out["true_var"] = _mean_var(tv)
+    out["fake_score"], out["fake_var"] = _mean_var(fv)
+    return out
 
 
 def collect_datasets(no_excl, write_catalog=True):
@@ -567,7 +555,7 @@ def collect_datasets(no_excl, write_catalog=True):
     """
     cat, disc_rows, level_rows, skipped_fresh, fw_skipped = [], [], [], [], []
     n_total = n_analysed = 0
-    no_control_cells = 0
+    no_control_cells = zero_sd_cells = 0
     no_control_studies = set()
     n_no_condition = 0
     read_failed = []
@@ -648,6 +636,7 @@ def collect_datasets(no_excl, write_catalog=True):
         long["veracity"] = _map_unique(long["dv"], lambda v: meta.get(v, ("", "", "", ""))[1])
         long["timepoint"] = _map_unique(long["dv"], lambda v: meta.get(v, ("", "", "", ""))[2])
         long["polarity"] = _map_unique(long["dv"], lambda v: meta.get(v, ("", "", "", ""))[3])
+        long["n_items"] = _map_unique(long["dv"], lambda v: meta[v][4] if v in meta else np.nan)
         # Difference/change-score DVs must not carry a veracity (contract.dv_veracity);
         # if a sidecar tags one anyway, drop it so it is never pair-split as a hit /
         # false-alarm component and pooled as an outcome (see _DROP_MISLABELED_DIFF).
@@ -743,43 +732,37 @@ def collect_datasets(no_excl, write_catalog=True):
         for (key, art, dom, tp), g in long.groupby(["study_key", "artifact", "dv_domain", "timepoint"],
                                                    dropna=False):
             lvl = _cell_dprime(g)
-            if lvl is not None:
+            if lvl is not None and lvl["diff_var"] > 0:
                 level_rows.append({"study_key": key, "artifact": art, "dv_domain": dom,
                                    "timepoint": tp, "n_true": lvl["n_true"],
-                                   "n_false": lvl["n_false"], "d": lvl["d"],
-                                   "vi": lvl["vi"],
+                                   "n_false": lvl["n_false"], "d": lvl["diff"],
+                                   "vi": lvl["diff_var"],
                                    "dv_family": SC.DV_FAMILY_DIFFERENCE,
-                                   "cluster_id": SC.sdt_cluster_id(key, art)})
-            gi = g[g["_role"] == "intervention"]
-            gc = g[g["_role"].isin(SC.COND_CONTROL_ROLES)]
-            ri = _cell_dprime(gi)
-            rc = _cell_dprime(gc)
+                                   "cluster_id": SC.sdt_cluster_id(key, art),
+                                   "dprime": lvl["dprime"], "dprime_var": lvl["dprime_var"]})
+            ri = _cell_dprime(g[g["_role"] == "intervention"])
+            rc = _cell_dprime(g[g["_role"].isin(SC.COND_CONTROL_ROLES)])
             if ri is None or rc is None:
                 if lvl is not None:
                     no_control_cells += 1
                     no_control_studies.add(key)
                 continue
-            # Arm contrast of the SDT components (true score, fake score, response
-            # bias c): difference of the arm means, variance = sum of the
-            # variance-of-the-mean.  Auxiliary; never enters the pooled effect.
-            _row = {"study_key": key, "artifact": art, "dv_domain": dom,
-                    "timepoint": tp, "n_true": ri["n_true"],
-                    "n_false": ri["n_false"], "n_treat": ri["n_pid"],
-                    "n_control": rc["n_pid"],
-                    "d": ri["d"] - rc["d"], "vi": ri["vi"] + rc["vi"],
-                    "dv_family": SC.DV_FAMILY_DIFFERENCE,
-                    "cluster_id": SC.sdt_cluster_id(key, art)}
-            for _c in ("true_score", "fake_score", "criterion_score"):
-                _a, _b = ri.get(_c), rc.get(_c)
-                _row[_c] = (float(_a) - float(_b)
-                            if (_a is not None and _b is not None
-                                and np.isfinite(_a) and np.isfinite(_b)) else np.nan)
-            for _c in ("true_var", "fake_var", "criterion_var"):
-                _a, _b = ri.get(_c), rc.get(_c)
-                _row[_c] = (float(_a) + float(_b)
-                            if (_a is not None and _b is not None
-                                and np.isfinite(_a) and np.isfinite(_b)) else np.nan)
-            disc_rows.append(_row)
+            eff = SCORE.sdt_arm_contrast(ri, rc)
+            if not np.isfinite(eff["d"]):
+                # An arm without any spread has no standardised difference.  The cell
+                # leaves every pool, so all measures describe the same cells.
+                zero_sd_cells += 1
+                _dlog("sdt_zero_sd_cell", study=key, artifact=art, dv_domain=dom,
+                      timepoint=tp, sd_treat=ri["diff_sd"], sd_control=rc["diff_sd"],
+                      md_raw=eff["md_raw"])
+                continue
+            disc_rows.append({"study_key": key, "artifact": art, "dv_domain": dom,
+                              "timepoint": tp, "n_true": ri["n_true"],
+                              "n_false": ri["n_false"], "n_treat": ri["n_pid"],
+                              "n_control": rc["n_pid"], "d": eff["d"], "vi": eff["vi"],
+                              "dv_family": SC.DV_FAMILY_DIFFERENCE,
+                              "cluster_id": SC.sdt_cluster_id(key, art),
+                              **{c: eff[c] for m in SCORE.SDT_MEASURES for c in m}})
     if write_catalog:
         pd.DataFrame(cat).to_csv(CATALOG, index=False, encoding="utf-8-sig")
         pd.DataFrame({"study_key": skipped_fresh}).to_csv(
@@ -788,9 +771,20 @@ def collect_datasets(no_excl, write_catalog=True):
     return dict(cat=cat, disc_rows=disc_rows, level_rows=level_rows,
                 skipped_fresh=skipped_fresh, fw_skipped=fw_skipped,
                 n_total=n_total, n_analysed=n_analysed,
-                no_control_cells=no_control_cells,
+                no_control_cells=no_control_cells, zero_sd_cells=zero_sd_cells,
                 no_control_studies=sorted(no_control_studies),
                 n_no_condition=n_no_condition, read_failed=read_failed)
+
+
+# Additional measures: workbook sheet -> (estimate column, variance column).
+EXTRA_POOLS = {"MetaResults_raw01": ("md_raw", "md_raw_var"),
+               "MetaResults_dprime": ("dprime", "dprime_var"),
+               "MetaResults_c": ("criterion_score", "criterion_var")}
+
+
+def _as_headline(df, est, var):
+    """``df`` with another measure in the pooled columns ``d`` / ``vi``."""
+    return df.assign(d=df[est], vi=df[var]) if len(df) else df
 
 
 def _pool_est(df):
@@ -810,8 +804,9 @@ def main():
     AL.reset("reanalysis")
     print("QUANTITY (PI decision 2026-09-21): the SDT headline is the INTERVENTION-vs-"
           "CONTROL\n  effect on discrimination: participants are split by the harmonized "
-          "`condition` column,\n  d' = z(HR) - z(FAR) is computed per arm, and the pooled "
-          "effect is\n  d'_treatment - d'_control.  The arm-pooled discrimination LEVEL is "
+          "`condition` column,\n  and the pooled effect is Hedges' g of the difference between "
+          "belief in true and in\n  false items (Q-OWN-1222-I1).  The 0-1 difference, d' and c "
+          "are pooled in addition.\n  The arm-pooled discrimination LEVEL (0-1 scale) is "
           "kept as the\n  auxiliary `Discrimination_level` sheet.  Studies/cells without a "
           "control arm are\n  excluded from the intervention effect (see RunAudit).")
     force = bool(os.environ.get("SUITE_FORCE"))
@@ -886,12 +881,13 @@ def main():
     est_off, k_off = _pool_est(post_off)
     level_post = level[level["bucket"] == "post"] if len(level) else level
     level_est, level_k = _pool_est(level_post)
+    level_dprime, _ = _pool_est(_as_headline(level_post, "dprime", "dprime_var"))
     changed = (not (np.isfinite(est_on) and np.isfinite(est_off))) or abs(est_on - est_off) > 1e-9
     print(f"  polarity self-check (posttest intervention effect): reversal ON "
-          f"d'={est_on:.4f} (k={k_on}) vs OFF d'={est_off:.4f} (k={k_off}) "
+          f"g={est_on:.4f} (k={k_on}) vs OFF g={est_off:.4f} (k={k_off}) "
           f"-> {'CHANGES (reversal is applied)' if changed else 'UNCHANGED'}")
     print(f"  auxiliary arm-pooled posttest LEVEL (not the headline): "
-          f"d'={level_est:.4f} (k={level_k})")
+          f"mean difference 0-1 = {level_est:.4f} (k={level_k}), d' = {level_dprime:.4f}")
     if not changed:
         print("  ! WARNING: toggling higher_is_worse does NOT change the pooled posttest "
               "effect -- either no reversed DV contributes, or the reversal is silently "
@@ -936,7 +932,17 @@ def main():
         res_r_rows += pool_question(df, question, "restricted", restricted_only=True)
     res_restricted = pd.DataFrame(res_r_rows)
 
-    # Domain table: per question x controlled domain, discrimination contrasts and pooled d,
+    # Additional measures (Q-OWN-1222-I1): the same cells, questions and domains.
+    res_extra = {}
+    for sheet, (est, var) in EXTRA_POOLS.items():
+        rows = []
+        for scope, only in (("unrestricted", False), ("restricted", True)):
+            for question, df in questions:
+                rows += pool_question(_as_headline(df, est, var), question, scope,
+                                      restricted_only=only)
+        res_extra[sheet] = pd.DataFrame(rows)
+
+    # Domain table: per question x controlled domain, discrimination contrasts and pooled g,
     # with the DL comparison plus the dependence-aware (three-level / RVE) estimates.
     EMPTY_DEP = dict(dl_k=0, dl_est=np.nan, dl_lo=np.nan, dl_hi=np.nan, dl_tau2=np.nan,
                      dl_i2=np.nan, three_est=np.nan, three_lo=np.nan, three_hi=np.nan,
@@ -993,10 +999,16 @@ def main():
     post_pol = run_polarity_check("postcondition")
     audit = pd.DataFrame([
         {"item": "quantity_measured", "value": "INTERVENTION-vs-CONTROL effect on "
-                                               "discrimination, d'_treatment - d'_control "
+                                               "discrimination: Hedges' g of the difference "
+                                               "between belief in true and in false items "
                                                "(condition split from `condition` column)"},
+        {"item": "additional_measures", "value": "MetaResults_raw01 = difference on the 0-1 "
+                                                 "scale; MetaResults_dprime = d'; "
+                                                 "MetaResults_c = response bias c (same cells)"},
+        {"item": "items_assumed_when_unknown", "value": SCORE.SDT_DEFAULT_ITEMS},
         {"item": "auxiliary_sheet", "value": "Discrimination_level = arm-pooled "
-                                             "discrimination level (not the headline)"},
+                                             "discrimination level on the 0-1 scale "
+                                             "(not the headline), d' in its own column"},
         {"item": "datasets_eligible", "value": n_total},
         {"item": "datasets_analysed", "value": n_analysed},
         {"item": "datasets_skipped_fresh", "value": len(skipped_fresh)},
@@ -1012,12 +1024,14 @@ def main():
         {"item": "drop_log", "value": os.path.relpath(AL.LOG_PATH, B)},
         {"item": "cells_without_control_arm", "value": no_control_cells},
         {"item": "studies_without_control_arm", "value": len(no_control_studies)},
+        {"item": "cells_with_zero_sd_arm", "value": d1["zero_sd_cells"]},
         {"item": "wide_datasets_catalogued", "value": len(cat)},
         {"item": "intervention_contrasts", "value": len(disc)},
         {"item": "level_contrasts_auxiliary", "value": len(level)},
         {"item": "posttest_intervention_effect_reversal_on", "value": est_on},
         {"item": "posttest_intervention_effect_reversal_off", "value": est_off},
         {"item": "posttest_level_auxiliary", "value": level_est},
+        {"item": "posttest_level_auxiliary_dprime", "value": level_dprime},
         {"item": "reversal_toggle_changes_effect", "value": bool(changed)},
         {"item": "polarity_precondition_rc", "value": pre_pol},
         {"item": "polarity_postcondition_rc", "value": post_pol},
@@ -1032,6 +1046,8 @@ def main():
         level.to_excel(xl, sheet_name="Discrimination_level", index=False)
         res.to_excel(xl, sheet_name="MetaResults", index=False)
         res_restricted.to_excel(xl, sheet_name="MetaResults_restricted", index=False)
+        for sheet, frame in res_extra.items():
+            frame.to_excel(xl, sheet_name=sheet, index=False)
         domain_counts.to_excel(xl, sheet_name="Domain_Counts", index=False)
         audit.to_excel(xl, sheet_name="RunAudit", index=False)
     SC.publish_output(_partial, OUT)
@@ -1042,6 +1058,9 @@ def main():
     if no_control_studies:
         print(f"  no control arm (excluded from the intervention effect): "
               f"{len(no_control_studies)} study/studies, {no_control_cells} cell(s)")
+    if d1["zero_sd_cells"]:
+        print(f"  an arm without spread (SD 0, no standardised difference): "
+              f"{d1['zero_sd_cells']} cell(s) left out")
     if read_failed:
         print(f"  ! {len(read_failed)} harmonized dataset(s) could not be read and were "
               f"skipped: {', '.join(k for k, _ in read_failed[:8])}"

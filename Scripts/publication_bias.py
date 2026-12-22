@@ -212,19 +212,23 @@ def domain_rows(specs, layer, spec, exclusions):
 
 
 def sdt_component_rows(specs, layer, spec, exclusions):
-    """SDT-layer decomposition: pool true score, fake score and response bias
-    separately (the meta-layer publication-bias battery is not meaningful for an
-    SDT discrimination index, so it is replaced by this table).  Discrimination
-    itself is the pooled overall effect and is not repeated here."""
+    """SDT layer: pool the additional measures of the same contrasts (difference on the
+    0-1 scale, d', response bias c, true score, fake score), each with the multilevel
+    model of the headline (as the ``MetaResults_*`` sheets of reanalysis.xlsx; ``dl_est``
+    is the single-level comparison).  The meta-layer publication-bias battery is not meaningful for an
+    SDT discrimination index, so it is replaced by this table.  The headline
+    (Hedges' g) is the pooled overall effect and is not repeated here."""
     if layer != "sdt":
         return []
     d = select(specs, layer, spec, exclusions)
     rows = []
     if not len(d):
         return rows
-    for label, ecol, vcol in (("True score", "true_score", "true_var"),
-                              ("Fake score", "fake_score", "fake_var"),
-                              ("Response bias (criterion c)", "criterion_score", "criterion_var")):
+    for label, ecol, vcol in (("Difference, 0–1 scale", "md_raw", "md_raw_var"),
+                              ("d′", "dprime", "dprime_var"),
+                              ("Response bias (criterion c)", "criterion_score", "criterion_var"),
+                              ("True score", "true_score", "true_var"),
+                              ("Fake score", "fake_score", "fake_var")):
         if ecol not in d.columns or vcol not in d.columns:
             continue
         y = pd.to_numeric(d[ecol], errors="coerce").to_numpy(float)
@@ -232,12 +236,14 @@ def sdt_component_rows(specs, layer, spec, exclusions):
         m = np.isfinite(y) & np.isfinite(v) & (v > 0)
         if not m.any():
             continue
-        r = SC.dl_random(y[m], v[m])
+        r = SC.pool_dependence(y[m], v[m], d["cluster_id"][m], d["study_key"][m])
+        p = "three" if np.isfinite(r["three_est"]) else "dl"
         rows.append({"layer": layer, "spec": spec, "exclusions": exclusions,
-                     "component": label, "k": r["k"],
+                     "component": label, "k": r["dl_k"],
                      "n_studies": len(set(d["study_key"].to_numpy()[m])),
-                     "est": r["est"], "se": r["se"], "lo": r["lo"], "hi": r["hi"],
-                     "tau2": r["tau2"], "i2": r["i2"]})
+                     "est": r[p + "_est"], "se": r[p + "_se"], "lo": r[p + "_lo"],
+                     "hi": r[p + "_hi"], "tau2": r["dl_tau2"], "i2": r["dl_i2"],
+                     "dl_est": r["dl_est"]})
     return rows
 
 

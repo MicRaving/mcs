@@ -940,7 +940,7 @@ def build_study(key, domains_df, woe, prov, md_status_map=None, audit_map=None):
                                       "woe_n_treat_off", "woe_n_control_off")}
         if wcell is not None:
             woe_vals.update({
-                "without_exclusions_estimand": "d'_treatment - d'_control (posttest; ON vs OFF)",
+                "without_exclusions_estimand": "Hedges' g of discrimination (posttest; ON vs OFF)",
                 "woe_d_on": wcell.get("d_on"), "woe_d_off": wcell.get("d_off"),
                 "woe_delta": wcell.get("delta"),
                 "woe_n_treat_on": wcell.get("n_treat_on"),

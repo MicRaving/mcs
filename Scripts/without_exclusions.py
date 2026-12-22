@@ -5,8 +5,9 @@ Workstream C (2026-09-22).
 
 Quantity
 --------
-The project's participant-level re-derivation is the SDT intervention effect on
-discrimination, ``d'_treatment - d'_control`` at the posttest (see
+The project's participant-level re-derivation is the intervention effect on
+discrimination at the posttest: Hedges' g of the difference between belief in true and
+in false items (owner decision Q-OWN-1222-I1, see
 ``Scripts/analysis/reanalysis.py``, ``collect_datasets``).  This helper reuses that exact
 production code read-only and calls it twice: once with the study's
 ``<Key> - exclusions.csv`` rules applied (ON) and once with every rule skipped (OFF,
@@ -29,6 +30,7 @@ import os
 import sys
 import time
 
+import numpy as np
 import pandas as pd
 
 try:
@@ -306,6 +308,7 @@ def _prep_long(rea, SC, DR, SE, folder, key):
     long["veracity"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[1])
     long["timepoint"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[2])
     long["polarity"] = long["dv"].map(lambda v: meta.get(v, ("", "", "", ""))[3])
+    long["n_items"] = long["dv"].map(lambda v: meta[v][4] if v in meta else np.nan)
     long = long[~long["dv_domain"].isin(DR.NON_OUTCOME_DOMAINS)]
     if not len(long):
         return None
@@ -352,8 +355,11 @@ def _cells(rea, SC, long):
         rc = rea._cell_dprime(g[g["_role"].isin(SC.COND_CONTROL_ROLES)])
         if ri is None or rc is None:
             continue
+        eff = SC._sc.sdt_arm_contrast(ri, rc)
+        if not np.isfinite(eff["d"]):
+            continue                      # an arm without spread (as collect_datasets)
         out[(str(art), str(dom), str(tp))] = {
-            "d": ri["d"] - rc["d"], "n_treat": ri["n_pid"], "n_control": rc["n_pid"]}
+            "d": eff["d"], "n_treat": ri["n_pid"], "n_control": rc["n_pid"]}
     return out
 
 
@@ -700,13 +706,13 @@ def _c_block(key, csum, has_data, harmonized, fully_within):
     if info and info.get("computed") and info.get("n_posttest_cells"):
         cells = info["cells"]
         lines = [
-            "Signal-detection re-analysis of the harmonized participant data "
-            "(`d'_treatment - d'_control` at posttest; "
+            "Re-analysis of the harmonized participant data (Hedges' g of the difference "
+            "between belief in true and in false items, intervention minus control, at posttest; "
             "`Scripts/analysis/reanalysis.py`). \"Without exclusions\" reruns the identical "
             "computation with every `<Key> - exclusions.csv` rule skipped. Workstream C, "
             "2026-09-22; raw values in `temp/ws_c/without_exclusions.csv`.",
             "",
-            "| Experiment | Domain | d' with exclusions | d' without exclusions | Delta | "
+            "| Experiment | Domain | g with exclusions | g without exclusions | Delta | "
             "n treat/control (ON -> OFF) |",
             "|---|---|---:|---:|---:|---|",
         ]
