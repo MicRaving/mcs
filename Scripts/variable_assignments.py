@@ -539,6 +539,12 @@ def _rename_uniform(side, i, new_name, status, row, key, wide, records):
     coder = row.get("coder", "")
     evidence = row.get("evidence", "")
     note = row.get("note", "")
+    if re.search(r"[;,|\s]", new_name):
+        # several names in one cell ("dv_x_post; dv_x_post_01") are not a column name: the
+        # rename would break the wide table.  The parity audit still reports the row.
+        records.append(_rec("conflict", key, "uniform_variable", cur, new_name,
+                            "conflict", coder, evidence, note, uniform=cur))
+        return "conflict", wide
     if cur == "":
         side.at[i, "uniform_variable"] = new_name
         records.append(_rec("fill", key, "uniform_variable", cur, new_name,

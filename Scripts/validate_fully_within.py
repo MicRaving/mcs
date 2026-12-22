@@ -361,11 +361,9 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
     except Exception as exc:  # pragma: no cover
         note(f"publication_bias import failed ({exc})")
 
-    # SDT specs.  Only two fully-within studies (Cook et al. 2024, Craig &
-    # Vijaykumar 2023) have harmonized data, and neither yields a usable
-    # discrimination cell, so the opt-in SDT *table* is numerically identical —
-    # what the switch controls is whether those datasets are processed at all
-    # (the skipped-dataset list goes 11 -> 0).
+    # SDT specs.  The switch controls whether the fully-within datasets are
+    # processed at all (the skipped-dataset list goes to 0).  They have no control
+    # arm, so they can add a discrimination level but no intervention effect.
     s1, skip1 = build_sdt(True, os.path.join(WORK, "optin_sdt_specs.csv"))
     s0, skip0 = build_sdt(False, os.path.join(WORK, "default_sdt_specs.csv"))
     check(int(s0["study_key"].astype(str).isin(fw_studies).sum()) == 0,
@@ -378,9 +376,18 @@ def check_optin(fw_records, fw_studies, default_did, default_post):
           "SDT default build skips exactly the fully-within dataset keys")
     check(len(skip1) == 0,
           f"SDT opt-in build skips 0 fully-within datasets (skipped {len(skip1)})")
-    check(len(s1) == len(s0),
-          f"SDT specs counts equal the include-run ({len(s0)} -> {len(s1)} rows; "
-          f"fw datasets contribute no usable discrimination cell)")
+    # A single-arm dataset can add a discrimination LEVEL (Cook et al. 2024: AUC items at
+    # posttest), never an intervention-vs-control effect, and no other study may change.
+    fw_new = s1["study_key"].astype(str).isin(fw_dataset_studies)
+    added = s1[fw_new]
+    check(len(s1) - len(added) == len(s0),
+          f"SDT specs: rows of all other studies unchanged by the switch "
+          f"({len(s0)} -> {len(s1) - len(added)})")
+    bad_specs = sorted(set(added.loc[~added["spec"].astype(str).str.startswith("discrimination_level"),
+                                     "spec"].astype(str)))
+    check(not bad_specs,
+          f"SDT specs: the {len(added)} opt-in rows of fully-within datasets are discrimination "
+          f"levels only (other specs: {bad_specs})")
 
     # metaanalysis headline.
     eff1, res1 = run_metaanalysis(True, os.path.join(WORK, "optin_metaanalysis.xlsx"))

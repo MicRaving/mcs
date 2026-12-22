@@ -948,7 +948,10 @@ def load_contrasts(verbose=True, force=False, scope="core"):
                     # A pre->post contrast is NEVER an immediate-posttest effect: only a
                     # genuine posttest cell may enter the post pool.  The reported change
                     # stays available for the DiD specs (prepost_* below).
-                    post_y, post_v, post_src = (cy, cv, ch) if not np.isnan(cy) else (np.nan, np.nan, "")
+                    # A within-person change without a control has no such cell: its two "post"
+                    # cells are the same people after and before (Moravec 2020 Exp2, opt-in).
+                    post_y, post_v, post_src = ((cy, cv, ch) if not np.isnan(cy) and not uncontrolled
+                                                else (np.nan, np.nan, ""))
                 elif not np.isnan(ry):
                     # orient reported effects so positive = more desirable (section E polarity rule);
                     # the unoriented value is kept in `reported_yi` for audit.
