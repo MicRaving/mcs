@@ -1455,7 +1455,7 @@ def _pair_components(t_rows, f_rows):
     return pairs
 
 
-def borrowed_duplicates(d, native, separate=None):
+def borrowed_duplicates(d, native):
     """Rows of one question that repeat a cell the study already has a row for.
 
     A question has *native* rows (a posttest or follow-up row for the level
@@ -1466,12 +1466,9 @@ def borrowed_duplicates(d, native, separate=None):
     rows that can enter the question; ``native`` is its boolean mask.  Returns
     the boolean mask of the rows to leave out.
 
-    ``separate`` (change question only, owner decision Q-OWN-1222-D1) marks the rows
-    whose effect comes from separate pre and post values.  Where a cell has a
-    borrowed row of that kind and its native change row has none, the native row is
-    the one left out: the reported change is used only when the separate values are
-    missing.  Pairs coded under different names are listed in
-    ``study_exclusions.SAME_OUTCOME_ROWS``.
+    One outcome coded twice under different names (a reported change and the posttest
+    row with the pre and post cells) is one cell too: the pairs are listed in
+    ``study_exclusions.SAME_OUTCOME_ROWS`` (owner decision Q-OWN-1222-D1).
     """
     if not len(d):
         return pd.Series(False, index=d.index, dtype=bool)
@@ -1493,17 +1490,13 @@ def borrowed_duplicates(d, native, separate=None):
     parts = [d[c].map(text) if c in d.columns else pd.Series("", index=d.index) for c in cols]
     parts.append(pd.Series([later(a, b) for a, b in zip(d["timepoint_1"], d["timepoint_2"])],
                            index=d.index))
-    native = native.astype(bool)
     cells = []
-    for c, own in zip(zip(*parts), native):
-        same = SE.SAME_OUTCOME_ROWS.get((c[0], c[1], c[3])) if separate is not None and own else None
+    for c in zip(*parts):
+        same = SE.SAME_OUTCOME_ROWS.get((c[0], c[1], c[3]))
         cells.append((c[0], c[1], c[2], *same, c[6]) if same else c)
     cell = pd.Series(cells, index=d.index)
-    if separate is None:
-        return ~native & cell.isin(set(cell[native]))
-    separate = separate.astype(bool)
-    replaced = native & ~separate & cell.isin(set(cell[~native & separate]))
-    return replaced | (~native & cell.isin(set(cell[native & ~replaced])))
+    native = native.astype(bool)
+    return ~native & cell.isin(set(cell[native]))
 
 
 def build_primary_composite(df, effect_col="effect", var_col="var", src_col=None,
