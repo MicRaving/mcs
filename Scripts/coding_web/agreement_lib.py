@@ -43,6 +43,7 @@ import hashlib
 from datetime import datetime
 
 import project_context
+import scheme_lib
 from screening_lib import screening_index
 from studio_lib import (_is_continuous, _is_object_field, _norm, _schema, _scheme_stamp,
                         _values, atomic_replace, safe_token)
@@ -256,6 +257,9 @@ def _agreement_field_defs():
             levels = sorted(levels, key=lambda x: int(x)) if numeric else levels
             canon = {str(l): l for l in levels}
             canon.update({str(label_of.get(l, l)).lower(): l for l in levels})
+            # a level merged into another one (a scheme that still offers it is left alone)
+            canon.update({old: new for old, new in (scheme_lib.MERGED_LEVELS.get(f["name"]) or {}).items()
+                          if old not in levels and new in levels})
             out.append({
                 "name": f["name"], "label": f.get("label") or f["name"],
                 "group": f.get("group") or "Other", "kind": kind, "multi": multi,

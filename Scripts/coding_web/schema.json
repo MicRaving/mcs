@@ -528,7 +528,7 @@
    "group": "Sample",
    "type": "integer|null",
    "base_type": "integer",
-   "description": "Where the study ran.\n1 - Lab: controlled laboratory setting\n2 - Field: real-world setting\n3 - Classroom: school or university class\n4 - Online panel survey: paid panel (Prolific/MTurk) survey\n5 - Online experiment: web-hosted experiment\n6 - Simulated field: mock feed/site inside the study\n7 - Other: say which in the notes",
+   "description": "Where the study ran.\n1 - Lab: controlled laboratory setting\n2 - Field: real-world setting\n3 - Classroom: school or university class\n5 - Online: a web-hosted survey or experiment, however people were recruited (also a paid panel)\n6 - Simulated field: mock feed/site inside the study\n7 - Other: say which in the notes",
    "required": false,
    "derived": false,
    "module": null,
@@ -547,12 +547,8 @@
      "label": "Classroom"
     },
     {
-     "value": 4,
-     "label": "Online panel survey"
-    },
-    {
      "value": 5,
-     "label": "Online experiment"
+     "label": "Online"
     },
     {
      "value": 6,
@@ -2019,7 +2015,7 @@
    "group": "Other",
    "type": "integer|null",
    "base_type": "integer",
-   "description": "Is this the contrast the meta-analysis pools?\n1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention\n0 - not primary: any other contrast",
+   "description": "Is this a contrast the meta-analysis pools?\n1 - eligible primary contrast: a misinformation intervention versus a control that got no misinformation intervention. Every intervention arm against the control gets its own row, also when they share the control. Condition x veracity and condition x time of one arm may count\n0 - not primary: any other contrast",
    "required": false,
    "derived": false,
    "module": null,

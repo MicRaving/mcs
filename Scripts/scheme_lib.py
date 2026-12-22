@@ -370,6 +370,22 @@ def normalise_options(raw):
     return out
 
 
+#: Levels merged into another one: ``{field: {old: new}}``.  The canonical codings
+#: carry the new level; the coder routes are evidence and keep the old one, so every
+#: comparison of routes reads values through ``merged_level``.
+MERGED_LEVELS = {"Setting": {"4": "5"}}   # online panel survey -> online (owner, 2026-12-22)
+
+
+def merged_level(field, value):
+    """The level a stored value stands for today (same type; unchanged when not merged)."""
+    table = MERGED_LEVELS.get(field)
+    if not table or value is None or isinstance(value, (bool, list, tuple, dict)):
+        return value
+    text = str(int(value)) if isinstance(value, float) and value == int(value) else str(value).strip()
+    new = table.get(text)
+    return value if new is None else type(value)(new)
+
+
 def option_values(options):
     """The raw values of a normalised option list."""
     return [o.get("value") for o in (options or [])]

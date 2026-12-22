@@ -6,7 +6,7 @@ The authoritative field list is `Scripts/coding_web/schema.json` (`common_fields
 per-intervention `modules`).  `Scripts/B_validate.py` checks completeness.
 
 **Shared traps the pool has settled — read `Scripts/SB_SHARED_CODE_TRAPS.md` before coding.**  It
-records the recurring, non-obvious judgements (sibling specs/arms are `eligible_primary = 0`;
+records the recurring, non-obvious judgements (sibling specifications are `eligible_primary = 0`, sibling intervention ARMS are not;
 nulls are findings and are pooled; the sign convention must be *derived*, not assumed; **no
 deposit ⇒ write no harmonizer, no ` - SB` products, no empty `Datasets/` folder and no reproducer —
 document the planned schema in the coding `.md` instead**; one experiment record per trial).

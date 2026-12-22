@@ -131,6 +131,17 @@ organisational authors are expected non-"canonical" matches).
    outcome/intervention outside misinformation susceptibility.  A study that fails a
    criterion is **still fully coded, harmonized
    and reproduced**; the field only keeps the screening layer / PRISMA flow consistent.
+   - **One comparison per intervention arm** (owner decision 2026-12-22, Q-OWN-1222-E1): every
+     misinformation-intervention arm against the no-intervention control is its own
+     `eligible_primary` 1 row, also when the arms share the control (the three-level model accounts
+     for it). Arms that are no misinformation intervention, arm-vs-arm rows and second
+     specifications are 0.
+   - **Interactions** (Q-OWN-1222-E2): condition × veracity (the effect on discernment) and
+     condition × time (the pretest-corrected effect) of ONE intervention arm vs the control may be
+     eligible (1 df, signed), unless the same effect is already eligible from other rows. Every
+     other interaction is 0.
+   - **`Setting`** (Q-OWN-1222-E3): 4 "online panel survey" was merged into 5 "online". The other
+     coder routes keep their 4; `scheme_lib.merged_level` reads it as 5 in every comparison.
    - **Intervention-vs-control contrasts — encode in this preference order.** (a) the
      per-condition descriptives `n/M/SD` (preferred, always poolable); (b) the reported
      *pairwise-vs-control* statistic (`t`, or `F` with `df_num == 1`, or `r`, or a reported

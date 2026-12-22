@@ -67,6 +67,9 @@ import re
 import sys
 from collections import Counter, defaultdict
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scheme_lib as SL  # noqa: E402
+
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -196,6 +199,7 @@ LIST_VALUED_FIELDS = {
 
 
 def canon(v, field=None):
+    v = SL.merged_level(field, v)
     if isinstance(v, str):
         s = " ".join(v.split()).strip().lower()
         if field in LIST_VALUED_FIELDS and s:

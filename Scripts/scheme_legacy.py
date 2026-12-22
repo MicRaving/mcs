@@ -178,6 +178,9 @@ CONTROLLED_VOCAB_FIELDS = (
 #:   ``_PAIRWISE_EST_TOKENS``), so the corpus carries t, F, chi2, log_odds and
 #:   the d/g spellings beside the eleven the scheme offers.
 LEGACY_OPTIONS = {
+    # 4 "Online panel survey" was merged into 5 "Online" (owner, 2026-12-22); the
+    # other coding routes keep their 4 (``scheme_lib.merged_level`` reads it as 5)
+    "Setting": [4],
     "dv_domain": ["engagement_behavior", "confidence", "affect", "belief_accuracy"],
     # which veracity a score is based on is the field ``veracity_basis`` (2026-12-09);
     # the pipeline still reads these on a row that has no ``veracity_basis``

@@ -23,13 +23,19 @@ independent comparison.
 
 - Code **every reported outcome** of the primary comparison, not only the headline.
   A coding with 6 DVs where the paper reports 13 loses information the agreement
-  and analysis need. Non-eligible rows (interactions, descriptives,
+  and analysis need. Non-eligible rows (most interactions, descriptives,
   active-comparator contrasts) are still coded with `eligible_primary = 0` — they
   document the design.
 - One row per distinct contrast × outcome × timepoint.
-- For a multi-arm intervention, code one eligible primary contrast per
-  intervention arm against the shared no-intervention control; code the arm-vs-arm
-  and decomposition contrasts as `eligible_primary = 0` (the cluster id groups
+- **One comparison per intervention arm** (owner, 2026-12-22): EVERY misinformation-intervention arm
+  against the no-intervention control is its own eligible row, for every outcome and timepoint. A shared
+  control is no reason to leave an arm out (the models account for it). Arms that are no misinformation
+  intervention (reward only, misinformation only) and arm-vs-arm rows are 0.
+- **Interactions** (owner, 2026-12-22): condition x veracity (= the effect on discernment) and
+  condition x time (= the pretest-corrected effect) of ONE intervention arm vs the control may be
+  eligible (1 df, signed); not when the same effect is already eligible from other numbers. Every other
+  interaction (three-way, party, age, topic ...) is 0.
+- Code the arm-vs-arm and decomposition contrasts as `eligible_primary = 0` (the cluster id groups
   them, so they cannot double-count).
 - Both-arms-taught designs (active comparator) have **no** eligible primary. Code
   the within-person pre→post change as `contrast_type = 4` with

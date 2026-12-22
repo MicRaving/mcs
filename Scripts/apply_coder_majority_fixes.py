@@ -50,6 +50,9 @@ import shutil
 import sys
 from datetime import datetime
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scheme_lib as SL  # noqa: E402
+
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -283,7 +286,7 @@ def main():
             for f in set().union(*(set(rec) for rec in recs.values())):
                 if f in NEVER_MAJORITY or f not in SAFE_RECORD_FIELDS:
                     continue
-                present = {r: rec.get(f) for r, rec in recs.items()
+                present = {r: SL.merged_level(f, rec.get(f)) for r, rec in recs.items()
                            if rec.get(f) not in (None, "", [], {})}
                 blank = [r for r, rec in recs.items() if r not in present]
                 if len(present) < 2:

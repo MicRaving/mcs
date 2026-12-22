@@ -559,6 +559,22 @@ def ensure_source_fields(payload):
     return payload
 
 
+SETTING_DESCRIPTION = (
+    "Where the study ran.\n"
+    "1 - Lab: controlled laboratory setting\n"
+    "2 - Field: real-world setting\n"
+    "3 - Classroom: school or university class\n"
+    "5 - Online: a web-hosted survey or experiment, however people were recruited (also a paid panel)\n"
+    "6 - Simulated field: mock feed/site inside the study\n"
+    "7 - Other: say which in the notes")
+ELIGIBLE_DESCRIPTION = (
+    "Is this a contrast the meta-analysis pools?\n"
+    "1 - eligible primary contrast: a misinformation intervention versus a control that got no "
+    "misinformation intervention. Every intervention arm against the control gets its own row, also "
+    "when they share the control. Condition x veracity and condition x time of one arm may count\n"
+    "0 - not primary: any other contrast")
+
+
 def _drop_retired(text, tokens):
     """Remove retired labels from a prose vocabulary list, tidying separators."""
     out = str(text or "")
@@ -712,6 +728,17 @@ def apply_campaign_overrides(payload):
             f["group"] = ATTENTION_CUES_GROUP
         if f.get("group") == SAMPLE_GROUP and name not in SAMPLE_GROUP_WHITELIST:
             f["group"] = SAMPLE_DETAIL_GROUP
+
+    # Owner decision 2026-12-22: "Online panel survey" (4) named the recruitment, "Online
+    # experiment" (5) the design, so most online studies fitted both: one level, 5.
+    # And: every intervention arm vs the control is primary.
+    for f in common + dv:
+        if f.get("name") == "Setting":
+            f["options"] = [{"value": o["value"], "label": "Online" if o["value"] == 5 else o["label"]}
+                            for o in f.get("options") or [] if o["value"] != 4]
+            f["description"] = SETTING_DESCRIPTION
+        if f.get("name") == "eligible_primary":
+            f["description"] = ELIGIBLE_DESCRIPTION
 
     # contrast_type: complete the option list from the controlled vocabulary.
     for f in common + dv:

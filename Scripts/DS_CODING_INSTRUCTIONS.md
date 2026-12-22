@@ -97,7 +97,15 @@ Otherwise a non-empty `missing_metrics_reason` naming the paragraph/table search
   10 factorial interaction, 11 omnibus model term (never eligible),
   12 moderator main effect, 13 non-intervention factor.
 * Code **every reported outcome** of the primary comparison; non-eligible rows
-  (interactions, active comparators, arm-vs-arm) still get `eligible_primary = 0`.
+  (other interactions, active comparators, arm-vs-arm) still get `eligible_primary = 0`.
+* **One comparison per intervention arm** (owner, 2026-12-22): EVERY misinformation-intervention arm
+  against the no-intervention control is its own eligible row, for every outcome and timepoint. A shared
+  control is no reason to leave an arm out (the models account for it). Arms that are no misinformation
+  intervention (reward only, misinformation only) and arm-vs-arm rows are 0.
+* **Interactions** (owner, 2026-12-22): condition x veracity (= the effect on discernment) and
+  condition x time (= the pretest-corrected effect) of ONE intervention arm vs the control may be
+  eligible (1 df, signed); not when the same effect is already eligible from other numbers. Every other
+  interaction (three-way, party, age, topic ...) is 0.
 
 ### DVs
 

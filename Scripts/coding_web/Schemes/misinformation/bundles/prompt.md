@@ -92,10 +92,9 @@ report - Report: institutional or technical report Metadata field: read the publ
 1 - Lab: controlled laboratory setting
 2 - Field: real-world setting
 3 - Classroom: school or university class
-4 - Online panel survey: paid panel (Prolific/MTurk) survey
-5 - Online experiment: web-hosted experiment
+5 - Online: a web-hosted survey or experiment, however people were recruited (also a paid panel)
 6 - Simulated field: mock feed/site inside the study
-7 - Other: say which in the notes Mark the sentence or the method section that states where the study ran: 1 lab, 2 field, 3 classroom, 4 online panel survey, 5 online experiment, 6 simulated field, 7 other. Options: 1, 2, 3, 4, 5, 6, 7. Where to look: online, laboratory, classroom, field. [role: setting]
+7 - Other: say which in the notes Mark the sentence or the method section that states where the study ran: 1 lab, 2 field, 3 classroom, 5 online (wherever the participants were recruited, also a paid panel), 6 simulated field, 7 other. Options: 1, 2, 3, 5, 6, 7. Where to look: online, laboratory, classroom, field. [role: setting]
 
 ### Sample detail
 
@@ -911,9 +910,9 @@ unrelated - not an outcome of the question: well-being, screen time, favourabili
 11 - Omnibus model term: a whole-model test - never the eligible primary effect
 12 - Moderator main effect: a moderator's average
 13 - Non-intervention factor: a factor that is not the intervention, 8=Misinformation vs no misinformation, 9=Informative message vs control, 10=Factorial interaction, 11=Omnibus model term, 12=Moderator main effect, 13=Non-intervention factor. 1 = primary treatment vs no-treatment control, 2 = treatment vs active/placebo control, 3 = dose-response, 4 = within-person, 5 = factorial main effect, 6 = simple effect, 7 = other, 8 = misinformation vs no misinformation, 9 = informative message vs control, 10 = factorial interaction, 11 = omnibus model term (never eligible), 12 = moderator main effect, 13 = non-intervention factor. Options: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13. [role: contrast_type]
-* **eligible_primary** — Primary result: Is this the contrast the meta-analysis pools?
-1 - eligible primary meta-analytic contrast (intervention vs no-inoculation control): the intervention versus a control that got no misinformation intervention
-0 - not primary: any other contrast 1 = the eligible primary meta-analytic contrast: the primary intervention vs a NO-misinformation-intervention control. 0 = everything else: active comparators, dose contrasts, within-person training gains, moderator terms, omnibus terms, interactions, descriptives and arm-vs-arm contrasts. Never code an omnibus term or a decomposition more than once as eligible. Options: 0, 1. [role: eligible_primary]
+* **eligible_primary** — Primary result: Is this a contrast the meta-analysis pools?
+1 - eligible primary contrast: a misinformation intervention versus a control that got no misinformation intervention. Every intervention arm against the control gets its own row, also when they share the control. Condition x veracity and condition x time of one arm may count
+0 - not primary: any other contrast 1 = the eligible primary meta-analytic contrast: a misinformation intervention vs a NO-misinformation-intervention control. With several intervention arms, EVERY arm against the control is its own eligible row, also when they share the control. A condition x veracity interaction (the effect on discernment) or a condition x time interaction (the pretest-corrected effect) of one intervention arm vs the control may be eligible, unless the same effect is already eligible from other numbers. 0 = everything else: active comparators, arms that are no misinformation intervention, arm-vs-arm and dose contrasts, within-person training gains, moderator terms, omnibus terms, all other interactions and descriptives. Never code an omnibus term or a decomposition more than once as eligible. Options: 0, 1 (eligible primary meta-analytic contrast (intervention vs no-inoculation control)). [role: eligible_primary]
 * **aggregate_role** — Total or part: Whether this result is a total of other results of the same comparison, or one part of such a total (an item, a subscale, a subgroup, a second scoring of the same answers, a model-based variant of the main contrast).
 total - the result that covers the others
 part - one of the results a total is made of

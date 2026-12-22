@@ -167,10 +167,17 @@ is auditable and reversible. Keep `n_total` null and record the derivation per r
   fact-check arm, a generic-tips / accuracy-prompt arm, a "related articles" arm) is **not** a
   no-intervention control. Code those rows `eligible_primary = 0`, `contrast_type = 2`, and give it
   a non-`control` role so `reanalysis.py` cannot pool it with a pure control.
-* **One eligible specification per experiment × outcome.** Sibling *specifications* of one contrast
-  (different covariate sets, missing-data estimators, model variants) and sibling *arms* sharing one
-  control are `eligible_primary = 0`. Otherwise a single trial is multiply counted — Table 5's
+* **One eligible specification per intervention arm x outcome.** Sibling *specifications* of one contrast
+  (different covariate sets, missing-data estimators, model variants) are `eligible_primary = 0`. Otherwise a single trial is multiply counted — Table 5's
   3 covariates × 3 estimators would count one trial nine times.
+* **One comparison per intervention arm** (owner, 2026-12-22): EVERY misinformation-intervention arm
+  against the no-intervention control is its own eligible row, for every outcome and timepoint. A shared
+  control is no reason to leave an arm out (the models account for it). Arms that are no misinformation
+  intervention (reward only, misinformation only) and arm-vs-arm rows are 0.
+* **Interactions** (owner, 2026-12-22): condition x veracity (= the effect on discernment) and
+  condition x time (= the pretest-corrected effect) of ONE intervention arm vs the control may be
+  eligible (1 df, signed); not when the same effect is already eligible from other numbers. Every other
+  interaction (three-way, party, age, topic ...) is 0.
 * **Nulls are findings.** Pool them. Never make a sibling arm or spec ineligible because it is null.
 * **Sign convention must be derived, not assumed.** Check `d = t/√n` vs `d = t/√(n1+n2)` and which
   direction the difference runs; papers reverse their own convention mid-paper. Orient so

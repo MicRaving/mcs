@@ -353,8 +353,9 @@ _add("marking_record", {
     ),
     "Setting": (
         "Mark the sentence or the method section that states where the study "
-        "ran: 1 lab, 2 field, 3 classroom, 4 online panel survey, 5 online "
-        "experiment, 6 simulated field, 7 other."
+        "ran: 1 lab, 2 field, 3 classroom, 5 online (wherever the "
+        "participants were recruited, also a paid panel), 6 simulated field, "
+        "7 other."
     ),
 })
 
@@ -761,12 +762,18 @@ _add("contrast", {
         "eligible), 12 = moderator main effect, 13 = non-intervention factor."
     ),
     "eligible_primary": (
-        "1 = the eligible primary meta-analytic contrast: the primary "
-        "intervention vs a NO-misinformation-intervention control. 0 = "
-        "everything else: active comparators, dose contrasts, within-person "
-        "training gains, moderator terms, omnibus terms, interactions, "
-        "descriptives and arm-vs-arm contrasts. Never code an omnibus term or "
-        "a decomposition more than once as eligible."
+        "1 = the eligible primary meta-analytic contrast: a misinformation "
+        "intervention vs a NO-misinformation-intervention control. With several "
+        "intervention arms, EVERY arm against the control is its own eligible "
+        "row, also when they share the control. A condition x veracity "
+        "interaction (the effect on discernment) or a condition x time "
+        "interaction (the pretest-corrected effect) of one intervention arm vs "
+        "the control may be eligible, unless the same effect is already eligible "
+        "from other numbers. 0 = everything else: active comparators, arms that "
+        "are no misinformation intervention, arm-vs-arm and dose contrasts, "
+        "within-person training gains, moderator terms, omnibus terms, all other "
+        "interactions and descriptives. Never code an omnibus term or a "
+        "decomposition more than once as eligible."
     ),
     "effect_standardiser": (
         "Which SD the coded effect divides by: raw_pre, raw_post_pooled, "
