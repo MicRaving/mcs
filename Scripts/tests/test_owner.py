@@ -186,7 +186,7 @@ def test_the_family_sensitivity_takes_any_list_of_keys_one_pair_of_lines_per_fam
 def test_the_default_family_list_is_the_modules(tmp_path, monkeypatch):
     coded = project(tmp_path, monkeypatch, STUDIES)
     rows = AM.family_sensitivity_results(coded)
-    assert {r["family"] for r in rows} == set(SE.SENSITIVITY_FAMILIES)
+    assert {r["family"] for r in rows} == set(SE.SENSITIVITY_FAMILIES) | set(SE.SENSITIVITY_STUDY_SETS)
 
 
 def test_the_tab_and_the_report_offer_the_two_new_sensitivities():

@@ -1254,9 +1254,11 @@ def family_sensitivity_results(coded=None, families=None):
 
     The primary pools keep one report of the family (the other reports are on the exclusion list);
     the sensitivity analysis leaves the whole family out.  ``families`` is ``{name: (study keys)}``
-    (default ``study_exclusions.SENSITIVITY_FAMILIES``); one pair of lines per family and spec.
+    (default ``study_exclusions.SENSITIVITY_FAMILIES`` plus ``SENSITIVITY_STUDY_SETS``, the sets of
+    studies left out together because their effects dominate a pool); one pair of lines per family
+    and spec.
     """
-    families = SE.SENSITIVITY_FAMILIES if families is None else families
+    families = {**SE.SENSITIVITY_FAMILIES, **SE.SENSITIVITY_STUDY_SETS} if families is None else families
     if coded is None:
         with keeping_diagnostics():
             coded = load_contrasts(verbose=False, force=True)[0]
@@ -1686,11 +1688,14 @@ def build_spec(df, spec):
                             "effect_type_reported": r.get("reported_type"),
                             "conversion_text": r.get("conversion_text")})
     d = d[d["_std"]].drop(columns=["_std"]).copy()
-    # one cell feeds a question once (the study's own row for that question wins)
-    native = d["spans_pre_post"].astype(bool)
-    if not spec.startswith("did"):
+    # one cell feeds a question once: the study's own row for that question wins, except that
+    # a change computed from separate pre and post values wins over a reported change row
+    native, separate = d["spans_pre_post"].astype(bool), None
+    if spec.startswith("did"):
+        separate = d["did_vi"].notna() & (d["did_vi"] > 0) & d["did_yi"].notna()
+    else:
         native = ~native
-    repeated = SC.borrowed_duplicates(d, native)
+    repeated = SC.borrowed_duplicates(d, native, separate)
     if "row_id" in d.columns:
         DUPLICATE_ROWS[spec] = set(d.loc[repeated, "row_id"])
     d = d[~repeated].copy()

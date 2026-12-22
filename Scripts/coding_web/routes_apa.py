@@ -10,6 +10,7 @@ import math
 import os
 import re
 import statistics
+import study_exclusions as SE
 from agreement_lib import _agreement_index, reliability_rows
 from analysis_lib import SUSCEPTIBILITY, _APA_LAYER, _APA_SPEC, _apply_study_filter, _apa_metric, _bayes_rows, _CONTRAST_NAMES, _figure_index, _figure_path, _figures_dir, _human_mod_label, _level_cap, _loo_summary, _mod_label, _moderator_catalog, _moderator_figures, _moderator_level_effects, _mods_for_row, _pooled_for, _pool_rows, _sel_rows, _spec_rows_for, _study_moderators
 from contract import DEFAULT_PREPOST_R
@@ -1933,13 +1934,17 @@ def _apa_context(payload):
                 t = [dict({"Reading of the primary question": r.get("scenario"), "k": _n(r.get("k")),
                            "Studies": _n(r.get("n_studies")),
                            "In the family": _n(r.get("n_family"))}, **est_ci(r)) for r in mine]
+                why = (f" The {fam_name} have pretest standard deviations near the floor, which makes "
+                       "their standardised change very large: they are kept in the primary analysis; "
+                       "the second line leaves them out."
+                       if fam_name in SE.SENSITIVITY_STUDY_SETS else
+                       f" The reports of the {fam_name} are one trial: the primary analysis keeps one "
+                       "report of it; the second line leaves the whole family out.")
                 sub_tables.append({
                     "title": f"Sensitivity Without the {fam_name}",
                     "columns": ["Reading of the primary question", "k", "Studies", "In the family",
                                 "Estimate", "95% CI"], "rows": t,
-                    "note": dl_note + f" The reports of the {fam_name} are one trial: the primary "
-                                      "analysis keeps one report of it; the second line leaves the "
-                                      "whole family out."})
+                    "note": dl_note + why})
     if "exclusions" in analyses and use_stored:
         # one stored row compares both settings
         t = [{"k (applied)": _n(r.get("on_k")), "Estimate (applied)": _ap_num(r.get("on_est")),

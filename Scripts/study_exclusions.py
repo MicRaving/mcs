@@ -1079,6 +1079,43 @@ SENSITIVITY_FAMILIES = {
                      "Apuke et al. (2023 b)", "Zhao et al. (2025)"),
 }
 
+# --- sets of studies whose effects dominate a pool: kept in every primary pool, left out together in
+# the same "without ..." sensitivity analysis (owner decision Q-OWN-1222-D2: the two Brodsky studies
+# have pretest SDs near the floor, so their change on the pretest SD is very large).
+SENSITIVITY_STUDY_SETS = {
+    "Brodsky studies": ("Brodsky (2022)", "Brodsky et al. (2023)"),
+}
+
+
+# --- one outcome coded twice under different names: the reported pre->post change and the posttest
+# row that carries the separate pre and post cells (owner decision Q-OWN-1222-D1).  The names are join
+# keys and stay as coded; ``suite_common.borrowed_duplicates`` reads this table to see that both rows
+# are one cell.  ``{(study key, Study_ID, dv_name of the change row): (dv_name, group1_label,
+# group2_label of the posttest row)}``.
+_BRODSKY = ("Brodsky et al. (2023)", "Brodsky2023_Exp1")
+_BRODSKY_ARMS = ("CTRL-F", "Business-as-usual control")
+_BYRD_CELL = ("Health Decision Literacy (HDL, 0-12)", "PIP (pretest-intervention-posttest)",
+              "PP control (pretest-posttest no intervention)")
+_MAERTENS = ("Maertens et al. (2020)", "Maertens2020_Exp1")
+SAME_OUTCOME_ROWS = {
+    (*_BRODSKY, "Use of lateral reading (number of 4 open-response problems read laterally): time x condition"):
+        ("Use of lateral reading (number of 4 open-response problems read laterally) at posttest", *_BRODSKY_ARMS),
+    (*_BRODSKY, "Use of lateral reading with an accurate trust rating (number of 4 problems): time x condition"):
+        ("Use of lateral reading with an accurate trust rating (number of 4 problems) at posttest", *_BRODSKY_ARMS),
+    (*_BRODSKY, "Preference for lateral reading (number of 3 multiple-choice problems selecting the lateral "
+                "reading strategy): time x condition"):
+        ("Preference for lateral reading (number of 3 problems selecting the lateral reading strategy) at posttest",
+         *_BRODSKY_ARMS),
+    ("Byrd (2025)", "Byrd2025_Exp2", "HDL improvement (pre-post change, PIP)"): _BYRD_CELL,
+    ("Byrd (2025)", "Byrd2025_Exp3", "HDL improvement (pre-post change, PIP)"): _BYRD_CELL,
+    (*_MAERTENS, "Perceived scientific consensus: inoculation vs control, T1 to T2"):
+        ("Perceived scientific consensus: Inoculation (consensus+inoculation) vs control, immediate posttest (T2)",
+         "Inoculation (consensus+inoculation)", "No-treatment control"),
+    (*_MAERTENS, "Perceived scientific consensus: consensus vs control, T1 to T2"):
+        ("Perceived scientific consensus: Consensus message only vs control, immediate posttest (T2)",
+         "Consensus message only", "No-treatment control"),
+}
+
 
 ALL_EXCLUSIONS = {}
 ALL_EXCLUSIONS.update(CODING_EXCLUDED_STUDIES)

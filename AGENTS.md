@@ -196,7 +196,9 @@ organisational authors are expected non-"canonical" matches).
    sensitivity values.  The log (`standardiser_converted`) names the basis of each row.  **Confidence and
    metacognition** are the domain `confidence` or `outcome_scope = transfer`, never a word in
    the DV name.  **One cell feeds a question once**: the study's own row for a question wins over a
-   row borrowed from the other kind (`suite_common.borrowed_duplicates`).  Every eligible row
+   row borrowed from the other kind (`suite_common.borrowed_duplicates`), except in the DiD pool, where a change
+   computed from separate pre and post values wins over a reported change row (owner decision Q-OWN-1222-D1;
+   pairs coded under different names: `study_exclusions.SAME_OUTCOME_ROWS`).  Every eligible row
    that is not pooled is logged with its reason (`rows_refused`).
    **Three separate questions are reported, never pooled together:** (1) immediate posttest
    (effectiveness), (2) follow-up only (persistence), (3) pretest-corrected DiD (pre→post). A row
