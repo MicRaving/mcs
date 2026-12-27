@@ -115,6 +115,31 @@ Otherwise supply a non-empty `missing_metrics_reason`.
 - Prefer reported `d`/`g`/`yi`/`vi`; otherwise means+SDs+n; otherwise `t`/`F`
   (only `df_num == 1`), `r`+n, odds ratio.
 
+## Rules added 2026-12-27
+
+- **Every group got an intervention** (owner, Q-OWN-1227-A): no untreated group, so the paper - or the single
+  experiment - is excluded with C2 and all its rows are 0. One group measured before and after stays fully within.
+- **Belief in conspiracy theories** (owner, Q-OWN-1227-B) counts as belief in false information: `false_only`,
+  core, general conspiracy scales included.
+- **`veracity_basis`**: believing, rating as credible or sharing a FALSE claim = `false_only`, the same for true
+  content = `true_only`, both in one score = `combined`; `not_veracity` only for outcomes that are not about true
+  or false content.
+- **Different headlines per arm** (one group rates a true headline, the other a false one) are no intervention
+  effect: C1.
+- **Which control**: when the intervention arm also saw the misinformation, the misinformation-only group is the
+  control, not the untouched group.
+- **Which model**: the arm alone, or with variables measured BEFORE the intervention; never a model that controls
+  for something measured after the arm was assigned.
+- **People, not trials**: `n1i` / `n2i` are participants. The same people in two experiments: one row eligible.
+- **Group sizes not printed**: `N_Inference_Method` 2 and `n_total`, `n1i` / `n2i` empty, a note in `study_issues`.
+- **Change rows** say `timepoint_1` pre and `timepoint_2` post. They carry the change effect on the PRETEST SD
+  (`effect_standardiser` raw_pre; a printed d of a change score is on the SD of the change and has to be put on the
+  pretest SD, from the public data when the paper does not print it) and NO posttest means in `m1i` / `m1i_post`.
+  Cells that hold a change are labelled "post-pre change", never "post". The posttest itself is a row of its own.
+- **Converted effects** (odds ratio, regression coefficient) also get `yi` / `vi` and
+  `effect_size_type_reported` = `d`; a plain `F` with the group means is not converted by the pipeline.
+- A value taken from the public dataset says so in its note.
+
 ## Marking every DV (required)
 
 For each DV, mark the exact sentence/table row/cell that reports the effect or
