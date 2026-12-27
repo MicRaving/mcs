@@ -318,10 +318,14 @@ def _match_group(cell_group, label):
 
 
 def cells_post(dv):
-    """Hedges g of intervention vs control at the immediate posttest from cell_descriptives."""
+    """Hedges g of intervention vs control at the immediate posttest from cell_descriptives.
+
+    A cell that holds a change ("post-pre change", "change (pre-post)") is no posttest cell,
+    although its label contains the word "post".
+    """
     if is_withheld(dv):
         return np.nan, np.nan, ""
-    cells = _cells(dv)
+    cells = [c for c in _cells(dv) if SC._sc._cell_kind(c["tp"], dv) != "change"]
     if not cells:
         return np.nan, np.nan, ""
     tps = {c["tp"] for c in cells}

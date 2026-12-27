@@ -6,6 +6,7 @@ import sys
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import analysis_multiverse_meta as AM  # noqa: E402
 import study_exclusions as SE  # noqa: E402
 import suite_common as SC  # noqa: E402
 
@@ -35,3 +36,16 @@ def test_every_listed_pair_is_one_cell():
         pair = row(name, True, key, sid), row(post, False, key, sid, g1, g2)
         assert left_out(*pair) == [False, True]
         assert left_out(*pair, change=False) == [True, False]
+
+
+def cells(*timepoints):
+    return {"group1_label": "T", "group2_label": "C", "dv_polarity": 1, "cell_descriptives": [
+        {"group": g, "timepoint": t, "n": 50, "mean": m, "sd": 1.0}
+        for t in timepoints for g, m in (("T", 1.0), ("C", 0.5))]}
+
+
+def test_a_change_cell_is_never_a_posttest_value():
+    for label in ("post-pre change", "change (pre-post)", "change_post_minus_pre"):
+        assert AM.cells_post(cells(label))[2] == ""
+    for label in ("post", "post_t4", "immediate posttest"):
+        assert AM.cells_post(cells("pre", label))[2] == "cells:post"

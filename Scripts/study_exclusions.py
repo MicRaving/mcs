@@ -1097,6 +1097,9 @@ _BRODSKY_ARMS = ("CTRL-F", "Business-as-usual control")
 _BYRD_CELL = ("Health Decision Literacy (HDL, 0-12)", "PIP (pretest-intervention-posttest)",
               "PP control (pretest-posttest no intervention)")
 _MAERTENS = ("Maertens et al. (2020)", "Maertens2020_Exp1")
+_FASCE = ("Fasce et al. (2026)", "Fasce2026_Exp1")
+_SIEBERT = ("Siebert & Siebert (2023)", "SiebertSiebert2023_Exp1")
+_SIEBERT_CONTROL = "No-debiasing control (filler)"
 SAME_OUTCOME_ROWS = {
     (*_BRODSKY, "Use of lateral reading (number of 4 open-response problems read laterally): time x condition"):
         ("Use of lateral reading (number of 4 open-response problems read laterally) at posttest", *_BRODSKY_ARMS),
@@ -1114,6 +1117,26 @@ SAME_OUTCOME_ROWS = {
     (*_MAERTENS, "Perceived scientific consensus: consensus vs control, T1 to T2"):
         ("Perceived scientific consensus: Consensus message only vs control, immediate posttest (T2)",
          "Consensus message only", "No-treatment control"),
+    (*_MAERTENS, "Perceived scientific consensus: false-balance vs control, T1 to T2"):
+        ("Perceived scientific consensus: false-balance vs control, immediate posttest (T2)",
+         "False-balance (consensus+misinformation)", "No-treatment control"),
+    (*_FASCE, "Change in endorsement of egg-cleanse usage reasons (8-item scale): tailored debunk vs control"):
+        ("Endorsement of egg-cleanse usage reasons at posttest (8 items): tailored debunk vs control",
+         "Tailored debunk", "Passive control"),
+    (*_FASCE, "Change in endorsement of egg-cleanse usage reasons (8-item scale): non-tailored debunk vs control"):
+        ("Endorsement of egg-cleanse usage reasons at posttest (8 items): non-tailored debunk vs control",
+         "Non-tailored debunk", "Passive control"),
+    ("Kreuer et al. (2026)", "Kreuer2026_Exp1",
+     "Total rape myth acceptance (RMA), pre to post (intervention vs control)"):
+        ("Total rape myth acceptance (RMA), immediate posttest",
+         "Educational intervention (rape-myth debunking)", "Control (unrelated scientific article)"),
+    (*_SIEBERT, "Biased opinion rating t1 to t4 (higher = more biased): counter-explanation"):
+        ("Biased opinion rating at t4 (posttest): counter-explanation",
+         "Counter-explanation (CE)", _SIEBERT_CONTROL),
+    (*_SIEBERT, "Biased opinion rating t1 to t4 (higher = more biased): counter-speech"):
+        ("Biased opinion rating at t4 (posttest): counter-speech", "Counter-speech (CS)", _SIEBERT_CONTROL),
+    (*_SIEBERT, "Biased opinion rating t1 to t4 (higher = more biased): awareness training"):
+        ("Biased opinion rating at t4 (posttest): awareness training", "Awareness training (AT)", _SIEBERT_CONTROL),
 }
 
 
