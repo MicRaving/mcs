@@ -1496,7 +1496,7 @@ def borrowed_duplicates(d, native):
     cells = []
     for c in zip(*parts):
         same = SE.SAME_OUTCOME_ROWS.get((c[0], c[1], c[3]))
-        cells.append((c[0], c[1], c[2], *same, c[6]) if same else c)
+        cells.append((c[0], c[1], c[2], same[0], same[1] or c[4], same[2] or c[5], c[6]) if same else c)
     cell = pd.Series(cells, index=d.index)
     native = native.astype(bool)
     return ~native & cell.isin(set(cell[native]))

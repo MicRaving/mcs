@@ -33,9 +33,17 @@ def test_an_unlisted_pair_with_different_names_is_two_outcomes():
 
 def test_every_listed_pair_is_one_cell():
     for (key, sid, name), (post, g1, g2) in SE.SAME_OUTCOME_ROWS.items():
-        pair = row(name, True, key, sid), row(post, False, key, sid, g1, g2)
+        pair = row(name, True, key, sid), row(post, False, key, sid, g1 or "T", g2 or "C")
         assert left_out(*pair) == [False, True]
         assert left_out(*pair, change=False) == [True, False]
+
+
+def test_a_pair_without_arm_labels_covers_every_arm_but_never_joins_two_arms():
+    name = "Belief change in false science claims (post-pre change)"
+    post = "Belief in false science claims at posttest (1-7)"
+    key, sid = "Whitehead et al. (2025)", "Whitehead2025_Exp3"
+    assert left_out(row(name, True, key, sid, "A"), row(post, False, key, sid, "A"),
+                    row(post, False, key, sid, "B")) == [False, True, False]
 
 
 def cells(*timepoints):

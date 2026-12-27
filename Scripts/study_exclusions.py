@@ -1103,7 +1103,8 @@ SENSITIVITY_STUDY_SETS = {
 # row that carries the separate pre and post cells (owner decision Q-OWN-1222-D1).  The names are join
 # keys and stay as coded; ``suite_common.borrowed_duplicates`` reads this table to see that both rows
 # are one cell.  ``{(study key, Study_ID, dv_name of the change row): (dv_name, group1_label,
-# group2_label of the posttest row)}``.
+# group2_label of the posttest row)}``.  ``None`` as arm labels: both rows carry the same labels, so one
+# entry covers every arm of the outcome.
 _BRODSKY = ("Brodsky et al. (2023)", "Brodsky2023_Exp1")
 _BRODSKY_ARMS = ("CTRL-F", "Business-as-usual control")
 _BYRD_CELL = ("Health Decision Literacy (HDL, 0-12)", "PIP (pretest-intervention-posttest)",
@@ -1149,6 +1150,13 @@ SAME_OUTCOME_ROWS = {
         ("Biased opinion rating at t4 (posttest): counter-speech", "Counter-speech (CS)", _SIEBERT_CONTROL),
     (*_SIEBERT, "Biased opinion rating t1 to t4 (higher = more biased): awareness training"):
         ("Biased opinion rating at t4 (posttest): awareness training", "Awareness training (AT)", _SIEBERT_CONTROL),
+    ("Whitehead et al. (2025)", "Whitehead2025_Exp3", "Belief change in false science claims (post-pre change)"):
+        ("Belief in false science claims at posttest (1-7)", None, None),
+    ("Whitehead et al. (2025)", "Whitehead2025_Exp4", "Belief change in false science claims (post-pre change)"):
+        ("Belief in false science claims at posttest (1-7)", None, None),
+    ("Whitehead et al. (2025)", "Whitehead2025_Exp6",
+     "Belief change in COVID-19 vaccine misinformation (post-pre change)"):
+        ("Belief in COVID-19 vaccine misinformation at posttest (1-7)", None, None),
 }
 
 
