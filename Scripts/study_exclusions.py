@@ -771,6 +771,18 @@ CODING_EXCLUDED_STUDIES = {
 
 CONFIRMED_DUPLICATE_TRIALS = {
 
+    ('Wong (2015)', '*'): dict(
+
+        duplicate_of='Wong & Harrison (2012)',
+
+        reason=(
+            'Same trial as Wong & Harrison (2012), confirmed against both papers '
+            '(2026-12-27): same age M/SD 19.84/1.47, and every HPV mean and SD is '
+            'identical. It reports the 110 women who saw the HPV attack; the 2012 '
+            'paper reports all 212 women and both attack topics.'),
+
+        kept='Wong & Harrison (2012)'),
+
     ('Apuke et al. (2023 a)', '*'): dict(
 
         duplicate_of='Apuke et al. (2023 b)',
