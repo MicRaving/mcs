@@ -771,6 +771,19 @@ CODING_EXCLUDED_STUDIES = {
 
 CONFIRMED_DUPLICATE_TRIALS = {
 
+    ('Linegar et al. (2025)', '*'): dict(
+
+        duplicate_of='Linegar et al. (2026)',
+
+        reason=(
+            'Same trial as Linegar et al. (2026), confirmed against both sources '
+            '(2026-12-30): same authors, N 4,293 US voters, five election rumours, '
+            'same means (placebo 4.89 to 5.32, inoculation 4.85 to 4.78). The 2025 '
+            'record is a slide talk; the 2026 journal article also reports the '
+            'one-week follow-up and has public data.'),
+
+        kept='Linegar et al. (2026)'),
+
     ('Wong (2015)', '*'): dict(
 
         duplicate_of='Wong & Harrison (2012)',
