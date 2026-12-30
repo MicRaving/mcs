@@ -48,13 +48,14 @@ SHEET = "Search"
 def _resolve_sheet(path: str) -> str:
     """Master workbooks have been renamed over time (Sheet1 -> Search); use the
     requested sheet when present, else fall back to the first sheet."""
-    from openpyxl import load_workbook
+    # Read the names from the package's own list: opening the workbook scans the
+    # whole sheet when it carries no stored dimension (slow for a large corpus).
+    import zipfile
+    from xml.etree import ElementTree
 
-    wb = load_workbook(path, read_only=True, data_only=True)
-    try:
-        names = list(wb.sheetnames)
-    finally:
-        wb.close()
+    with zipfile.ZipFile(path) as zf:
+        tree = ElementTree.fromstring(zf.read("xl/workbook.xml"))
+    names = [el.get("name") for el in tree.iter() if el.tag.endswith("}sheet")]
     if SHEET in names:
         return SHEET
     if not names:
@@ -84,6 +85,9 @@ def norm_doi(value) -> str:
 
 
 def _fold(s: str) -> str:
+    s = str(s or "")
+    if s.isascii():
+        return s
     s = unicodedata.normalize("NFKD", str(s or ""))
     return "".join(c for c in s if not unicodedata.combining(c))
 
@@ -132,14 +136,15 @@ def report_ids(df: pd.DataFrame) -> list:
         doi = doi.where(doi.str.strip() != "", df["doids"].astype(str))
 
     doi_idx, title_idx, an_idx = {}, {}, {}
-    for i in range(n):
-        nd = norm_doi(doi.iloc[i])
+    # plain lists: a cell-by-cell DataFrame access costs far more than the work
+    for i, (d, t, a) in enumerate(zip(doi.tolist(), df["title"].tolist(), df["an"].tolist())):
+        nd = norm_doi(d)
         if nd:
             doi_idx.setdefault(nd, []).append(i)
-        nt = norm_title(df["title"].iloc[i])
+        nt = norm_title(t)
         if nt:
             title_idx.setdefault(nt, []).append(i)
-        an = str(df["an"].iloc[i]).strip()
+        an = str(a).strip()
         if an:
             an_idx.setdefault(an, []).append(i)
     for bucket in (doi_idx, title_idx, an_idx):
@@ -148,8 +153,9 @@ def report_ids(df: pd.DataFrame) -> list:
                 union(idxs[0], j)
 
     curation = df["Curation_Note"].astype(str)
-    for i in range(n):
-        target = str(df["Duplicate_Of"].iloc[i]).strip() if "Duplicate_Of" in df.columns else ""
+    targets = df["Duplicate_Of"].tolist() if "Duplicate_Of" in df.columns else []
+    for i, target in enumerate(targets):
+        target = str(target).strip()
         if not target:
             continue
         if target in an_idx:
@@ -204,8 +210,9 @@ def report_stages(df: pd.DataFrame, roots=None) -> dict:
     for i, r in enumerate(roots):
         members[r].append(i)
     stages = {}
+    verdicts = [str(v).strip() for v in df["Effective_Verdict"].tolist()]
     for root, idxs in members.items():
-        vals = {str(df.at[i, "Effective_Verdict"]).strip() for i in idxs}
+        vals = {verdicts[i] for i in idxs}
         stage = "Abstract excluded"
         for cand in ("Include", "Exclude", "Unscreened", "Not retrieved / not assessed"):
             if cand in vals:
@@ -380,11 +387,13 @@ def _build_match_index(df: pd.DataFrame) -> dict:
     """Pre-compute normalised DOI / title indexes once."""
     ndoi, ndoids, ntitle, ntitle_s = [], [], [], []
     doi_idx, doids_idx, title_idx, tstrip_idx = {}, {}, {}, {}
+    dois, titles = df["doi"].tolist(), df["title"].tolist()
+    doids = df["doids"].tolist() if "doids" in df.columns else [""] * len(dois)
     for i in df.index:
-        nd = norm_doi(df.at[i, "doi"])
-        ndd = norm_doi(df.at[i, "doids"]) if "doids" in df.columns else ""
-        nt = norm_title(df.at[i, "title"])
-        nts = norm_title(df.at[i, "title"], strip_annotation=True)
+        nd = norm_doi(dois[i])
+        ndd = norm_doi(doids[i])
+        nt = norm_title(titles[i])
+        nts = norm_title(titles[i], strip_annotation=True)
         ndoi.append(nd)
         ndoids.append(ndd)
         ntitle.append(nt)

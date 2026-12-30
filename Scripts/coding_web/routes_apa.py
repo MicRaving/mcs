@@ -90,7 +90,7 @@ _APA_PRISMA_CACHE = {"mtime": None, "data": None}
 # code (the master's mtime alone cannot see a code change).  Reloading the
 # code still needs an app restart; this only guarantees the fresh code
 # re-counts instead of returning the stale shape.
-_PRISMA_COUNTS_VERSION = 4
+_PRISMA_COUNTS_VERSION = 5
 
 # The counts are a pure function of the master workbook, the full-text agreed
 # file and the coded corpus, and they cost ~100 s + a 340 MB pandas peak on the
@@ -351,7 +351,8 @@ def _prisma_counts():
     # The identification boxes are counted in RECORDS (PRISMA 2020: "records
     # identified", then "duplicate records removed"); the screening and
     # assessment boxes are counted in REPORTS.
-    db = {"records": 0, "identified": 0, "abstract_excluded": 0,
+    db = {"records": 0, "by_database": collections.Counter(),
+          "identified": 0, "abstract_excluded": 0,
           "abstract_reasons": collections.Counter(),
           "include": 0, "exclude": 0, "ft_groups": collections.Counter()}
     other = {"records": 0, "identified": 0, "abstract_excluded": 0,
@@ -400,6 +401,11 @@ def _prisma_counts():
         for i in range(len(df)):
             if _is_db_record(i):
                 db["records"] += 1
+                # OpenAlex was searched beside the EBSCOhost databases (owner
+                # decision Q-OWN-1230-I); its rows name it in shortDBName.
+                short = (str(df.at[i, "shortDBName"]).strip().lower()
+                         if "shortDBName" in df.columns else "")
+                db["by_database"]["OpenAlex" if short == "openalex" else "EBSCOhost"] += 1
             else:
                 other["records"] += 1
                 other["sources"][_other_label(i)] += 1
@@ -422,6 +428,7 @@ def _prisma_counts():
         # If the split cannot be computed, put every record/report on the
         # database track (the totals below then match by construction).
         db["records"], other["records"] = total, 0
+        db["by_database"] = collections.Counter()
         other["sources"] = collections.Counter()
         db["identified"], db["abstract_excluded"], db["include"], db["exclude"] = (
             reports, abstract_excluded, reports_included, fulltext_excluded)
@@ -452,6 +459,7 @@ def _prisma_counts():
     tracks = {
         "database": {
             "records": db["records"],
+            "by_database": dict(db["by_database"].most_common()),
             "identified": db["identified"], "screened": db["identified"],
             "abstract_excluded": db["abstract_excluded"],
             "abstract_reasons": {_APA_CRIT[c]: db["abstract_reasons"].get(_APA_CRIT[c], 0)
@@ -1410,13 +1418,21 @@ def _apa_context(payload):
     # a failed count is stated as missing: never printed as zeros
     no_prisma = ("The PRISMA counts could not be computed from this project's screening "
                  "workbook (master_dataset.xlsx), so they are not reported.")
+    by_db = db.get("by_database") or {}
+    openalex = "OpenAlex" in by_db
     if counts:
         method("Search strategy",
-               f"Database searches yielded {db.get('records', counts.get('total', 0)):,} records and "
+               f"Database searches yielded {db.get('records', counts.get('total', 0)):,} records"
+               + (" (" + "; ".join(f"{k}: {v:,}" for k, v in by_db.items()) + ")"
+                  if openalex else "") + " and "
                f"other methods a further {oth.get('records', 0):,}"
                + (f" ({other_sources})" if other_sources else "")
-               + ". No language or date restriction was applied beyond the eligibility criteria "
-                 "below. The review is reported following PRISMA 2020 (Page et al., 2021).")
+               + (". The OpenAlex search was limited to English-language records published from "
+                  "2016 onwards; no other language or date restriction was applied beyond the "
+                  "eligibility criteria below. The review" if openalex else
+                  ". No language or date restriction was applied beyond the eligibility criteria "
+                  "below. The review") +
+                 " is reported following PRISMA 2020 (Page et al., 2021).")
     else:
         method("Search strategy", no_prisma)
     method("Eligibility criteria",
