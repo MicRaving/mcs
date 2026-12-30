@@ -71,6 +71,12 @@ def test_raw_files_count_but_products_and_code_do_not(proj):
     assert H.data_files(str(proj), KEY) == ["data/responses.xlsx", "study1.sav"]
 
 
+def test_a_data_file_whose_name_begins_with_sources_counts(proj):
+    put(proj, "Datasets/%s/SOURCE.md" % KEY)
+    put(proj, "Datasets/%s/Sources and labels.csv" % KEY)
+    assert H.data_files(str(proj), KEY) == ["Sources and labels.csv"]
+
+
 def test_an_empty_file_is_no_data(proj):
     put(proj, "Datasets/%s/data.csv" % KEY, "")
     assert not H.has_dataset(str(proj), KEY)

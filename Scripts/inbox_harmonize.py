@@ -63,7 +63,8 @@ def data_files(root, key):
             ext = ".gz"
         if ext not in DATA_EXT or PRODUCT_RE.search(n):
             continue
-        if n.upper().startswith(("SOURCE", "README")) or ext == ".txt" and n.lower().startswith(
+        # our own note is SOURCE.<ext>; "Sources and labels.csv" is the authors' data
+        if n.upper().startswith(("SOURCE.", "README")) or ext == ".txt" and n.lower().startswith(
                 ("readme", "codebook", "source", "license", "licence")):
             continue
         try:
