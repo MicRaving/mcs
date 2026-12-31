@@ -203,7 +203,7 @@ def prompt(key):
         "     never a multi-df omnibus as the eligible_primary==1 effect.",
         "     Also set the common field Fulltext_Exclusion_Criterion: leave EMPTY when the study meets",
         "     all inclusion criteria; otherwise list the unmet one(s) — C1 = no misinformation",
-        "     intervention, C2 = no control/comparison group, C3 = not English, C4 = not a primary",
+        "     intervention, C2 = no control/comparison group (before-after study: Fully_Within, not C2), C3 = not English, C4 = not a primary",
         "     experimental study — and STILL complete the harmonisation and reproduction as normal.",
         "  2. Datasets/" + key + "/harmonizer - SB.py, run it to write the four ` - SB` products",
         "     (<Key> - harmonized - SB.csv, - harmonized_variables - SB.csv, - exclusions - SB.csv,",

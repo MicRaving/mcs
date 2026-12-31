@@ -386,8 +386,10 @@ CORPUS_ONLY_STUDY_FIELDS = [
     {"name": "Fully_Within", "label": "Fully within (single arm)",
      "group": "Open Science & Design", "type": "boolean", "editor": "boolean",
      "role": "fully_within",
-     "description": "True when the experiment has no control arm, so it is "
-                    "excluded from every pooled product by default."},
+     "description": "True when no group went without the intervention but "
+                    "the same people were measured before and after it. Left "
+                    "out of every pooled result by default; the switch "
+                    "'Include fully-within studies' brings it in."},
 ]
 
 CORPUS_ONLY_METRIC_FIELDS = [

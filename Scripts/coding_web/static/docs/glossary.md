@@ -43,8 +43,13 @@ compared across studies with different measures.
 paper's eligible intervention-versus-control comparison and may enter the pooled
 analysis.
 
-**Fully within** — a single-arm study with no control group. Excluded from the
-pool by default.
+**Fully within** — a study in which no group went without the intervention, but
+the same people were measured before and after it (one group, or several groups
+that all got an intervention). It is included in the review and counted in the
+flow chart, but left out of the pooled results by default, because a change over
+time alone cannot be told apart from practice or other influences. *Analysis →
+More → Include fully-within studies* brings it in. A study with neither a
+control group nor a measurement before the intervention is excluded (C2).
 
 **Harmonization** — converting a study's raw dataset into the project's common
 shape: one row per participant, one column per variable, higher = better.

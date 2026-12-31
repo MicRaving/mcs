@@ -25,6 +25,8 @@ Answer all four for every record, each with a verdict of **Yes**, **No** or **Un
 
 * **C1 - Misinformation intervention**: Does the study feature an intervention aimed at reducing susceptibility to misinformation (inoculation/prebunking, debunking, media literacy, source-credibility or lateral-reading training, accuracy nudges, social norms, platform exposure reduction)?
 * **C2 - Control group**: Does the study include a control, placebo, or comparison group that does NOT receive the misinformation intervention?
+  (Owner, 2026-12-31: answer **Yes** as well when the same people are measured before AND after the intervention without a
+  control group. Such a study is kept as *fully within*.)
 * **C3 - Language (English)**: Is the paper in English?
 * **C4 - Experimental (primary quantitative study)**: Is this a primary empirical study with a quantitative experimental or quasi-experimental design?
 
@@ -32,8 +34,8 @@ Answer all four for every record, each with a verdict of **Yes**, **No** or **Un
 
 * **Yes** - the title/abstract states or clearly implies the criterion is met.
 * **No** - the title/abstract positively shows it is not met (a different topic, no
-  intervention, a review/meta-analysis/theory paper/commentary, a single-arm design, an
-  observational survey, a non-English title/abstract ...). A record that is plainly off-topic
+  intervention, a review/meta-analysis/theory paper/commentary, a single-arm design
+  without a measurement before the intervention, an observational survey, a non-English title/abstract ...). A record that is plainly off-topic
   gets **No** on C1 (and usually on C2 and C4).
 * **Unsure** - the abstract does not let you decide (an experiment is mentioned but its arms
   or its intervention are not described; the abstract is missing or truncated). Do not use

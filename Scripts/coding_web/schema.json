@@ -1568,7 +1568,7 @@
    "group": "Metadata & Identification",
    "type": "multiselect",
    "base_type": "string",
-   "description": "Leave EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria - the eight full-text exclusion criteria: C1 = No misinformation intervention; C2 = No control/comparison group; C3 = Not English; C4 = Not a primary experimental study (an observational study with no experimental intervention is C4); irretrievable = full text not obtainable; no_contrast = no eligible contrast reported; duplicate = non-independent report of an included study; domain_mismatch = outcome/intervention outside misinformation susceptibility. A study that fails a criterion is STILL fully coded, harmonized and reproduced as normal.",
+   "description": "Leave EMPTY when the study meets every inclusion criterion. Otherwise list the unmet criterion/criteria - the eight full-text exclusion criteria: C1 = No misinformation intervention; C2 = No control/comparison group (a study that measured the same people before and after the intervention is Fully_Within, not C2); C3 = Not English; C4 = Not a primary experimental study (an observational study with no experimental intervention is C4); irretrievable = full text not obtainable; no_contrast = no eligible contrast reported; duplicate = non-independent report of an included study; domain_mismatch = outcome/intervention outside misinformation susceptibility. A study that fails a criterion is STILL fully coded, harmonized and reproduced as normal.",
    "required": false,
    "derived": false,
    "module": null,

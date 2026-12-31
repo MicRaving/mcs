@@ -44,8 +44,10 @@ Set the common field `Fulltext_Exclusion_Criterion`: leave it **empty** when the
 study meets all inclusion criteria; otherwise list the unmet one(s) — **C1** no
 misinformation intervention, **C2** no control/comparison group, **C3** not
 English, **C4** not a primary experimental study. Use **only** those four codes
-(or an empty list). If the study meets C1–C4 but reports no eligible
-intervention-vs-control contrast (e.g. every arm is treated), leave the field
+(or an empty list). A study without an untreated group that measured the same
+outcome before and after the intervention in the same people is `Fully_Within = true`,
+not C2. If the study meets C1–C4 but reports no eligible
+intervention-vs-control contrast, leave the field
 empty and explain the design fact in `Rationale_Notes`; never write a label such
 as "insufficient reporting" there. A failed criterion never excuses a thin
 coding: still code every experiment and every DV normally.
@@ -118,7 +120,9 @@ Otherwise supply a non-empty `missing_metrics_reason`.
 ## Rules added 2026-12-27
 
 - **Every group got an intervention** (owner, Q-OWN-1227-A): no untreated group, so the paper - or the single
-  experiment - is excluded with C2 and all its rows are 0. One group measured before and after stays fully within.
+  experiment - is excluded with C2 and all its rows are 0, UNLESS the same outcome was measured before and after
+  the intervention in the same people: then it is `Fully_Within = true` with an empty criterion, for one group and for
+  several (owner, 2026-12-31). See *Fully-within studies* in `AGENTS.md`.
 - **Belief in conspiracy theories** (owner, Q-OWN-1227-B) counts as belief in false information: `false_only`,
   core, general conspiracy scales included.
 - **`veracity_basis`**: believing, rating as credible or sharing a FALSE claim = `false_only`, the same for true

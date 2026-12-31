@@ -158,7 +158,9 @@ is auditable and reversible. Keep `n_total` null and record the derivation per r
 
 ## Route conventions that are settled (several subagents converged on these)
 
-* **Fully-within / single-arm** (no no-misinformation-intervention control): `eligible_primary = 0`
+* **Superseded 2026-12-31** by the rule in `AGENTS.md`, *Fully-within studies*: `eligible_primary = 1` on the pre-post
+  rows, `Fully_Within = true`, NO `C2`. The older SB convention was:
+  **Fully-within / single-arm** (no no-misinformation-intervention control): `eligible_primary = 0`
   on all rows, `Fully_Within = true`, and `C2` on `Fulltext_Exclusion_Criterion` if the study has
   no comparison group at all. *Caveat: the canonical route instead uses `eligible_primary = 1` plus
   the `INCLUDE_FULLY_WITHIN` switch. The two are equivalent only for default products; under the

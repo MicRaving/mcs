@@ -212,9 +212,11 @@ _add("exclusion", {
         "Leave it EMPTY when the study meets every inclusion criterion. "
         "Otherwise list the unmet criterion/criteria and only those: "
         "C1 = no misinformation intervention, C2 = no control/comparison "
-        "group, C3 = not English, C4 = not a primary experimental study. If "
+        "group and no measurement before the intervention either (when the "
+        "same outcome was measured before and after in the same people, set "
+        "Fully_Within instead of C2), C3 = not English, C4 = not a primary experimental study. If "
         "the study meets C1-C4 but reports no eligible intervention-vs-control "
-        "contrast (e.g. every arm is treated), leave the field empty and "
+        "contrast, leave the field empty and "
         "explain the design fact in Rationale_Notes - never write a label such "
         "as 'insufficient reporting' here. A failed criterion never excuses a "
         "thin coding: still code every experiment and every DV normally."
@@ -481,11 +483,18 @@ _add("marking_record", {
 
 _add("record", {
     "Fully_Within": (
-        "Set it true when the experiment has no control arm at all (every arm "
-        "is treated, or a single-arm pre-post design). A fully-within "
-        "experiment is excluded from every pooled product by default, and its "
-        "within-person pre-post change is coded as contrast_type = 4. Record "
-        "the design fact in Rationale_Notes."
+        "Set it true when no group went without the misinformation "
+        "intervention AND the same outcome was measured before and after it "
+        "in the same people: one group, or several groups that all got an "
+        "intervention. Then leave Fulltext_Exclusion_Criterion empty (it is "
+        "not C2) and code each arm's change as contrast_type = 4 (timepoints "
+        "post and pre) with eligible_primary = 1. Fully-within studies are "
+        "left out of every pooled result by default and come in with the "
+        "switch 'Include fully-within studies'. Without a measurement before "
+        "the intervention the study is C2, not fully within. A single group "
+        "that also judged items without the intervention has a within-person "
+        "control and is not fully within. Record the design fact in "
+        "Rationale_Notes."
     ),
 })
 

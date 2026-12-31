@@ -124,7 +124,8 @@ organisational authors are expected non-"canonical" matches).
    Every coding also sets the common field **`Fulltext_Exclusion_Criterion`**: leave it **empty**
    when the study meets all inclusion criteria, otherwise list the unmet one(s) of the
    eight full-text exclusion criteria (owner decision 2026-11-19): **C1** no
-   misinformation intervention, **C2** no control/comparison group, **C3** not English,
+   misinformation intervention, **C2** no control/comparison group (a study that measured the same people
+   before and after is **not** C2 but *fully within*, see "Fully-within studies"), **C3** not English,
    **C4** not a primary experimental study (an observational study is C4),
    **irretrievable** no obtainable copy, **no_contrast** no eligible contrast reported,
    **duplicate** non-independent report of an included study, **domain_mismatch**
@@ -859,10 +860,37 @@ within-subject control cell and is NOT fully-within, whatever its `contrast_type
 `data_available` (moderator) is DERIVED from `Datasets/<Key>/` and never read from a coding
 (`analysis_lib._DERIVED_MODERATORS`); the stored guesses of the inbox coders are cleared by proposal.
 
-Fully-within (single-arm, no-control) experiments - and single rows that are a
-within-person change with no control contrast (`contrast_type` 4 against the pretest),
-whatever other arms the experiment has - are **excluded from every pooled
-product by default** and included only on opt-in (`INCLUDE_FULLY_WITHIN=1` /
-`--include-fully-within`); the switch moves the DiD (pre→post) pool, plus the follow-up pool for such single rows
-measured at follow-up. Enforced by
-`Scripts/validate_fully_within.py`.
+### Fully-within studies: before-after without a control group (owner rule 2026-12-31)
+
+**Definition.** No group went without the misinformation intervention, but the SAME outcome was measured before and
+after it in the SAME people. One group, or several groups that all got an intervention (e.g. the same fact-check
+from different sources).
+
+| design | coding |
+|---|---|
+| untreated / misinformation-only control group | normal study, `Fully_Within` false |
+| no such group, same outcome before and after | **included**: `Fully_Within = true`, `Fulltext_Exclusion_Criterion` empty (NOT C2) |
+| no such group, nothing measured before | excluded, **C2** (Q-OWN-1227-A) |
+| one group that also judged items without the intervention | normal study (within-person control), `Fully_Within` false |
+
+**Rows.** One pre-post row per arm and outcome: `contrast_type` 4, `timepoint_1` post (or follow-up), `timepoint_2` pre,
+`eligible_primary` 1, `yi` = mean change / pretest SD. A pooled row over the arms is 0 when the arms can be coded; when only the
+overall change can be computed, that one row is 1. Arm-vs-arm rows are 0. `randomisation` = `quasi_experimental`
+for a single group. The other criteria still apply (C1, C4, `domain_mismatch` ...); in a paper with several experiments the
+criterion stays empty as soon as one experiment qualifies.
+
+**The switch.** Fully-within experiments, and single rows that are a within-person change with no control contrast
+(`contrast_type` 4 against the pretest) whatever other arms the experiment has, are **left out of every pooled product by
+default** and come in only on request. It never changes inclusion, the coding or the PRISMA counts.
+
+| where | how |
+|---|---|
+| whole pipeline | set `INCLUDE_FULLY_WITHIN=1`, then `python run_analysis.py` (PowerShell: `$env:INCLUDE_FULLY_WITHIN="1"`) |
+| one script | `--include-fully-within`, e.g. `python Scripts/analysis/metaanalysis.py --include-fully-within` |
+| app | Analysis > More > "Include fully-within studies" |
+| code | `contract.is_fully_within`, `contract.include_fully_within`; products carry a `.fullywithin` marker with the setting |
+
+It moves the DiD (pre→post) pool, and the follow-up pool for such single rows measured at follow-up; the immediate-posttest
+pool never moves. Enforced by `Scripts/validate_fully_within.py`.
+
+**Screening.** A before-after study without a control group passes C2 at title/abstract level.

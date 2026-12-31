@@ -68,6 +68,8 @@ report it — never invent a value and never write 0 for "not stated".
 
 `Fulltext_Exclusion_Criterion`: empty when the study meets C1–C4; otherwise the
 unmet code(s) from `C1`/`C2`/`C3`/`C4` only. Still code everything normally.
+No group without the intervention, but the same outcome measured before and after it in the same people:
+`Fully_Within = true` and an empty criterion, not C2. See *Fully-within studies* in `AGENTS.md`.
 
 ### Effect routes — a DV row needs at least one, or a reason
 

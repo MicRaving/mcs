@@ -75,7 +75,7 @@ normally** (code every experiment, harmonize, reproduce):
 | code | criterion |
 |---|---|
 | **C1** | No misinformation intervention |
-| **C2** | No control / comparison group |
+| **C2** | No control / comparison group, and no measurement before the intervention either (with one: `Fully_Within = true`, not C2) |
 | **C3** | Not English |
 | **C4** | Not a primary experimental study |
 

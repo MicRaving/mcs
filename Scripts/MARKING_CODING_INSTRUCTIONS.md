@@ -40,7 +40,8 @@ independent comparison.
 - Both-arms-taught designs (active comparator) have **no** eligible primary. Code
   the within-person pre→post change as `contrast_type = 4` with
   `eligible_primary = 1` only when the paper reports that change, and record the
-  fully-within design in `Rationale_Notes`; otherwise `eligible_primary = 0`.
+  fully-within design in `Rationale_Notes` and set `Fully_Within = true` (not C2); otherwise `eligible_primary = 0`.
+  See *Fully-within studies* in `AGENTS.md`.
 - Never code an omnibus term or a decomposition more than once as eligible.
 
 ## Record shape
