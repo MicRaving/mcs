@@ -38,6 +38,17 @@ def test_every_listed_pair_is_one_cell():
         assert left_out(*pair, change=False) == [True, False]
 
 
+def test_a_change_up_to_the_follow_up_gives_way_to_the_follow_up_row():
+    """``spans_pre_post`` is False for both rows; the pretest as first timepoint marks the change row."""
+    change = dict(row("x", False), timepoint_1="pre", timepoint_2="followup_1w")
+    level = dict(row("x", False), timepoint_1="followup_1w", timepoint_2=None)
+    d = pd.DataFrame([change, level])
+    assert SC.starts_at_pretest(d).tolist() == [True, False]
+    assert SC.borrowed_duplicates(d, ~(d["spans"] | SC.starts_at_pretest(d))).tolist() == [True, False]
+    alone = pd.DataFrame([change])
+    assert SC.borrowed_duplicates(alone, ~SC.starts_at_pretest(alone)).tolist() == [False]
+
+
 def test_a_pair_without_arm_labels_covers_every_arm_but_never_joins_two_arms():
     name = "Belief change in false science claims (post-pre change)"
     post = "Belief in false science claims at posttest (1-7)"

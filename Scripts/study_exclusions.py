@@ -1170,6 +1170,48 @@ SAME_OUTCOME_ROWS = {
     ("Whitehead et al. (2025)", "Whitehead2025_Exp6",
      "Belief change in COVID-19 vaccine misinformation (post-pre change)"):
         ("Belief in COVID-19 vaccine misinformation at posttest (1-7)", None, None),
+    ("Blank et al. (2019)", "Blank2019_Exp1",
+     "Stereotypical memory distortion (relative stereotypicality, labelled target) — pre→post change by condition (DiD)"):
+        ("Stereotypical memory distortion (relative stereotypicality of chosen answers, labelled target) — posttest (Time 2)", None, None),
+    ("Blank et al. (2019)", "Blank2019_Exp1",
+     "Memory accuracy (percentage of correct answers, labelled target) — pre→post change by condition (DiD)"):
+        ("Memory accuracy (percentage of correct answers, labelled target) — posttest (Time 2)", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MIST accuracy: fake COVID headlines (proportion correctly judged fake) - post-pre controlled change"):
+        ("MIST accuracy: fake COVID headlines (proportion correctly judged fake) - posttest", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MIST accuracy: fake general headlines (proportion correctly judged fake) - post-pre controlled change"):
+        ("MIST accuracy: fake general headlines (proportion correctly judged fake) - posttest", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MIST accuracy: real COVID headlines (proportion correctly judged real) - post-pre controlled change"):
+        ("MIST accuracy: real COVID headlines (proportion correctly judged real) - posttest", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MIST accuracy: real general headlines (proportion correctly judged real) - post-pre controlled change"):
+        ("MIST accuracy: real general headlines (proportion correctly judged real) - posttest", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MOCRI accuracy: manipulative statements - post-pre controlled change"):
+        ("MOCRI accuracy: manipulative statements - posttest", None, None),
+    ("Dickinson et al. (2025)", "Dickinson2025_Exp1",
+     "MOCRI accuracy: non-manipulative statements - post-pre controlled change"):
+        ("MOCRI accuracy: non-manipulative statements - posttest", None, None),
+    ("Wasike (2026)", "Wasike2026_Exp1",
+     "Clickbait detection accuracy — clickbait and non-clickbait headlines (0-10) — pre-post change (DiD)"):
+        ("Clickbait detection accuracy — clickbait and non-clickbait headlines (0-10) — post-test", None, None),
+    ("Wasike (2026)", "Wasike2026_Exp1",
+     "Engagement with clickbait headlines — composite (click, read, share; 1-5) — pre-post change (DiD)"):
+        ("Engagement with clickbait headlines — composite (click, read, share; 1-5) — post-test", None, None),
+    ("Ignat (2026)", "Ignat2026_Exp1",
+     "AI-Content Discrimination Task (% correct classifications of 10 stimuli: 5 text, 5 images; 5 human-produced, 5 AI-generated) -- post-pre change, Experimental minus Control (difference-in-differences)"):
+        ("AI-Content Discrimination Task (% correct classifications of 10 stimuli: 5 text, 5 images; 5 human-produced, 5 AI-generated) -- post-test, Experimental vs Control", None, None),
+    ("Saleh et al. (2023)", "Saleh2023_Exp1",
+     "WhatsApp messages - Perceived manipulativeness (post-pre change, DiD)"):
+        ("WhatsApp messages - Perceived manipulativeness (post)", None, None),
+    ("Lyons et al. (2025)", "Lyons2025_Exp1",
+     "Discernment (AUC of accuracy ratings): pre-to-1-week-follow-up change, feedback vs no feedback"):
+        ("Discernment (AUC of accuracy ratings), 1 week later", None, None),
+    ("Ozono & Tanaka (2025)", "Ozono2025_Exp3",
+     "Pseudo-psychological beliefs (BPPQ General, 5 items, 1-7) — pretest-corrected pre-to-follow-up change (DiD, No-performance vs Pure control)"):
+        ("Pseudo-psychological beliefs (BPPQ General, 5 items, 1-7) — four-week follow-up (No-performance vs Pure control)", None, None),
 }
 
 

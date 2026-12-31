@@ -358,7 +358,8 @@ def main():
     # One cell feeds a question once: at follow-up a study's pre->follow-up row
     # repeats its follow-up row (the other two questions route each kind apart).
     follow = pool["question"] == "follow-up (persistence)"
-    repeated = SC.borrowed_duplicates(pool[follow], ~pool.loc[follow, "spans_pre_post"].astype(bool))
+    repeated = SC.borrowed_duplicates(
+        pool[follow], ~(pool.loc[follow, "spans_pre_post"].astype(bool) | SC.starts_at_pretest(pool[follow])))
     n_repeated = int(repeated.sum())
     if n_repeated:
         AL.log("repeated_cells_dropped", n_dv_rows=n_repeated,

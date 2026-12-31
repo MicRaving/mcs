@@ -1458,6 +1458,19 @@ def _pair_components(t_rows, f_rows):
     return pairs
 
 
+def starts_at_pretest(d):
+    """Mask of the rows that measure a change from the pretest (first timepoint a pretest, a second coded).
+
+    A change up to a follow-up does not count as ``spans_pre_post`` (it belongs to the follow-up
+    question), but beside the follow-up row of the same outcome it is a borrowed row, not a native one.
+    """
+    def text(v):
+        s = "" if v is None else str(v).strip()
+        return "" if s.lower() in ("nan", "none") else s
+    return pd.Series([bool(text(a) and text(b)) and classify_timepoint(text(a)) == "pre"
+                      for a, b in zip(d["timepoint_1"], d["timepoint_2"])], index=d.index, dtype=bool)
+
+
 def borrowed_duplicates(d, native):
     """Rows of one question that repeat a cell the study already has a row for.
 

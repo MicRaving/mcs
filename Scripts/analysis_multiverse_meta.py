@@ -1695,7 +1695,7 @@ def build_spec(df, spec):
     # one cell feeds a question once (the study's own row for that question wins)
     native = d["spans_pre_post"].astype(bool)
     if not spec.startswith("did"):
-        native = ~native
+        native = ~(native | SC.starts_at_pretest(d))
     repeated = SC.borrowed_duplicates(d, native)
     if "row_id" in d.columns:
         DUPLICATE_ROWS[spec] = set(d.loc[repeated, "row_id"])
