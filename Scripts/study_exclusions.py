@@ -771,6 +771,19 @@ CODING_EXCLUDED_STUDIES = {
 
 CONFIRMED_DUPLICATE_TRIALS = {
 
+    ('Helfers (2024)', '*'): dict(
+
+        duplicate_of='Helfers & Ebersbach (2022)',
+
+        reason=(
+            'Same trial as Helfers & Ebersbach (2022), confirmed against both '
+            'sources (2026-12-31): Study I of the dissertation is that journal '
+            'article reprinted (N 588, debunking 260, control 328, identical '
+            'means). No other study of the dissertation tests a misinformation '
+            'intervention.'),
+
+        kept='Helfers & Ebersbach (2022)'),
+
     ('Linegar et al. (2025)', '*'): dict(
 
         duplicate_of='Linegar et al. (2026)',
