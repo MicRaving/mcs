@@ -9,6 +9,7 @@ Modules:
 * ``cache``         - core / pinned / LRU / supplements tiers, eviction
 * ``conflicts``     - local conflict records
 * ``keyring_store`` - token storage
+* ``desktop_client`` - is the folder already synced by the Nextcloud desktop client?
 * ``store``         - ``OnlineStore``, the façade the Flask routes use
 """
 

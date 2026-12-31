@@ -393,6 +393,7 @@ def main(argv=None) -> int:
     os.makedirs(work, exist_ok=True)
     # never the user's real mirrors
     os.environ["CODINGSTUDIO_ONLINE_DIR"] = os.path.join(work, "default-online")
+    os.environ["CODINGSTUDIO_NC_CLIENT_CFG"] = "none"
     lo, hi = (float(x) for x in args.latency.split(","))
     share = os.path.join(work, "share")
     if os.path.isdir(share):

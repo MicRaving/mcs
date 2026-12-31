@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 
 import testing_guard
-from online import keyring_store
+from online import desktop_client, keyring_store
 from online.mirror import default_base_dir
 
 
@@ -24,6 +24,7 @@ def test_mirrors_config_and_keyring_point_at_the_session_temp_dir():
     assert base != real
     assert base.startswith(os.path.normcase(os.path.abspath(tmp)))
     assert os.environ["CODINGSTUDIO_CONFIG"].startswith(tmp)
+    assert desktop_client.config_path() is None         # nor the real nextcloud.cfg
     assert keyring_store.backend_name() == "file"       # no test reaches the OS store
 
 

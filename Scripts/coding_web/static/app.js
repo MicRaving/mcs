@@ -7679,17 +7679,19 @@
     renderPaperList();
   }
 
+  /* Switching project drops the working copy: never silently. */
+  async function mayLeaveProject() {
+    if (state.dirty) await flushAutosave();
+    if (!state.dirty) return true;
+    return (await confirmDialog("Discard unsaved changes?",
+      `The working copy for ${state.key} has unsaved edits. Switch project anyway?`,
+      "Discard & switch", true)) === true;
+  }
+
   async function saveProjectRoot() {
     const path = $("#project-input").value.trim();
     if (!path) return;
-    // Switching project drops the working copy: never silently.
-    if (state.dirty) await flushAutosave();
-    if (state.dirty) {
-      const ok = await confirmDialog("Discard unsaved changes?",
-        `The working copy for ${state.key} has unsaved edits. Switch project anyway?`,
-        "Discard & switch", true);
-      if (!ok) return;
-    }
+    if (!(await mayLeaveProject())) return;
     $("#project-status").textContent = "Switching project…";
     try {
       const r = await fetch("api/root", {
@@ -7730,6 +7732,7 @@
     save: (opts) => save(opts),
     finishPaper,
     goNext,
+    mayLeaveProject,
     applyRootSwitch,
     reloadPapers,
     renderPaperList,

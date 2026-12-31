@@ -106,7 +106,7 @@ hiddenimports += [
     "online", "online.client", "online.store", "online.mirror", "online.outbox",
     "online.syncer", "online.cache", "online.conflicts", "online.keyring_store",
     "online.errors", "online.webdav", "online.nextcloud", "online.tls", "online.invite",
-    "online.sharelink",
+    "online.sharelink", "online.desktop_client",
     # derived master: the compile job and its route
     "routes_master", "master_job", "compile_master",
     "routes_import", "record_import", "routes_recall", "screening_recall_audit", "xlrd", "overview", "field_index", "routes_filter",

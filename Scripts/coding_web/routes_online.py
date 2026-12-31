@@ -52,7 +52,8 @@ from online.errors import (
     RateLimitedError,
     ServerError,
 )
-from online.store import ForeignChangesError, OnlineStore
+from online.mirror import mirror_dir
+from online.store import ForeignChangesError, OnlineStore, unsent_count
 
 from studio_state import S, analysis_right, log, may_run_analysis_for, prefetch_progress, run_analysis_locally
 
@@ -1085,6 +1086,10 @@ def api_open():
     store = _STORE
     if store is None or store.client is None:
         return _err("unauthorized", "connect to a server first", 401)
+    own_copy = bool(payload.get("own_copy"))
+    synced = None if own_copy else _already_synced(_connection_of(store, project_id))
+    if synced:
+        return jsonify(synced), 409
     try:
         root = store.open(project_id, analysis_prefetch=may_run_analysis_for,
                           discard_foreign=bool(payload.get("discard_foreign")))
@@ -1098,7 +1103,7 @@ def api_open():
     except OnlineError as exc:
         return _err("error", str(exc), 400)
     S.set_online(store, root)
-    conn = _remember(store)
+    conn = _remember(store, own_copy=own_copy)
     log(f"online project opened: {project_id} at {root}")
     return jsonify({"root": S.ROOT, "status": _online_status(store), "connection": conn})
 
@@ -1132,12 +1137,59 @@ def _public(conn, store=None):
     out["host"] = _host(conn.get("url") or conn.get("server"))
     out["backend"] = "nextcloud" if conn.get("kind") == "nextcloud" else "server"
     out["login"] = out.get("login") or "account"
+    out["own_copy"] = bool(conn.get("own_copy"))
     return out
 
 
-def _remember(store):
-    """Save the open project's connection (the secret is in the keyring)."""
-    from studio_state import connection_id, record_online_connection
+def _connection_of(store, project_id):
+    """The connection *store* is signed in with, as it would be saved."""
+    from studio_state import connection_id, online_connection
+
+    info = store.connection_info()
+    info["project_id"] = project_id
+    info.pop("project_name", None)              # that of a project still open, if any
+    info["id"] = connection_id(info.get("kind"), info.get("server"), info.get("username"),
+                               project_id)
+    return online_connection(info["id"]) or info
+
+
+def _already_synced(conn):
+    """The 409 body when the Nextcloud desktop client on this computer already
+    keeps this project in sync, else None.
+
+    Asked before anything is downloaded; ``own_copy`` on the retry (kept in the
+    saved connection) opens the separate copy anyway.  A share link and a
+    studio server have no account folder a desktop client could sync.
+    """
+    if conn.get("own_copy") or conn.get("kind") != "nextcloud" or conn.get("login") == "link":
+        return None
+    from online import desktop_client
+    from online.nextcloud import webdav_root
+
+    username = conn.get("username") or ""
+    try:
+        root = conn.get("webdav_root") or webdav_root(conn.get("url") or conn.get("server"),
+                                                      username, conn.get("folder") or "")
+    except ValueError:
+        return None
+    place = desktop_client.account_folder(root)
+    found = desktop_client.synced_folder(place[0], username, place[1]) if place else None
+    if not found:
+        return None
+    mirror = mirror_dir(conn.get("server") or "", conn.get("project_id") or "", get_store().base_dir)
+    return {"error": "already_synced", "local_root": found["path"], "paused": found["paused"],
+            "unsent": unsent_count(mirror),
+            "message": "the Nextcloud program already keeps this project on this computer",
+            "connection": _public(conn)}
+
+
+def _remember(store, own_copy=False):
+    """Save the open project's connection (the secret is in the keyring).
+
+    *own_copy*: the user chose a separate copy although the Nextcloud program
+    already syncs the folder; once chosen it stays with the connection.
+    """
+    from studio_state import connection_id, online_connection, record_online_connection
 
     try:
         info = store.connection_info()
@@ -1147,6 +1199,8 @@ def _remember(store):
         return None
     info["id"] = connection_id(info.get("kind"), info.get("server"), info.get("username"),
                                info.get("project_id"))
+    if own_copy or (online_connection(info["id"]) or {}).get("own_copy"):
+        info["own_copy"] = True
     try:
         conn = record_online_connection(info)
     except Exception as exc:  # noqa: BLE001 - a config that cannot be written is not fatal
@@ -1171,7 +1225,7 @@ def _foreign_err(exc):
     return jsonify(_foreign_body(exc)), 409
 
 
-def reopen_saved(conn_id, *, source="user", discard_foreign=False):
+def reopen_saved(conn_id, *, source="user", discard_foreign=False, own_copy=False):
     """Reconnect and open a saved connection without asking.
 
     Returns ``(ok, payload, status)``; on a refused/missing secret the payload
@@ -1182,6 +1236,9 @@ def reopen_saved(conn_id, *, source="user", discard_foreign=False):
     conn = online_connection(conn_id)
     if conn is None:
         return False, {"error": "not_found", "message": "no such saved connection"}, 404
+    synced = None if own_copy else _already_synced(conn)
+    if synced:
+        return False, synced, 409
     store = get_store()
     try:
         store.close()
@@ -1211,7 +1268,7 @@ def reopen_saved(conn_id, *, source="user", discard_foreign=False):
     except (OnlineError, ValueError) as exc:
         return False, {"error": "error", "message": str(exc), "connection": _public(conn)}, 400
     S.set_online(store, root)
-    saved = _remember(store)
+    saved = _remember(store, own_copy=own_copy)
     log(f"online project reopened ({source}): {conn.get('project_id')} at {root}")
     return True, {"root": S.ROOT, "status": _online_status(store), "connection": saved}, 200
 
@@ -1220,7 +1277,8 @@ def reopen_last_on_start():
     """App start: reopen the last project when it was an online one.
 
     Never raises; a failure is kept in ``_REOPEN["failed"]`` so the page can
-    open the connect dialog prefilled.
+    open the connect dialog prefilled (or, for ``already_synced``, ask which
+    copy to open).
     """
     from studio_state import last_project
 
@@ -1256,7 +1314,8 @@ def api_reopen():
     if not conn_id:
         return _err("bad_request", "id is required", 400)
     _REOPEN["failed"] = None
-    ok, body, status = reopen_saved(conn_id, discard_foreign=bool(payload.get("discard_foreign")))
+    ok, body, status = reopen_saved(conn_id, discard_foreign=bool(payload.get("discard_foreign")),
+                                    own_copy=bool(payload.get("own_copy")))
     return jsonify(body), status
 
 

@@ -85,6 +85,9 @@ def api_set_root():
         # online project
         from studio_state import set_last_project_local
         set_last_project_local()
+        # and a start-up reopen that asked or failed is settled by that choice
+        from routes_online import _REOPEN
+        _REOPEN["failed"] = None
     except Exception:  # noqa: BLE001
         pass
     refresh_keys()

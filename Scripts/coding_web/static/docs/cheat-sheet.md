@@ -44,6 +44,13 @@ folder — that is what lets it line the files up.
 
 You do not have to create these folders by hand. *New project* makes them.
 
+**A project in Nextcloud.** If the Nextcloud program on this computer already keeps the
+project's folder in sync, the app asks before it downloads anything. *Open the synced
+folder* uses no extra space, and Nextcloud sends your changes. *Use a separate copy* takes
+extra space and is only needed for the team features: who else is working on a paper, paper
+locks, assignments, the team's finished marks, and managing members. The app remembers that
+you chose the separate copy.
+
 ## The workflow, in order
 
 1. **Open the project.** Home, **Switch project**.

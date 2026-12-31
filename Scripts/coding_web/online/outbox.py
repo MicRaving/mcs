@@ -40,8 +40,10 @@ COMPACT_MIN_LINES = 200
 
 
 class Outbox:
-    def __init__(self, path: str, fsync: bool = True, clock=time.time):
+    def __init__(self, path: str, fsync: bool = True, clock=time.time, readonly: bool = False):
         self.path = path
+        #: only look at the journal: a torn line is skipped, never repaired
+        self.readonly = readonly
         self.fsync = fsync
         self.clock = clock
         self.lock = threading.RLock()
@@ -54,7 +56,7 @@ class Outbox:
 
     def _load(self) -> None:
         tmp = self.path + ".compact"
-        if os.path.exists(tmp):           # crash during compaction before the replace
+        if not self.readonly and os.path.exists(tmp):   # crash during compaction before the replace
             os.unlink(tmp)
         try:
             with open(self.path, "rb") as fh:
@@ -74,7 +76,7 @@ class Outbox:
                 continue
             self._apply(rec)
             self._lines += 1
-        if bad:
+        if bad and not self.readonly:
             self.compact()
 
     def _apply(self, rec: dict) -> None:

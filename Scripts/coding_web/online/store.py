@@ -61,6 +61,29 @@ def foreign_changes(mirror: Mirror) -> dict:
             "done": len(mirror.state.get("done_pending") or [])}
 
 
+def unsent_count(root: str) -> int:
+    """How many changes the mirror folder *root* still has to send (0 without one).
+
+    Only reads: no :class:`Mirror` is built, which would create the folder and
+    clean the staging area of a mirror that may be open right now.
+    """
+    import json
+
+    from .outbox import Outbox
+
+    studio = os.path.join(root, ".studio")
+    try:
+        n = len(Outbox(os.path.join(studio, "outbox.jsonl"), readonly=True))
+    except OSError:
+        n = 0
+    try:
+        with open(os.path.join(studio, "state.json"), encoding="utf-8") as fh:
+            n += len(json.load(fh).get("done_pending") or [])
+    except (OSError, ValueError, AttributeError):
+        pass
+    return n
+
+
 def discard_foreign_changes(mirror: Mirror, clock=time.time) -> str:
     """Drop the unsent changes in *mirror* - by moving them aside, never deleting.
 

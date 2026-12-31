@@ -193,7 +193,10 @@
     S.dlPhase = phase;
     if (st && !st.active && st.reopen_failed && !S.reopenPrompted) {
       S.reopenPrompted = true;
-      promptReconnect(st.reopen_failed);
+      if (st.reopen_failed.error === "already_synced") {
+        settleSynced(st.reopen_failed).catch((err) =>
+          toast("Could not open the online project", "err", String(err.message || err)));
+      } else promptReconnect(st.reopen_failed);
     }
     S.status = st || null;
     S.active = !!(st && st.active);
@@ -374,19 +377,97 @@
     return S.saved;
   }
 
+  /* 409 already_synced: the Nextcloud program on this computer keeps this
+     project's folder in sync.  Resolves "synced", "own" or null (cancelled). */
+  async function askAlreadySynced(data) {
+    const path = data.local_root || "";
+    const n = Number(data.unsent) || 0;
+    const openSynced = "Open the synced folder";
+    const ownCopy = "Use a separate copy";
+    const text = `The Nextcloud program already keeps this project in ${path}. `
+      + "Opening that folder uses no extra space, and Nextcloud sends your changes. "
+      + "A separate copy takes extra space. It is only needed for the team features: seeing who else "
+      + "is working on a paper, locking a paper while you edit it, assignments, the team's finished "
+      + "marks, and managing members and invitations."
+      + (data.paused ? " Syncing is paused in the Nextcloud program at the moment: "
+        + "your changes are only sent after you resume it there." : "")
+      + (n ? ` The earlier separate copy still holds ${n} change${n === 1 ? "" : "s"} that `
+        + `${n === 1 ? "was" : "were"} not sent. ${n === 1 ? "It is" : "They are"} only sent `
+        + "when you open the separate copy." : "");
+    const cd = window.CS && window.CS.confirmDialog;
+    if (!cd) return window.confirm(`${text}\n\nOK: ${openSynced}`) ? "synced" : null;
+    // unsent changes: the copy that still holds them is the main button
+    const [main, other] = n ? ["own", "synced"] : ["synced", "own"];
+    const label = { synced: openSynced, own: ownCopy };
+    const choice = await cd("This project is already on this computer", text,
+      label[main], false, label[other]);
+    return choice === true ? main : (choice === "alt" ? other : null);
+  }
+
+  /* Open the folder the Nextcloud program syncs, like "Use this folder" in the
+     project dialog.  False when the user stayed or it failed (already said). */
+  async function openSyncedFolder(path) {
+    const app = window.CS.app;
+    let left = null;            // the folder the app fell back to when an online project closed
+    S.switching = true;
+    try {
+      if (!(await app.mayLeaveProject())) return false;
+      if (S.active) {
+        const go = await askBeforeLeaving("close");
+        if (!go) return false;
+        left = await POST("api/online/close", go.discard ? { discard: true } : {});
+        if (left.discard_error) toast("The unsent changes could not be discarded", "err", left.discard_error);
+        releaseAll();
+      }
+      const r = await POST("api/root", { root: path });
+      left = null;
+      await refreshStatus();
+      await app.applyRootSwitch(r);
+      return true;
+    } catch (err) {
+      toast("Could not open the synced folder", "err", String(err.message || err));
+      if (left) {
+        await refreshStatus();
+        await app.applyRootSwitch({ root: left.root || "local project" }).catch(() => {});
+      }
+      return false;
+    } finally {
+      S.switching = false;
+    }
+  }
+
+  /* The same question for a saved connection (a click, or the app start). */
+  async function settleSynced(data, label, opts) {
+    const choice = await askAlreadySynced(data);
+    if (choice === "synced") return openSyncedFolder(data.local_root);
+    const conn = data.connection || {};
+    if (choice === "own") {
+      return reopenSaved(conn.id, label || conn.project_name || conn.host,
+        Object.assign({}, opts, { own_copy: true }));
+    }
+    return false;
+  }
+
   /* Reconnect a saved connection silently; a refused secret opens the dialog
-     prefilled (password empty). */
-  async function reopenSaved(id, label, discardForeign) {
+     prefilled (password empty).  *opts* are the answers already given
+     (discard_foreign, own_copy). */
+  async function reopenSaved(id, label, opts = {}) {
     S.switching = true;
     try {
       toast("Opening online project…", "ok", label || "");
       let r;
       try {
-        r = await POST("api/online/reopen", discardForeign ? { id, discard_foreign: true } : { id });
+        r = await POST("api/online/reopen", Object.assign({ id }, opts));
       } catch (err) {
-        if (err.status !== 409 || err.code !== "foreign_changes" || discardForeign) throw err;
+        if (err.status === 409 && err.code === "already_synced" && !opts.own_copy) {
+          S.switching = false;
+          return await settleSynced(err.data, label, opts);
+        }
+        if (err.status !== 409 || err.code !== "foreign_changes" || opts.discard_foreign) throw err;
         S.switching = false;
-        if (await askDiscardForeign(err.data)) return reopenSaved(id, label, true);
+        if (await askDiscardForeign(err.data)) {
+          return await reopenSaved(id, label, Object.assign({}, opts, { discard_foreign: true }));
+        }
         toast("The online project was not opened", "err", String(err.message || err));
         return false;
       }
@@ -954,21 +1035,32 @@
     return { discard: false };
   }
 
-  async function openProject(projectId, name, discardForeign) {
+  async function openProject(projectId, name, opts = {}) {
     const d = $("#online-connect-dialog");
     const st = $("#online-connect-status", d);
     if (st) { st.textContent = `Opening ${name || projectId}…`; st.className = "online-status"; }
     S.switching = true;
     try {
-      const body = { project_id: projectId };
-      if (discardForeign) body.discard_foreign = true;
       let r;
       try {
-        r = await POST("api/online/open", body);
+        r = await POST("api/online/open", Object.assign({ project_id: projectId }, opts));
       } catch (err) {
-        if (err.status !== 409 || err.code !== "foreign_changes" || discardForeign) throw err;
+        if (err.status === 409 && err.code === "already_synced" && !opts.own_copy) {
+          S.switching = false;
+          const choice = await askAlreadySynced(err.data);
+          if (choice === "own") {
+            return await openProject(projectId, name, Object.assign({}, opts, { own_copy: true }));
+          }
+          const opened = choice === "synced" && await openSyncedFolder(err.data.local_root);
+          if (opened) d.close();
+          else if (st) { st.textContent = "The project was not opened."; st.className = "online-status"; }
+          return;
+        }
+        if (err.status !== 409 || err.code !== "foreign_changes" || opts.discard_foreign) throw err;
         S.switching = false;
-        if (await askDiscardForeign(err.data)) return openProject(projectId, name, true);
+        if (await askDiscardForeign(err.data)) {
+          return await openProject(projectId, name, Object.assign({}, opts, { discard_foreign: true }));
+        }
         if (st) { st.textContent = String(err.message || err); st.className = "online-status err"; }
         return;
       }

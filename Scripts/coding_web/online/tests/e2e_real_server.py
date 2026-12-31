@@ -271,6 +271,7 @@ class AppInstance:
             "PYTHONUNBUFFERED": "1",
             "CODINGSTUDIO_ONLINE_DIR": self.mirror_base,
             "CODINGSTUDIO_NO_KEYRING": "1",
+            "CODINGSTUDIO_NC_CLIENT_CFG": "none",
         })
         self.log = open(self.log_path, "ab")
         self.proc = subprocess.Popen([sys.executable, "-c", self.LAUNCHER],

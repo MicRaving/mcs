@@ -9,7 +9,9 @@ import time (before any app module reads the environment):
 * ``CODINGSTUDIO_ONLINE_DIR`` -> a per-session temp dir (the mirrors),
 * ``CODINGSTUDIO_CONFIG``     -> a temp config file (recent projects, saved
   connections),
-* ``CODINGSTUDIO_NO_KEYRING=1`` -> no test writes to the OS credential store.
+* ``CODINGSTUDIO_NO_KEYRING=1`` -> no test writes to the OS credential store,
+* ``CODINGSTUDIO_NC_CLIENT_CFG=none`` -> no test reads the config of the
+  Nextcloud desktop client installed on this computer.
 
 and registers :func:`check` at the end of the session: when anything new
 appeared under the real online folder during the run, the session fails and
@@ -77,6 +79,7 @@ def isolate() -> dict:
     os.environ["CODINGSTUDIO_ONLINE_DIR"] = os.path.join(tmp, "online")
     os.environ["CODINGSTUDIO_CONFIG"] = os.path.join(tmp, "codingstudio.config.json")
     os.environ["CODINGSTUDIO_NO_KEYRING"] = "1"
+    os.environ["CODINGSTUDIO_NC_CLIENT_CFG"] = "none"
     atexit.register(shutil.rmtree, tmp, True)
     return _STATE
 
